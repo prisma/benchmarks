@@ -28,6 +28,7 @@ import {
   saveResult,
   share,
   shareAndSpread,
+  systemNote,
   table,
 } from './report.ts';
 import { largest } from './requests.ts';
@@ -137,6 +138,8 @@ async function measureRound(
 }
 
 await main(async () => {
+  const note = systemNote(process.platform, process.arch);
+  if (note) console.error(note);
   const load = loadavg()[0] ?? 0;
   const { builds: names, rounds, requests } = readOptions(process.argv.slice(2));
   requireCores();
@@ -161,6 +164,7 @@ await main(async () => {
     'Other packages that differ between the builds': differingDependencies(builds),
     Rounds: `${rounds}; ${pinning}`,
     'Load at the start': load.toFixed(1),
+    ...(note && { 'Read this first': note }),
   };
   const results: Round[] = [];
   for (let round = 0; round < rounds; round++) {

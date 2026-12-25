@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { meanOf, quantile, share, shareAndSpread } from './report.ts';
+import { meanOf, quantile, share, shareAndSpread, systemNote } from './report.ts';
 
 test('the share is the median of the ratios of each round, not the ratio of the medians', () => {
   assert.equal(share([10, 90, 40], [10, 30, 80]), '100%');
@@ -17,4 +17,10 @@ test('the spread is the middle half of the rounds', () => {
 
 test('the base is the mean of a build and its copy in each round', () => {
   assert.deepEqual(meanOf([100, 200], [110, 180]), [105, 190]);
+});
+
+test('a system on which the numbers are not proven is named, and Linux on x64 is not', () => {
+  assert.equal(systemNote('linux', 'x64'), undefined);
+  assert.match(systemNote('linux', 'arm64') ?? '', /only on Linux with an x64/);
+  assert.match(systemNote('darwin', 'arm64') ?? '', /only on Linux with an x64/);
 });
