@@ -1,14 +1,19 @@
-# This file makes the folder a pnpm workspace of its own, so its dependencies stay out of the root's install, checks and lockfile.
-# The settings are the repository's own supply-chain settings, with the exceptions this folder needs.
+# The builds of Prisma 8 that the benchmark installs follow these rules too: see scripts/builds.ts.
+# Without this, pnpm would look for packages in every folder, also in the installed builds.
+packages:
+  - .
 blockExoticSubdeps: true
 minimumReleaseAge: 1440
+# Our own packages may be younger than a day, or the newest `dev` could not be measured.
+minimumReleaseAgeExclude:
+  - "@prisma/*"
 trustPolicy: no-downgrade
 trustPolicyExclude:
-  # The repository's pnpm-workspace.yaml accepts this release too, and says why.
-  - prisma@7.10.0
+  # Prisma's 7.x releases carry no provenance since 7.10.0, although earlier ones did.
+  - prisma@7.10.1
 # Prisma 7 needs its engines only for commands that this benchmark doesn't run.
 allowBuilds:
-  '@prisma/engines': false
+  "@prisma/engines": false
   prisma: false
 # Tells you to run pnpm install when that is needed.
 verifyDepsBeforeRun: error

@@ -1,8 +1,9 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { cpus } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpus, release, totalmem } from 'node:os';
 import { join } from 'node:path';
-import { shop } from './builds.ts';
-import { allowedCores, pinning } from './tools.ts';
+import { output } from './builds.ts';
+import { allowedCores } from './tools.ts';
 
 /** The value below which the share `q` of the values lies, between two values where needed. */
 export function quantile(values: number[], q: number): number {
@@ -37,6 +38,9 @@ export const baseTitle = (build: string): string =>
 export const noiseNote = (build: string): string =>
   `"${build} (copy)" is the same build as "${build}", so whatever lies between them is noise.`;
 
+export const MACHINE_NOTE =
+  'Shares depend on the processor, so tables from two machines agree only roughly. The README says which conclusions hold on both.';
+
 /** A markdown table that is also readable as plain text. */
 export function table(
   title: string,
@@ -56,28 +60,46 @@ export function table(
   ].join('\n');
 }
 
-/** What a reader needs to judge a result. `load` is from before the command built anything. */
-export function conditions(
-  load: number,
-  rounds: number,
-  measured: readonly { readonly name: string; readonly version: string }[],
-  dependencies: string,
-): string {
-  return [
-    `- Rounds: ${rounds}, ${pinning}`,
-    `- Versions: ${measured.map(({ name, version }) => `${name} ${version}`).join(', ')}`,
-    `- Other packages that differ between the builds: ${dependencies}`,
-    `- Node: ${process.version}`,
-    `- Machine: ${allowedCores.length} cores, ${cpus()[0]?.model.trim()}, load ${load.toFixed(1)} at the start`,
-  ].join('\n');
+/** What a reader needs to judge a result, and to hold it against another. */
+export type About = Record<string, string>;
+
+/** The system as people call it, such as `Ubuntu 24.04.3 LTS`. */
+function systemName(): string {
+  if (process.platform === 'darwin') {
+    const { stdout } = spawnSync('sw_vers', ['--productVersion'], { encoding: 'utf8' });
+    return `macOS ${stdout?.trim()}`;
+  }
+  const file = '/etc/os-release';
+  const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  return /^PRETTY_NAME="?([^"\n]+)/m.exec(text)?.[1] ?? 'Linux';
 }
 
+/** Node doesn't know the name of an ARM processor on Linux, and `lscpu` does. */
+function processorName(): string {
+  const model = cpus()[0]?.model.trim();
+  if (model && model !== 'unknown') return model;
+  const { stdout } = spawnSync('lscpu', { encoding: 'utf8' });
+  return /^Model name:\s*(.+)$/m.exec(stdout ?? '')?.[1] ?? 'unknown';
+}
+
+export const machine = (): About => ({
+  Processor: `${processorName()}, ${process.arch}, ${allowedCores.length} cores`,
+  Memory: `${Math.round(totalmem() / 2 ** 30)} GB`,
+  'Operating system': `${systemName()}, kernel ${release()}`,
+  Node: process.version,
+});
+
+export const list = (about: About): string =>
+  `${Object.entries(about)
+    .map(([name, value]) => `- ${name}: ${value}`)
+    .join('\n')}\n`;
+
 /** Keeps every round's samples, so that runs can be combined and quoted. */
-export function saveSamples(command: string, about: string, rounds: unknown[]): void {
-  const folder = join(shop, '.builds/results');
+export function saveResult(result: object): void {
+  const folder = join(output, 'results');
   mkdirSync(folder, { recursive: true });
-  const time = new Date().toISOString().replaceAll(':', '-');
-  const file = join(folder, `${command}-${time}.json`);
-  writeFileSync(file, JSON.stringify({ about, rounds }, null, 2));
+  const date = new Date().toISOString();
+  const file = join(folder, `${date.replaceAll(':', '-')}.json`);
+  writeFileSync(file, `${JSON.stringify({ date, ...result }, null, 2)}\n`);
   console.log(`Every round's samples are in ${file}`);
 }

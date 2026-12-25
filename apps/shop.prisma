@@ -33,10 +33,3 @@ model Item {
   quantity Int
   cents    Int
 }
-
-// Only the measurement without a database reads this one, for its list column.
-model Product {
-  id   Int      @id @default(autoincrement())
-  name String
-  tags String[]
-}

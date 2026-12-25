@@ -1,9 +1,0 @@
-// use prisma-8
-
-model Article {
-  id       ObjectId @id @map("_id")
-  title    String
-  author   String
-  views    Int
-  @@map("articles")
-}

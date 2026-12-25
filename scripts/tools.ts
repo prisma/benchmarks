@@ -1,16 +1,8 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { availableParallelism } from 'node:os';
-
-export function requireTool(command: string, advice: string): string {
-  try {
-    return execFileSync(command, ['--version'], { encoding: 'utf8' }).trim();
-  } catch {
-    throw new Error(`This command needs ${command}, which could not be started. ${advice}`);
-  }
-}
 
 /** The cores this process may use, which in a container may not start at 0. */
 export const allowedCores = readAllowedCores();
@@ -35,17 +27,17 @@ export function onCores(cores: number[], command: string[]): [string, string[]] 
 }
 
 export const pinning = canPin
-  ? 'each process on its own core, in a random order every round'
-  : 'NOT pinned to cores, because `taskset` is missing, so expect more noise';
+  ? 'the measured server has one core, and what sends the requests has the others'
+  : 'NOT pinned to cores, because this system has no `taskset`, so expect more noise';
 
-/** The cores for the measured programs. */
-export const coreFor = (i: number): number[] => allowedCores.slice(i, i + 1);
+const [firstCore, ...otherCores] = allowedCores;
+/** The core of the server that is being measured, and the cores for what sends it requests. */
+export const serverCores = firstCore === undefined ? [] : [firstCore];
+export const loadCores = otherCores;
 
-export function requireCores(needed: number): void {
-  if (allowedCores.length < needed) {
-    throw new Error(
-      `This comparison needs ${needed} cores and it may use ${allowedCores.length}. Compare fewer builds.`,
-    );
+export function requireCores(): void {
+  if (otherCores.length === 0) {
+    throw new Error('The benchmark needs two cores, and it may use only one.');
   }
 }
 

@@ -1,14 +1,11 @@
-import { buildTree, prepareBuilds, requireNotKept } from './builds.ts';
-import { main } from './tools.ts';
+import { keepBuild, prepareBuilds } from './builds.ts';
+import { main, requireOnlyRun } from './tools.ts';
 
 await main(async () => {
-  const name = process.argv[2] ?? '';
-  const taken = ['release', 'tree', 'pg', 'prisma7', 'results'];
-  if (!/^[a-z0-9][a-z0-9.-]*$/.test(name) || taken.includes(name)) {
-    throw new Error(`Usage: pnpm keep <name>, in small letters, and none of ${taken.join(', ')}`);
-  }
-  requireNotKept(name);
-  await buildTree(name);
+  const [name = '', path = ''] = process.argv.slice(2);
+  await requireOnlyRun();
+  await keepBuild(name, path);
+  // A build that can't be installed is noticed now, and not when it is needed.
   await prepareBuilds([name]);
-  console.error(`Kept. Compare the working tree with it: pnpm compare ${name} tree`);
+  console.error(`Kept. Compare the checkout with it: pnpm compare ${name} ${path}`);
 });

@@ -12,11 +12,19 @@ export interface Program {
   stop(): void;
 }
 
+/** Switches off what Prisma 7, Prisma 8 and turbo, which builds a checkout, report to their makers. */
+export const NO_TELEMETRY = {
+  CHECKPOINT_DISABLE: '1',
+  PRISMA_DISABLE_TELEMETRY: '1',
+  PRISMA_HIDE_UPDATE_MESSAGE: '1',
+  TURBO_TELEMETRY_DISABLED: '1',
+};
+
 const running = new Map<ChildProcess, NodeJS.Signals>();
 let watching = false;
 
 /** Whatever ends this command, a signal or an uncaught error included, its programs end with it. */
-function stopAllAtExit(): void {
+export function stopAllAtExit(): void {
   if (watching) return;
   watching = true;
   process.on('exit', () => {
@@ -33,7 +41,6 @@ interface Options {
   /** SIGKILL, which also ends a frozen program, unless the program has to stop others itself. */
   readonly killSignal?: NodeJS.Signals;
   readonly cwd?: string;
-  readonly env?: NodeJS.ProcessEnv;
 }
 
 export function start(
@@ -44,7 +51,8 @@ export function start(
 ): Program {
   stopAllAtExit();
   const [program, args] = onCores(cores, command);
-  const child = spawn(program, args, { ...options, timeout, killSignal });
+  const env = { ...process.env, ...NO_TELEMETRY };
+  const child = spawn(program, args, { ...options, env, timeout, killSignal });
   running.set(child, killSignal);
   let errors = '';
   child.stderr.on('data', (data) => {
@@ -85,7 +93,7 @@ export async function outputOf(
 }
 
 /** Runs a step of a build. Such programs start others, and stop them when they get SIGTERM. */
-export async function run(command: string[], cwd: string, env = process.env): Promise<string> {
-  const options = { cwd, env, timeout: 30 * 60_000, killSignal: 'SIGTERM' } as const;
+export async function run(command: string[], cwd: string): Promise<string> {
+  const options = { cwd, timeout: 30 * 60_000, killSignal: 'SIGTERM' } as const;
   return (await outputOf(command.join(' '), [], command, options)).trim();
 }

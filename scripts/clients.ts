@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
-import { type Build, readManifest, shop } from './builds.ts';
+import { type Build, readManifest, root } from './builds.ts';
 import { run, start } from './processes.ts';
 
 const START_TIMEOUT_MS = 30_000;
@@ -12,19 +12,22 @@ export interface Client {
   readonly name: string;
   readonly version: string;
   readonly folder: string;
+  /** The commit of prisma/orm, for Prisma 8. */
+  readonly commit: string | undefined;
   readonly app: string;
 }
 
 /** `pg` and Prisma 7, whose client this generates. */
 export async function prepareReferences(): Promise<Client[]> {
-  await run(['pnpm', 'prisma', 'generate', '--schema', 'apps/prisma7.prisma'], shop);
-  const { dependencies } = readManifest(shop);
+  await run(['pnpm', 'prisma', 'generate', '--schema', 'apps/prisma7.prisma'], root);
+  const { dependencies } = readManifest(root);
   return [
-    { name: 'pg', version: dependencies.pg, folder: shop, app: 'pg.ts' },
+    { name: 'pg', version: dependencies.pg, folder: root, commit: undefined, app: 'pg.ts' },
     {
       name: 'prisma7',
       version: dependencies['@prisma/client'],
-      folder: shop,
+      folder: root,
+      commit: undefined,
       app: 'prisma7.ts',
     },
   ];

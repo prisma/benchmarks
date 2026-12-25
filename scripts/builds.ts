@@ -8,201 +8,172 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
-import {
-  supplyChainSettings,
-  thirdPartyVersions,
-} from '../../../scripts/public-api/compat-install.mjs';
+import { differingPackages } from './lockfiles.ts';
 import { run } from './processes.ts';
-import { requireTool } from './tools.ts';
+import { commitOf, PACKAGES, readPublished, versionOf } from './registry.ts';
 
+/** A build of Prisma 8, installed and ready to run the apps. */
 export interface Build {
+  /** The name as it was typed, such as `latest`, `../orm` or `before`. */
   readonly name: string;
   readonly folder: string;
   readonly version: string;
+  /** The commit of prisma/orm. */
+  readonly commit: string;
 }
 
-export const shop = resolve(import.meta.dirname, '..');
-const repository = resolve(shop, '../..');
-const PACKAGES = [
-  'orm-framework',
-  'orm-toolchain',
-  'orm-family-sql',
-  'orm-target-postgres',
-  'orm-postgres',
-  'orm-extension-middleware-cache',
-  'orm-family-mongo',
-  'orm-target-mongo',
-  'orm-mongo',
-];
+/** Where a build comes from: its version and commit, and what to install for each package. */
+interface Source {
+  readonly version: string;
+  readonly commit: string;
+  readonly packages: Record<string, string>;
+}
+
+export const root = resolve(import.meta.dirname, '..');
+export const output = join(root, '.builds');
+const installed = join(output, 'installed');
+const keptFolder = (name: string) => join(output, 'kept', name);
 
 export const readManifest = (folder: string) =>
   JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'));
-const sourceOf = (name: string) => join(repository, 'packages/9-public/@prisma', name);
-const folderOf = (name: string) => join(shop, '.builds', name);
+
+const isPath = (name: string) => name.includes('/');
 
 /**
- * Prepares the named builds of Prisma 8. `release` is the last published release, `tree` is the
- * working tree, built now, and any other name is a build that `pnpm keep <name>` kept.
+ * Installs the named builds of Prisma 8. A name with a `/` is the path of a checkout of prisma/orm,
+ * which this builds. Any other is a build that `pnpm keep` kept, or a version or tag in the npm
+ * registry. Every run installs all its builds again, so that they get their other packages at the
+ * same moment, and differ only where they ask for something else.
  */
 export async function prepareBuilds(names: string[]): Promise<Build[]> {
-  requireTool('pnpm', 'Install it as the repository asks: corepack enable pnpm.');
+  const sources: Source[] = [];
+  for (const name of names) sources.push(await findSource(name));
+  rmSync(installed, { recursive: true, force: true });
   const builds: Build[] = [];
-  for (const name of names) {
-    if (name === 'release') await installRelease();
-    else if (name === 'tree') await buildTree(name);
-    else requireKept(name);
-    const folder = folderOf(name);
+  for (const [i, { version, commit, packages }] of sources.entries()) {
+    const name = names[i] ?? '';
+    const folder = join(installed, String(i + 1));
+    console.error(`Installing ${name}, which is ${version}`);
+    await install(folder, packages);
     await addApps(folder);
-    builds.push({ name, folder, version: readFileSync(join(folder, 'version'), 'utf8') });
+    builds.push({ name, folder, version, commit });
   }
   return builds;
 }
 
-/** Builds the working tree as users would install it, and keeps the result under `name`. */
-export async function buildTree(name: string): Promise<void> {
-  if (!existsSync(join(repository, 'node_modules'))) {
-    throw new Error(`Run pnpm install in ${repository} first.`);
-  }
-  console.error(`Building the working tree as "${name}"`);
-  const filters = PACKAGES.map((packageName) => `--filter=@prisma/${packageName}`);
-  await run(['pnpm', 'turbo', 'run', 'build', ...filters, '--output-logs=errors-only'], repository);
-
-  rmSync(folderOf(name), { recursive: true, force: true });
-  mkdirSync(join(folderOf(name), 'packages'), { recursive: true });
-  for (const packageName of PACKAGES) {
-    await run(['pnpm', 'pack', '--out', tarballOf(name, packageName)], sourceOf(packageName));
-  }
-  await install(
-    name,
-    tarballsOf(name),
-    await run(['git', 'describe', '--always', '--dirty'], repository),
-  );
-}
-
-/** Refuses to replace a build, because it may be the one that later changes are compared with. */
-export function requireNotKept(name: string): void {
-  if (existsSync(join(folderOf(name), 'version'))) {
-    throw new Error(`There is a build "${name}" already. To replace it, delete ${folderOf(name)}`);
-  }
-}
-
-function requireKept(name: string): void {
-  const folder = folderOf(name);
-  if (!existsSync(join(folder, 'version'))) {
-    throw new Error(`There is no build "${name}". Make one with: pnpm keep ${name}`);
-  }
-  if (!isWritten(join(folder, 'package.json'), manifestFor(tarballsOf(name)))) {
+async function findSource(name: string): Promise<Source> {
+  if (isPath(name)) return buildCheckout(name, join(output, 'checkouts', String(process.pid)));
+  if (existsSync(join(keptFolder(name), 'build.json'))) return readPacked(keptFolder(name));
+  const version = versionOf(name, await readPublished());
+  if (version === undefined) {
     throw new Error(
-      `The build "${name}" was made from another list of our packages than today's. Delete ${folder} and keep the build again.`,
+      `There is no version, tag or kept build "${name}" of Prisma 8. Name a version such as 8.0.1, a tag such as latest or dev, or the path of a checkout of prisma/orm, with a "/". Kept builds: ${keptBuilds().join(', ') || 'none'}`,
     );
   }
+  return { version, commit: await commitOf(version), packages: packageMap(() => version) };
 }
 
-async function installRelease(): Promise<void> {
-  const versions = packageMap((name) => readManifest(sourceOf(name)).version);
-  const folder = folderOf('release');
-  if (
-    existsSync(join(folder, 'version')) &&
-    isWritten(join(folder, 'package.json'), manifestFor(versions)) &&
-    isWritten(join(folder, 'pnpm-workspace.yaml'), workspaceFor(versions))
-  ) {
-    return;
+function keptBuilds(): string[] {
+  const folder = join(output, 'kept');
+  return existsSync(folder) ? readdirSync(folder) : [];
+}
+
+/** Builds a checkout and keeps the result under `name`, which must be free. */
+export async function keepBuild(name: string, path: string): Promise<void> {
+  const reserved = ['pg', 'prisma7', ...Object.keys((await readPublished())['dist-tags'])];
+  if (!/^[a-z][a-z0-9-]*$/.test(name) || reserved.includes(name) || !isPath(path)) {
+    throw new Error(
+      `Usage: pnpm keep <name> <path of a checkout of prisma/orm, such as ../orm>. The name takes small letters, digits and dashes, starts with a letter, and is none of ${reserved.join(', ')}`,
+    );
   }
-  const { version } = readManifest(sourceOf('orm-postgres'));
-  console.error(`Installing Prisma ${version}`);
+  const folder = keptFolder(name);
+  if (existsSync(join(folder, 'build.json'))) {
+    throw new Error(`There is a build "${name}" already. To replace it, delete ${folder}`);
+  }
+  await buildCheckout(path, folder);
+}
+
+/** Builds a checkout, and packs it into `folder` as it would be published. */
+async function buildCheckout(path: string, folder: string): Promise<Source> {
+  const checkout = resolve(path);
+  const sourceOf = (name: string) => join(checkout, 'packages/9-public/@prisma', name);
+  if (!existsSync(sourceOf('orm-postgres'))) {
+    throw new Error(`${checkout} is not a checkout of prisma/orm`);
+  }
+  if (!existsSync(join(checkout, 'node_modules'))) {
+    throw new Error(`Run pnpm install in ${checkout} first`);
+  }
+  console.error(`Building ${checkout}`);
+  const filters = PACKAGES.map((name) => `--filter=@prisma/${name}`);
+  await run(['pnpm', 'turbo', 'run', 'build', ...filters, '--output-logs=errors-only'], checkout);
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });
-  await install('release', versions, version);
+  for (const name of PACKAGES) {
+    await run(['pnpm', 'pack', '--out', join(folder, `${name}.tgz`)], sourceOf(name));
+  }
+  const describe = ['git', 'describe', '--always', '--dirty', '--abbrev=40', '--exclude=*'];
+  const { version } = readManifest(sourceOf('orm-postgres'));
+  const build = { version, commit: await run(describe, checkout) };
+  writeFileSync(join(folder, 'build.json'), JSON.stringify(build));
+  return readPacked(folder);
 }
+
+const readPacked = (folder: string): Source => ({
+  ...JSON.parse(readFileSync(join(folder, 'build.json'), 'utf8')),
+  packages: packageMap((name) => `file:${join(folder, `${name}.tgz`)}`),
+});
 
 const packageMap = (specifierOf: (name: string) => string): Record<string, string> =>
   Object.fromEntries(PACKAGES.map((name) => [`@prisma/${name}`, specifierOf(name)]));
-const tarballOf = (build: string, name: string) => join(folderOf(build), 'packages', `${name}.tgz`);
-const tarballsOf = (build: string) => packageMap((name) => `file:${tarballOf(build, name)}`);
 
-const manifestFor = (packages: Record<string, string>) => ({
-  private: true,
-  type: 'module',
-  packageManager: readManifest(shop).packageManager,
-  dependencies: packages,
-});
-
-/** The third-party packages our packages in `folderOf` have, directly or not, with their versions. */
-const thirdPartyOf = (folderOf: (name: string) => string): Record<string, string> =>
-  thirdPartyVersions(PACKAGES.map(folderOf), new Set(PACKAGES.map((name) => `@prisma/${name}`)))
-    .versions;
-
-/**
- * The settings of a build's install. Third-party packages get the versions that the repository has,
- * so that builds differ only in our code. Without the repository's install, which only a run
- * without the working tree can do without, they get the newest that fit.
- */
-function workspaceFor(packages: Record<string, string>) {
-  const isRepositoryInstalled = existsSync(join(repository, 'node_modules'));
-  return {
-    ...supplyChainSettings(readFileSync(join(repository, 'pnpm-workspace.yaml'), 'utf8')),
-    overrides: {
-      ...(isRepositoryInstalled && thirdPartyOf(sourceOf)),
-      ...packages,
-      pg: readManifest(shop).dependencies.pg,
-    },
-    shamefullyHoist: true,
-  };
-}
-
-/** Lists the third-party packages of which the builds have different versions. */
-export function differingDependencies(builds: Build[]): string {
-  const versions = builds.map(({ folder }) =>
-    thirdPartyOf((name) => join(folder, 'node_modules/@prisma', name)),
-  );
-  const names = new Set(versions.flatMap((each) => Object.keys(each)));
-  const differing = [...names].flatMap((name) => {
-    const found = versions.map((each) => each[name] ?? 'none');
-    return new Set(found).size > 1 ? [`${name} ${found.join(' / ')}`] : [];
+/** Installs the packages in a folder of their own, by the rules that this repository has for its own. */
+async function install(folder: string, packages: Record<string, string>): Promise<void> {
+  mkdirSync(folder, { recursive: true });
+  const { packageManager, dependencies } = readManifest(root);
+  const { pg } = dependencies;
+  writeJson(join(folder, 'package.json'), {
+    private: true,
+    type: 'module',
+    packageManager,
+    dependencies: { ...packages, pg },
   });
-  return differing.length > 0 ? differing.join(', ') : 'none';
-}
-
-async function install(
-  name: string,
-  packages: Record<string, string>,
-  version: string,
-): Promise<void> {
-  const folder = folderOf(name);
-  writeJson(join(folder, 'package.json'), manifestFor(packages));
-  // JSON is YAML.
-  writeJson(join(folder, 'pnpm-workspace.yaml'), workspaceFor(packages));
-  writeJson(join(folder, 'tsconfig.json'), { extends: '../../tsconfig.json', include: ['apps'] });
-  await run(['pnpm', 'install', '--ignore-scripts', '--prefer-offline'], folder);
+  const rules = readFileSync(join(root, 'pnpm-workspace.yaml'), 'utf8');
+  const overrides = JSON.stringify({ ...packages, pg });
+  writeFileSync(
+    join(folder, 'pnpm-workspace.yaml'),
+    `${rules}\nshamefullyHoist: true\noverrides: ${overrides}\n`,
+  );
+  writeJson(join(folder, 'tsconfig.json'), {
+    extends: '../../../tsconfig.json',
+    include: ['apps'],
+  });
+  await run(['pnpm', 'install', '--ignore-scripts'], folder);
   const unlisted = readdirSync(join(folder, 'node_modules/@prisma')).filter(
     (found) => found.startsWith('orm-') && !PACKAGES.includes(found),
   );
   if (unlisted.length > 0) {
     throw new Error(
-      `${unlisted.join()} came from the registry, not from this build. Add it to PACKAGES in scripts/builds.ts.`,
+      `${unlisted.join()} came along as a dependency, so its version isn't known to be this build's. Add it to PACKAGES in scripts/registry.ts.`,
     );
   }
-  writeFileSync(join(folder, 'version'), version);
 }
 
-/** Every build runs today's apps, on contracts that it emitted itself. */
+/** Lists the packages by others of which the builds have different versions. */
+export const differingDependencies = (builds: Build[]): string =>
+  differingPackages(
+    builds.map(({ folder }) => readFileSync(join(folder, 'pnpm-lock.yaml'), 'utf8')),
+  ).join(', ') || 'none';
+
+/** Every build runs the same apps, on contracts that it emitted itself. */
 async function addApps(folder: string): Promise<void> {
-  const apps = join(folder, 'apps');
-  rmSync(apps, { recursive: true, force: true });
-  cpSync(join(shop, 'apps'), apps, {
+  cpSync(join(root, 'apps'), join(folder, 'apps'), {
     recursive: true,
-    filter: (path) => !/apps\/(pg|prisma7)/.test(path.slice(shop.length)),
+    filter: (path) => !/apps\/(pg|prisma7)/.test(path.slice(root.length)),
   });
-  for (const config of ['shop.config.ts', 'article.config.ts']) {
-    const emit = "import { runOrmBin } from '@prisma/orm-toolchain/cli'; await runOrmBin();";
-    writeFileSync(join(folder, 'prisma.mjs'), emit);
-    await run(['node', 'prisma.mjs', 'contract', 'emit', '--config', `apps/${config}`], folder, {
-      ...process.env,
-      PRISMA_DISABLE_TELEMETRY: '1',
-    });
-  }
+  const emit = "import { runOrmBin } from '@prisma/orm-toolchain/cli'; await runOrmBin();";
+  writeFileSync(join(folder, 'prisma.mjs'), emit);
+  await run(['node', 'prisma.mjs', 'contract', 'emit', '--config', 'apps/shop.config.ts'], folder);
 }
 
-const asJson = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
-const writeJson = (file: string, value: unknown) => writeFileSync(file, asJson(value));
-const isWritten = (file: string, value: unknown) => readFileSync(file, 'utf8') === asJson(value);
+const writeJson = (file: string, value: unknown) =>
+  writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);

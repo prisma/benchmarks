@@ -1,21 +1,50 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import pg from 'pg';
+import { startPostgres } from './container.ts';
 
 const seed = readFileSync(join(import.meta.dirname, 'seed.sql'), 'utf8');
 const LABEL = `shop benchmark ${createHash('sha256').update(seed).digest('hex').slice(0, 8)}`;
 const TABLES = ['Customer', 'Order', 'Item'];
 const LOCK = 7467;
+const START_TIMEOUT_MS = 60_000;
 
-/** Connects to the benchmark's database, keeps other runs out of it, and fills it when it is empty. */
-export async function openDatabase(): Promise<pg.Client> {
-  const url = process.env['SHOP_DATABASE_URL'];
-  if (!url) {
-    throw new Error(
-      'Set SHOP_DATABASE_URL to an empty PostgreSQL database for this benchmark, such as postgresql://postgres@localhost:5432/shop',
-    );
+export interface Database {
+  readonly client: pg.Client;
+  /** Its version, and where it runs. */
+  readonly about: string;
+}
+
+/**
+ * Connects to the database at SHOP_DATABASE_URL, or to one in a container, keeps other runs out of
+ * it, and fills it when it is empty. The apps find its address in the same variable.
+ */
+export async function openDatabase(): Promise<Database> {
+  const own = process.env['SHOP_DATABASE_URL'];
+  const url = own || startPostgres();
+  process.env['SHOP_DATABASE_URL'] = url;
+  const client = own ? await connect(url) : await connectWhenReady(url);
+  const { rows } = await client.query('show server_version');
+  await prepare(client);
+  const place = own ? 'the one at SHOP_DATABASE_URL' : 'in a container';
+  return { client, about: `${rows[0].server_version}, ${place}` };
+}
+
+async function connectWhenReady(url: string): Promise<pg.Client> {
+  const deadline = Date.now() + START_TIMEOUT_MS;
+  for (;;) {
+    try {
+      return await connect(url);
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+      await setTimeout(200);
+    }
   }
+}
+
+async function connect(url: string): Promise<pg.Client> {
   const database = new pg.Client({
     connectionString: url,
     connectionTimeoutMillis: 10_000,
@@ -23,13 +52,17 @@ export async function openDatabase(): Promise<pg.Client> {
     // PostgreSQL applies the limit above, and this one also holds when PostgreSQL is frozen.
     query_timeout: 65_000,
   });
+  await database.connect().catch((error) => {
+    throw new Error(`Could not connect to PostgreSQL: ${error.message || error.code}`);
+  });
   database.on('error', (error) => {
-    console.error(`Lost the connection to SHOP_DATABASE_URL: ${error.message}`);
+    console.error(`Lost the connection to PostgreSQL: ${error.message}`);
     process.exit(1);
   });
-  await database.connect().catch((error) => {
-    throw new Error(`Could not connect to SHOP_DATABASE_URL: ${error.message || error.code}`);
-  });
+  return database;
+}
+
+async function prepare(database: pg.Client): Promise<void> {
   const lock = await database.query('select pg_try_advisory_lock($1) as taken', [LOCK]);
   if (!lock.rows[0].taken) {
     throw new Error('Another comparison is using this database. Wait until it has finished.');
@@ -44,7 +77,6 @@ export async function openDatabase(): Promise<pg.Client> {
     await database.query(`begin; ${seed}; ${labels.join('; ')}; commit;`);
   }
   await requireOwnTables(database);
-  return database;
 }
 
 /** Some clients name the schema `public` and others don't, so both have to lead to our tables. */
@@ -64,7 +96,7 @@ async function requireOwnTables(database: pg.Client): Promise<void> {
 
 async function query(database: pg.Client, sql: string) {
   return database.query(sql).catch((error) => {
-    throw new Error(`The database at SHOP_DATABASE_URL failed: ${error.message}`);
+    throw new Error(`The database failed: ${error.message}`);
   });
 }
 

@@ -4,7 +4,7 @@ import type { Contract } from './shop.d.ts';
 
 type Collections = Pick<PostgresClient<Contract>['orm']['public'], 'Customer' | 'Order'>;
 
-/** The ten requests as ORM calls. Both commands use them. */
+/** The ten requests as ORM calls. */
 export function requestsOf({ Customer, Order }: Collections) {
   const customersAfter = (n: number, count: number) =>
     Customer.where((c) => c.id.gt(n))
