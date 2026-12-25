@@ -138,7 +138,7 @@ async function measureRound(
 }
 
 await main(async () => {
-  const note = systemNote(process.platform, process.arch);
+  const note = systemNote(process.platform);
   if (note) console.error(note);
   const load = loadavg()[0] ?? 0;
   const { builds: names, rounds, requests } = readOptions(process.argv.slice(2));

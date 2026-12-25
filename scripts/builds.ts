@@ -172,7 +172,10 @@ async function addApps(folder: string): Promise<void> {
   });
   const emit = "import { runOrmBin } from '@prisma/orm-toolchain/cli'; await runOrmBin();";
   writeFileSync(join(folder, 'prisma.mjs'), emit);
-  await run(['node', 'prisma.mjs', 'contract', 'emit', '--config', 'apps/shop.config.ts'], folder);
+  await run(
+    [process.execPath, 'prisma.mjs', 'contract', 'emit', '--config', 'apps/shop.config.ts'],
+    folder,
+  );
 }
 
 const writeJson = (file: string, value: unknown) =>

@@ -11,8 +11,12 @@
     "test": "node --test \"scripts/*.test.ts\"",
     "typecheck": "tsc && for build in .builds/installed/*/tsconfig.json; do [ ! -e \"$build\" ] || tsc --project \"$build\" || exit 1; done"
   },
-  "engines": {
-    "node": ">=24"
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "24.22.3",
+      "onFail": "download"
+    }
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",

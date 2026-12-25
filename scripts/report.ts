@@ -39,10 +39,10 @@ export const noiseNote = (build: string): string =>
   `"${build} (copy)" is the same build as "${build}", so whatever lies between them is noise.`;
 
 /** What to say on a system on which we have not shown that the numbers can be trusted. */
-export const systemNote = (platform: string, arch: string): string | undefined =>
-  platform === 'linux' && arch === 'x64'
+export const systemNote = (platform: string): string | undefined =>
+  platform === 'linux'
     ? undefined
-    : 'We trust these numbers only on Linux with an x64 processor. On ARM, Apple silicon included, two copies of one build differed by up to 26% on one request. Look at the copy in your own table before you believe any other difference.';
+    : 'We trust these numbers only on Linux. On the virtual Macs that we tried, two copies of one build differed by up to 11% on one request. Look at the copy in your own table before you believe any other difference.';
 
 export const MACHINE_NOTE =
   'Shares depend on the processor, so tables from two machines agree only roughly. The README says which conclusions hold on both.';

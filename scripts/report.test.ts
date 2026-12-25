@@ -19,8 +19,7 @@ test('the base is the mean of a build and its copy in each round', () => {
   assert.deepEqual(meanOf([100, 200], [110, 180]), [105, 190]);
 });
 
-test('a system on which the numbers are not proven is named, and Linux on x64 is not', () => {
-  assert.equal(systemNote('linux', 'x64'), undefined);
-  assert.match(systemNote('linux', 'arm64') ?? '', /only on Linux with an x64/);
-  assert.match(systemNote('darwin', 'arm64') ?? '', /only on Linux with an x64/);
+test('a system on which the numbers are not proven is named, and Linux is not', () => {
+  assert.equal(systemNote('linux'), undefined);
+  assert.match(systemNote('darwin') ?? '', /only on Linux/);
 });
