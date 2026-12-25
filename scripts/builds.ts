@@ -47,7 +47,9 @@ const isPath = (name: string) => name.includes('/');
  */
 export async function prepareBuilds(names: string[]): Promise<Build[]> {
   const sources: Source[] = [];
-  for (const name of names) sources.push(await findSource(name));
+  for (const [i, name] of names.entries()) {
+    sources.push(await findSource(name, join(output, 'checkouts', String(i + 1))));
+  }
   rmSync(installed, { recursive: true, force: true });
   const builds: Build[] = [];
   for (const [i, { version, commit, packages }] of sources.entries()) {
@@ -61,8 +63,9 @@ export async function prepareBuilds(names: string[]): Promise<Build[]> {
   return builds;
 }
 
-async function findSource(name: string): Promise<Source> {
-  if (isPath(name)) return buildCheckout(name, join(output, 'checkouts', String(process.pid)));
+/** Finds a build by its name. A checkout is packed into `folder`. */
+async function findSource(name: string, folder: string): Promise<Source> {
+  if (isPath(name)) return buildCheckout(name, folder);
   if (existsSync(join(keptFolder(name), 'build.json'))) return readPacked(keptFolder(name));
   const version = versionOf(name, await readPublished());
   if (version === undefined) {

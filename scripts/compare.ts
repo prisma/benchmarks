@@ -144,10 +144,10 @@ await main(async () => {
   const { builds: names, rounds, requests } = readOptions(process.argv.slice(2));
   requireCores();
   await requireOnlyRun();
+  const builds = await prepareBuilds(names);
   const oha = await prepareOha();
   const { client: database, about: postgres } = await openDatabase();
   const references = await prepareReferences();
-  const builds = await prepareBuilds(names);
   const expected = await requireSameData([...references, ...builds.map(prisma8)], database);
   console.error(`Checked ${Object.keys(expected).length} answers of each client: all equal`);
 
