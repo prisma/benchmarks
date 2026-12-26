@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { availableParallelism } from 'node:os';
+import { join } from 'node:path';
 
 /** The cores this process may use, which in a container may not start at 0. */
 export const allowedCores = readAllowedCores();
@@ -27,7 +28,7 @@ export function onCores(cores: number[], command: string[]): [string, string[]] 
 }
 
 export const pinning = canPin
-  ? 'the measured server has one core, and what sends the requests has the others'
+  ? 'the measured server has one core, what sends the requests has the others, and PostgreSQL may use any'
   : 'NOT pinned to cores, because this system has no `taskset`, so expect more noise';
 
 const [firstCore, ...otherCores] = allowedCores;
@@ -38,6 +39,17 @@ export const loadCores = otherCores;
 export function requireCores(): void {
   if (otherCores.length === 0) {
     throw new Error('The benchmark needs two cores, and it may use only one.');
+  }
+}
+
+/** Newer versions of Node are less steady with Prisma, so numbers from them would show chance. */
+export function requireNode(running: string = process.versions.node): void {
+  const manifest = readFileSync(join(import.meta.dirname, '../package.json'), 'utf8');
+  const { version } = JSON.parse(manifest).devEngines.runtime;
+  if (running !== version) {
+    throw new Error(
+      `The benchmark measures with Node ${version}, and this is ${running}. Start it with pnpm 10, which downloads that version: pnpm compare`,
+    );
   }
 }
 

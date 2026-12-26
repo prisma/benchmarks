@@ -7,9 +7,13 @@
   "scripts": {
     "compare": "node scripts/compare.ts",
     "keep": "node scripts/keep.ts",
+    "show": "node scripts/show.ts",
     "lint": "biome check . --error-on-warnings",
     "test": "node --test \"scripts/*.test.ts\"",
     "typecheck": "tsc && for build in .builds/installed/*/tsconfig.json; do [ ! -e \"$build\" ] || tsc --project \"$build\" || exit 1; done"
+  },
+  "engines": {
+    "pnpm": ">=10"
   },
   "devEngines": {
     "runtime": {
