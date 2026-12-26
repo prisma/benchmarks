@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { withTypes } from '../apps/server.ts';
-import { differences } from './check.ts';
+import { differences, requireEqual, withoutNewValues } from './check.ts';
 
 const customer = { id: 1, city: null };
 
@@ -40,5 +40,34 @@ test('items may come in any order, and customers may not', () => {
   const customers = [{ id: 1 }, { id: 2 }];
   assert.deepEqual(differences({ customers }, { customers: customers.toReversed() }), [
     'customers',
+  ]);
+});
+
+test('a wrong answer and wrong stored rows stop the run, and the client is named', () => {
+  const expected = { 'customer?n=1': customer, 'signup, stored rows': [['Company 1', null]] };
+  requireEqual('latest', expected, structuredClone(expected));
+  const wrongAnswer = { ...expected, 'customer?n=1': { id: 2, city: null } };
+  assert.throws(
+    () => requireEqual('latest', expected, wrongAnswer),
+    /latest answers wrongly, so there is no report\.\ncustomer\?n=1/,
+  );
+  const wrongRows = { ...expected, 'signup, stored rows': [['Company 1', '']] };
+  assert.throws(
+    () => requireEqual('dev', expected, wrongRows),
+    /dev answers wrongly[\s\S]*stored rows/,
+  );
+});
+
+test("of a new row's id and time, the kind still has to be right", () => {
+  const created = (id: unknown, placedAt: unknown) => ({
+    checkout: withoutNewValues(sent({ id, placedAt, freight: 5 })),
+  });
+  const now = new Date();
+  const expected = created(1, now);
+  assert.deepEqual(differences(expected, created(2, new Date(now.getTime() - 1000))), []);
+  assert.deepEqual(differences(expected, created('1', now)), ['checkout']);
+  assert.deepEqual(differences(expected, created(1, now.toISOString())), ['checkout']);
+  assert.deepEqual(differences(expected, created(1, new Date(now.getTime() - 3_600_000))), [
+    'checkout',
   ]);
 });

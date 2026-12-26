@@ -22,7 +22,7 @@ function normalized(value: unknown): unknown {
 }
 
 /** What a new row's id and time, which differ in every run, have to be. */
-function withoutNewValues(answer: unknown): unknown {
+export function withoutNewValues(answer: unknown): unknown {
   if (!isObject(answer)) return answer;
   const { id, placedAt, ...rest } = answer;
   const time = isObject(placedAt) ? Date.parse(String(placedAt['Date'])) : Number.NaN;
@@ -74,22 +74,24 @@ async function answersOf(server: Server, database: pg.Client): Promise<Answers> 
   };
 }
 
-/** Throws unless the server answers every request, and stores every write, as expected. */
+/** Throws, so that there is no report, unless a client's answers and stored rows are as expected. */
+export function requireEqual(client: string, expected: Answers, actual: Answers): void {
+  const problems = differences(expected, actual).map((request) => {
+    const [wanted, got] = whereTheyDiffer(expected[request], actual[request]);
+    return `${request}\n  expected: ${wanted}\n  ${client}: ${got}`;
+  });
+  if (problems.length > 0) {
+    throw new Error(`${client} answers wrongly, so there is no report.\n${problems.join('\n')}`);
+  }
+}
+
+/** Asks a server for everything, and throws unless all is as expected. */
 export async function requireAnswers(
   expected: Answers,
   server: Server,
   database: pg.Client,
 ): Promise<void> {
-  const actual = await answersOf(server, database);
-  const problems = differences(expected, actual).map((request) => {
-    const [wanted, got] = whereTheyDiffer(expected[request], actual[request]);
-    return `${request}\n  expected: ${wanted}\n  ${server.name}: ${got}`;
-  });
-  if (problems.length > 0) {
-    throw new Error(
-      `${server.name} answers wrongly, so there is no report.\n${problems.join('\n')}`,
-    );
-  }
+  requireEqual(server.name, expected, await answersOf(server, database));
 }
 
 /** Throws unless every client answers as the first does, and returns those answers. */
