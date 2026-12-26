@@ -121,7 +121,7 @@ A workflow of this repository measures the newest build of Prisma 8 every night 
 - **\`dev\`** is the newest build of \`main\` of [prisma/orm](${ORM}).
 - **The reference** is the one version that every \`dev\` is compared with. It stays the same until a build is faster, or until somebody accepts a slower one. The share of the reference is the column to follow over time.
 - **Slower** means ${LIMITS}, in two runs on two machines. An issue then says so, until the cost is within ${HALF_LIMITS}.
-- **Smaller differences are mostly noise.** Two copies of one build differed by up to 1.3% over all ten requests, and by up to 7.5% on one of them.
+- **Smaller differences are mostly noise.** Two copies of one build differed by up to 0.9% over all ten requests, and by up to 4.2% on one of them.
 - The shares of the last release, Prisma 7 and \`pg\` rest on fewer samples, and those of Prisma 7 and \`pg\` also depend on the processor, which differs from night to night.
 
 ${told}

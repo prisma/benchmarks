@@ -33,17 +33,17 @@ This is one of the tables that the command prints: Node's CPU time per request, 
 
 |                            |             pg |        prisma7 |          8.0.1 |   8.0.1 (copy) |
 |---|---:|---:|---:|---:|
-| customer                   |           100% |           239% |           304% |           301% |
-| customers                  |           100% |           193% |           356% |           343% |
-| names                      |           100% |           199% |           381% |           389% |
-| export                     |           100% |           175% |           391% |           391% |
-| loop                       |           100% |           201% |           472% |           460% |
-| order                      |           100% |           359% |           400% |           406% |
-| account                    |           100% |           381% |           413% |           418% |
-| signup                     |           100% |           231% |           355% |           356% |
-| edit                       |           100% |           225% |           381% |           376% |
-| checkout                   |           100% |           285% |           402% |           391% |
-| all ten                    |           100% |           241% |           383% |           381% |
+| customer                   |           100% |           240% |           306% |           313% |
+| customers                  |           100% |           196% |           359% |           356% |
+| names                      |           100% |           202% |           415% |           409% |
+| export                     |           100% |           183% |           416% |           397% |
+| loop                       |           100% |           205% |           487% |           487% |
+| order                      |           100% |           345% |           397% |           391% |
+| account                    |           100% |           381% |           430% |           436% |
+| signup                     |           100% |           244% |           358% |           364% |
+| edit                       |           100% |           228% |           392% |           409% |
+| checkout                   |           100% |           290% |           387% |           407% |
+| all ten                    |           100% |           244% |           392% |           394% |
 
 The requests are:
 
@@ -92,7 +92,7 @@ If yours shows something else, please open an issue with the whole report. It na
 - **Other databases, large results and long-running servers.** The largest request reads 500 rows, and each server lives for a few minutes.
 - **What a pause costs.** Since versions 24.23.0 and 26.14.0, Node collects garbage in a special way when a process has been quiet for some seconds, to give memory back, and throws away optimised code with it. When work returns, that code is compiled again, which took about half a second of CPU time for Prisma 8 in our trials. This concerns every program, not only Prisma, and not one under steady load. Our servers wait while the others take their turns, so the table would show this effect by chance. That is why we start them with `--no-memory-reducer`, which switches it off, and the numbers are those of a server under steady load. If your application has quiet periods, its calls cost more for a moment after each of them.
 - **Other versions of Node.** The command measures with the one in `package.json` and refuses any other, because each may cost something else.
-- **Small differences.** In our 14 runs, two copies of one build differed by up to 7.5% on one request, and by up to 1.3% over all ten. A smaller difference may be chance. More rounds help: `--rounds 10`.
+- **Small differences.** In our 14 runs, two copies of one build differed by up to 4.2% on one request, and by up to 0.9% over all ten. A smaller difference may be chance. More rounds help: `--rounds 10`.
 
 ## Compare other versions
 
