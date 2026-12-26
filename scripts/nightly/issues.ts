@@ -54,9 +54,10 @@ export async function tell(
     return undefined;
   }
   if (issue === undefined) {
-    const assignees = assignee ? [assignee] : [];
-    const created = await call('POST', 'issues', { ...problem, labels: [label], assignees });
-    return (created as Issue).number;
+    const { number } = (await call('POST', 'issues', { ...problem, labels: [label] })) as Issue;
+    // Afterwards, because GitHub refuses a new issue whose assignee doesn't exist.
+    if (assignee) await call('POST', `issues/${number}/assignees`, { assignees: [assignee] });
+    return number;
   }
   if (issue.state !== 'open') await comment('Open again, because the problem is still there.');
   await call('PATCH', `issues/${issue.number}`, { ...problem, state: 'open' });

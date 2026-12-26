@@ -92,6 +92,8 @@ async function look(folder: string): Promise<void> {
 }
 
 async function howFarBehind(commit: string): Promise<Behind | undefined> {
+  // Then the page shows the version without a link, and the night still counts.
+  if (commit === 'unknown') return undefined;
   const path = `repos/prisma/orm/compare/${commit}...main`;
   const compared = (await github('GET', path)) as
     | { ahead_by: number; commits: { commit: { committer: { date: string } } }[] }
