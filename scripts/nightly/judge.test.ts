@@ -16,17 +16,17 @@ const night = (
 const slow = night(start, allTimes(1.05), allTimes(1.05));
 
 test('a second run is needed for what looks slower or faster, and for nothing else', () => {
-  assert.equal(needsSecondRun(exampleResult()), false);
-  assert.equal(needsSecondRun(exampleResult(allTimes(1.02))), false);
-  assert.equal(needsSecondRun(exampleResult({ loop: 1.09 })), false);
-  assert.equal(needsSecondRun(exampleResult(allTimes(1.04))), true);
-  assert.equal(needsSecondRun(exampleResult({ loop: 1.12 })), true);
-  assert.equal(needsSecondRun(exampleResult(allTimes(0.96))), true);
+  assert.equal(needsSecondRun(exampleResult(), false), false);
+  assert.equal(needsSecondRun(exampleResult(allTimes(1.02)), false), false);
+  assert.equal(needsSecondRun(exampleResult({ loop: 1.09 }), false), false);
+  assert.equal(needsSecondRun(exampleResult(allTimes(1.04)), false), true);
+  assert.equal(needsSecondRun(exampleResult({ loop: 1.12 }), false), true);
+  assert.equal(needsSecondRun(exampleResult(allTimes(0.96)), false), true);
 });
 
 test('slower counts only when the second run finds the same', () => {
   assert.equal(slow.verdict, 'slower');
-  assert.equal(slow.state.slowdown?.version, '8.1.0-dev.2');
+  assert.equal(slow.state.slowdown?.now.version, '8.1.0-dev.2');
   assert.equal(night(start, allTimes(1.05), allTimes(1.02)).verdict, 'unsure');
   assert.equal(night(start, allTimes(1.05)).verdict, 'unsure');
   assert.equal(night(start, { loop: 1.2 }, { order: 1.2 }).verdict, 'unsure');
@@ -56,14 +56,86 @@ test('a confirmed faster build becomes the reference', () => {
   assert.equal(night(start, allTimes(0.9), allTimes(0.99)).state.reference.version, '8.0.1');
 });
 
-test('a faster build with one slower request does not become the reference', () => {
-  const mixed = { ...allTimes(0.9), loop: 1.08 };
-  assert.equal(night(start, mixed, mixed).state.reference.version, '8.0.1');
+test('a gain on one request is protected, too, when both runs find it on the same one', () => {
+  const gained = night(start, { loop: 0.85 }, { loop: 0.85 });
+  assert.equal(needsSecondRun(exampleResult({ loop: 0.85 }), false), true);
+  assert.equal(gained.verdict, 'faster');
+  // The gain is lost again: against the new reference, `loop` costs 118%.
+  assert.equal(night(gained.state, { loop: 1.18 }, { loop: 1.18 }).verdict, 'slower');
+  assert.equal(night(start, { loop: 0.85 }, { order: 0.85 }).verdict, 'unsure');
+  assert.equal(night(start, { loop: 0.92 }).verdict, 'same');
+});
+
+test('a build that is faster and also costs more somewhere is not the reference', () => {
+  const oneSlower = { ...allTimes(0.9), loop: 1.08 };
+  assert.equal(needsSecondRun(exampleResult(oneSlower), false), false);
+  assert.equal(night(start, oneSlower).verdict, 'mixed');
+  assert.equal(night(start, oneSlower).state.reference.version, '8.0.1');
+  const slowerInAll = { ...allTimes(1.02), loop: 0.88 };
+  assert.equal(night(start, slowerInAll, slowerInAll).state.reference.version, '8.0.1');
+});
+
+test('one noisy round decides nothing', () => {
+  const noise = [1, 1.6, 1];
+  assert.equal(needsSecondRun(exampleResult({}, { noise }), false), false);
+  assert.equal(needsSecondRun(exampleResult(allTimes(1.05), { noise: [1, 0.6, 1] }), false), true);
+});
+
+test('a build that is the reference itself is the same, whatever was measured', () => {
+  const itself = exampleResult(allTimes(1.2), { version: '8.0.1' });
+  assert.equal(needsSecondRun(itself, false), false);
+  assert.equal(judge(start, itself, undefined, false).verdict, 'same');
+});
+
+test('while a slowdown is reported, what is not clearly fine is measured again', () => {
+  assert.equal(needsSecondRun(exampleResult(allTimes(1.02)), true), true);
+  assert.equal(needsSecondRun(exampleResult(allTimes(1.01)), true), false);
+});
+
+test('after a partial repair, tonight’s version is the one to accept', () => {
+  const options = { version: '8.1.0-dev.5' };
+  const { verdict, state } = night(slow.state, allTimes(1.02), allTimes(1.02), options);
+  assert.equal(verdict, 'partly');
+  assert.equal(state.slowdown?.now.version, '8.1.0-dev.5');
+  const accepted = night(state, allTimes(1.02), undefined, { accepted: true });
+  assert.equal(accepted.state.reference.version, '8.1.0-dev.5');
+});
+
+test('a second slowdown on top of the first is news, and the first one again is not', () => {
+  const again = night(slow.state, allTimes(1.06), allTimes(1.06));
+  assert.equal(again.grew, false);
+  const more = night(again.state, allTimes(1.09), allTimes(1.09), { version: '8.1.0-dev.4' });
+  assert.equal(more.grew, true);
+  assert.equal(more.state.slowdown?.told.version, '8.1.0-dev.4');
+  assert.equal(night(more.state, allTimes(1.09), allTimes(1.09)).grew, false);
+  const other = night(
+    slow.state,
+    { ...allTimes(1.05), loop: 1.2 },
+    { ...allTimes(1.05), loop: 1.2 },
+  );
+  assert.equal(other.grew, true);
+});
+
+test('after a partial repair, the same slowdown is news again', () => {
+  const partly = night(slow.state, allTimes(1.016), allTimes(1.016));
+  assert.equal(night(partly.state, allTimes(1.05), allTimes(1.05)).grew, true);
+});
+
+test('a night just under the limit does not hide where the slowdown began', () => {
+  const fine = night(start, {}, undefined, { version: '8.1.0-dev.1' });
+  const missed = night(fine.state, allTimes(1.029), undefined, { version: '8.1.0-dev.2' });
+  const found = night(missed.state, allTimes(1.04), allTimes(1.04), { version: '8.1.0-dev.3' });
+  assert.equal(found.state.slowdown?.before.version, '8.1.0-dev.1');
+});
+
+test('what is reported as slower is what both runs found', () => {
+  const { slower } = night(start, { loop: 1.2, order: 1.12 }, { order: 1.12 });
+  assert.deepEqual(slower, { overall: false, requests: ['order'] });
 });
 
 test('a slowdown ends when the cost is clearly back, and not at the limit', () => {
   const atTheLimit = night(slow.state, allTimes(1.025));
-  assert.equal(atTheLimit.verdict, 'unsure');
+  assert.equal(atTheLimit.verdict, 'partly');
   assert.ok(atTheLimit.state.slowdown);
   const repaired = night(slow.state, allTimes(1));
   assert.equal(repaired.verdict, 'repaired');
@@ -86,7 +158,7 @@ test('a slowdown keeps its first night, and names the last version before it', (
   const first = night(fine.state, allTimes(1.05), allTimes(1.05));
   const second = night(first.state, allTimes(1.06), allTimes(1.06), { version: '8.1.0-dev.3' });
   const { slowdown } = second.state;
-  assert.equal(slowdown?.version, '8.1.0-dev.3');
+  assert.equal(slowdown?.now.version, '8.1.0-dev.3');
   assert.equal(slowdown?.first.version, '8.1.0-dev.2');
   assert.equal(slowdown?.before.version, '8.1.0-dev.1');
 });

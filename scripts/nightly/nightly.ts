@@ -16,15 +16,23 @@ import type { Result } from '../report.ts';
 import { main } from '../tools.ts';
 import {
   type Call,
+  growthNote,
   isAccepted,
   offerToAccept,
   type Problem,
   slowdownIssue,
   tell,
 } from './issues.ts';
-import { firstState, judge, needsSecondRun, type State } from './judge.ts';
-import { type Behind, behindNote, type Night, ORM, page } from './page.ts';
-import { buildIn, namesIn, readResult } from './result.ts';
+import {
+  candidateOf,
+  firstState,
+  judge,
+  needsSecondRun,
+  referenceOf,
+  type State,
+} from './judge.ts';
+import { type Behind, behindNote, FORMAT, type Night, ORM, page } from './page.ts';
+import { readResult } from './result.ts';
 
 /** `dev` is published minutes after each push to `main`, so a day means that this fails. */
 const BEHIND_FOR_MS = 24 * 60 * 60 * 1000;
@@ -82,13 +90,14 @@ async function reference(): Promise<void> {
     file && JSON.parse(Buffer.from(file.content, 'base64').toString());
   const latest = (await readPublished())['dist-tags']['latest'];
   setOutput('reference', state?.reference.version ?? latest ?? '');
+  setOutput('reported', String(state?.slowdown !== undefined));
 }
 
 /** Says whether a second run is needed, and of which version, because `dev` may move on. */
-async function look(folder: string): Promise<void> {
+function look(folder: string, isReported: boolean): void {
   const result = resultIn(folder);
-  setOutput('dev', buildIn(result, namesIn(result).candidate).version);
-  setOutput('again', String(needsSecondRun(result)));
+  setOutput('dev', candidateOf(result).version);
+  setOutput('again', String(needsSecondRun(result, isReported)));
 }
 
 async function howFarBehind(commit: string): Promise<Behind | undefined> {
@@ -114,35 +123,78 @@ Look at [the workflow that publishes it](${ORM}/actions/workflows/publish.yml). 
   };
 }
 
-/** Judges the night, tells of what is wrong, and writes the files of the `nightly` branch. */
+function readNight(file: string): Night {
+  const night: Night = JSON.parse(readFileSync(file, 'utf8'));
+  if (night.format !== FORMAT) throw new Error(`${file} has format ${night.format}, not ${FORMAT}`);
+  return night;
+}
+
+/**
+ * Judges the night, writes the files of the `nightly` branch, and tells of what is wrong. The night
+ * is written first, so that a failure of GitHub can't lose it, and the state last, so that the next
+ * night tells what this one couldn't.
+ */
 async function record(branch: string, firstFolder: string, secondFolder: string): Promise<void> {
   const first = resultIn(firstFolder);
   const second = existsSync(secondFolder) ? resultIn(secondFolder) : undefined;
+  const runs = [first, ...(second ? [second] : [])];
   const stateFile = join(branch, 'state.json');
   const before: State = existsSync(stateFile)
     ? JSON.parse(readFileSync(stateFile, 'utf8'))
     : firstState(first);
-  const compared = buildIn(first, namesIn(first).reference).version;
+  const [dev, compared] = [candidateOf(first), referenceOf(first).version];
   if (compared !== before.reference.version) {
     throw new Error(`Compared with ${compared}, but the reference is ${before.reference.version}`);
   }
 
+  const failures: unknown[] = [];
+  const ask = <T>(question: Promise<T>): Promise<T | undefined> =>
+    question.catch((error) => {
+      failures.push(error);
+      return undefined;
+    });
   const known = before.slowdown?.issue;
-  const { verdict, state } = judge(before, first, second, await isAccepted(here, known));
-  const dev = buildIn(first, namesIn(first).candidate);
-  const behind = await howFarBehind(dev.commit);
+  const accepted = await ask(isAccepted(here, known));
+  const behind = await ask(howFarBehind(dev.commit));
+  const judgement = judge(before, first, second, accepted ?? false);
+  const { verdict, state } = judgement;
   const assignee = process.env['NIGHTLY_ASSIGNEE'];
-  let slowdown = state.slowdown;
-  if (verdict === 'slower' && slowdown && second) {
+
+  const night: Night = {
+    format: FORMAT,
+    first,
+    ...(second && { second }),
+    verdict,
+    ...(behind && { behind }),
+  };
+  const results = join(branch, 'results');
+  mkdirSync(results, { recursive: true });
+  const name = `${first.date.replaceAll(':', '-')}.json`;
+  writeFileSync(join(results, name), `${JSON.stringify(night)}\n`);
+  const nights = readdirSync(results)
+    .toSorted()
+    .map((file) => readNight(join(results, file)));
+  writeFileSync(join(branch, 'README.md'), page(nights, assignee));
+  console.log(`${dev.version} against ${compared}: ${verdict}`);
+  if (failures.length > 0) throw failures[0];
+
+  let { slowdown } = state;
+  if (slowdown) {
     await offerToAccept(here);
-    const problem = slowdownIssue(slowdown, first, second, runUrl());
-    const issue = await tell(here, { label: 'nightly-slower', known, problem, over: '', assignee });
+    const issue = await tell(here, {
+      label: 'nightly-slower',
+      known,
+      problem: slowdownIssue(judgement, slowdown, runs, runUrl()),
+      news: judgement.grew && before.slowdown ? growthNote(before.slowdown, runs) : undefined,
+      over: '',
+      assignee,
+    });
     if (issue !== undefined) slowdown = { ...slowdown, issue };
-  } else if (slowdown === undefined) {
+  } else {
     const over =
       verdict === 'accepted'
         ? `Accepted. From now on, the nightly run compares with ${state.reference.version}.`
-        : `The cost is back: \`dev\` (${dev.version}) is as fast as ${compared} again. [The run](${runUrl()})`;
+        : `The cost is back: \`dev\` (${dev.version}) is not slower than ${compared} any more. [The run](${runUrl()})`;
     await tell(here, { label: 'nightly-slower', known, over });
   }
   await tell(here, {
@@ -151,19 +203,8 @@ async function record(branch: string, firstFolder: string, secondFolder: string)
     over: `\`dev\` has caught up: it is ${dev.version}.`,
     assignee,
   });
-
-  const night: Night = { first, ...(second && { second }), verdict, ...(behind && { behind }) };
-  const results = join(branch, 'results');
-  mkdirSync(results, { recursive: true });
-  const name = `${first.date.replaceAll(':', '-')}.json`;
-  writeFileSync(join(results, name), `${JSON.stringify(night)}\n`);
   const next = { ...state, ...(slowdown && { slowdown }) };
   writeFileSync(stateFile, `${JSON.stringify(next, null, 2)}\n`);
-  const nights = readdirSync(results)
-    .toSorted()
-    .map((file): Night => JSON.parse(readFileSync(join(results, file), 'utf8')));
-  writeFileSync(join(branch, 'README.md'), page(nights));
-  console.log(`${dev.version} against ${compared}: ${verdict}`);
 }
 
 /** Tells of jobs that failed. `NEEDS` is what GitHub knows about the jobs before this one. */
@@ -191,7 +232,7 @@ await main(async () => {
   const [command, ...folders] = process.argv.slice(2);
   const [one = '', two = '', three = ''] = folders;
   if (command === 'reference') await reference();
-  else if (command === 'look') await look(one);
+  else if (command === 'look') look(one, two === 'true');
   else if (command === 'record') await record(one, two, three);
   else if (command === 'failed') await failed();
   else throw new Error('Usage: nightly.ts reference | look | record | failed');

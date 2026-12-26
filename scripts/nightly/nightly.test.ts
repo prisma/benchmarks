@@ -17,10 +17,12 @@ after(() => rmSync(folder, { recursive: true }));
 const changes: string[] = [];
 let oldestMissing = new Date();
 let labels: { name: string }[] = [];
+let isDown = false;
 const github = createServer(async (request, response) => {
   const [method, url] = [request.method, request.url ?? ''];
   const sent = (await request.toArray()).join('');
   if (method !== 'GET') changes.push(`${method} ${url.replace('/repos/prisma/benchmarks/', '')}`);
+  if (isDown) response.statusCode = 502;
   const answer = () => {
     if (url.includes('/compare/')) {
       return {
@@ -94,6 +96,17 @@ test('a dev that has been behind main for more than a day opens an issue', async
   assert.match(readFileSync(join(branch, 'README.md'), 'utf8'), /behind `main` of prisma\/orm/);
 });
 
+test('when GitHub fails, the night is kept, and the next one tells what this one could not', async () => {
+  rmSync(branch, { recursive: true, force: true });
+  oldestMissing = new Date();
+  isDown = true;
+  await assert.rejects(night('2026-12-25', 1.05, 1.05), /502/);
+  isDown = false;
+  assert.match(readFileSync(join(branch, 'README.md'), 'utf8'), /2026-12-25 .*slower/);
+  assert.equal(existsSync(join(branch, 'state.json')), false);
+  assert.deepEqual(await night('2026-12-26', 1.05, 1.05), ['POST labels', 'POST issues']);
+});
+
 test('a result that is not valid is refused before anything is written', async () => {
   rmSync(branch, { recursive: true, force: true });
   mkdirSync(join(folder, 'bad'));
@@ -117,6 +130,6 @@ test('the look at a result names the version to measure again', async () => {
   const file = join(folder, 'output');
   mkdirSync(join(folder, 'look'));
   writeFileSync(join(folder, 'look/result.json'), JSON.stringify(exampleResult(allTimes(1.05))));
-  await run(['look', join(folder, 'look')], { GITHUB_OUTPUT: file });
+  await run(['look', join(folder, 'look'), 'false'], { GITHUB_OUTPUT: file });
   assert.equal(readFileSync(file, 'utf8'), 'dev=8.1.0-dev.2\nagain=true\n');
 });

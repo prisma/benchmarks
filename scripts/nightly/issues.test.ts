@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { allTimes, exampleResult } from './example.ts';
-import { type Call, isAccepted, slowdownIssue, tell } from './issues.ts';
+import { type Call, growthNote, isAccepted, slowdownIssue, tell } from './issues.ts';
 import { firstState, judge } from './judge.ts';
 
 interface Issue {
@@ -94,18 +94,58 @@ test('only the label accepts a slowdown, and closing the issue does not', async 
   assert.equal(await isAccepted(call, undefined), false);
 });
 
+test('news about an open issue is a comment, because an update reaches nobody', async () => {
+  const { comments, call } = fakeGitHub();
+  await tell(call, { label: 'nightly-slower', problem, over });
+  await tell(call, { label: 'nightly-slower', problem, over, news: 'Slower again' });
+  assert.deepEqual(comments, ['Slower again']);
+});
+
+const twice = (one: Record<string, number>, two: Record<string, number>, version?: string) => {
+  const candidate = version ?? '8.1.0-dev.2';
+  return [
+    exampleResult(one, { version: candidate }),
+    exampleResult(two, { others: [], candidate, version: candidate }),
+  ] as const;
+};
+const issueAfter = (runs: ReturnType<typeof twice>, state = firstState(runs[0])) => {
+  const judgement = judge(state, ...runs, false);
+  assert.ok(judgement.state.slowdown);
+  const issue = slowdownIssue(judgement, judgement.state.slowdown, runs, 'https://example.com/run');
+  return { ...issue, state: judgement.state };
+};
+
 test('the issue about a slowdown says how much, since when, and how to see it oneself', () => {
-  const first = exampleResult({ ...allTimes(1.05), loop: 1.2 });
-  const second = exampleResult(
-    { ...allTimes(1.05), loop: 1.2 },
-    { others: [], candidate: '8.1.0-dev.2' },
-  );
-  const { state } = judge(firstState(first), first, second, false);
-  assert.ok(state.slowdown);
-  const { title, body } = slowdownIssue(state.slowdown, first, second, 'https://example.com/run');
-  assert.match(title, /6% more CPU time/);
+  const factors = { ...allTimes(1.05), loop: 1.2 };
+  const { title, body } = issueAfter(twice(factors, factors));
+  assert.match(title, /6% more CPU time than 8\.0\.1/);
   assert.match(body, /\| loop +\| +120\.0% \| +120\.0% \|/);
   assert.match(body, /compare\/a{40}\.\.\.b{40}/);
   assert.match(body, /pnpm compare 8\.0\.1 8\.1\.0-dev\.2/);
   assert.match(body, /`accepted`/);
+});
+
+test('the title names only what both runs found', () => {
+  const { title } = issueAfter(twice({ loop: 1.2, order: 1.12 }, { order: 1.12 }));
+  assert.match(title, /12% more CPU time on `order` than/);
+  assert.doesNotMatch(title, /loop/);
+});
+
+test('after a partial repair, the issue has the numbers and the version of tonight', () => {
+  const { state } = issueAfter(twice(allTimes(1.08), allTimes(1.08)));
+  const { title, body } = issueAfter(twice(allTimes(1.02), allTimes(1.02), '8.1.0-dev.5'), state);
+  assert.match(title, /only partly repaired/);
+  assert.match(body, /102\.0%/);
+  assert.match(body, /then takes 8\.1\.0-dev\.5 as the reference/);
+  assert.doesNotMatch(body, /108/);
+});
+
+test('the note on a further slowdown says what it was before, and where to look', () => {
+  const { state } = issueAfter(twice(allTimes(1.05), allTimes(1.05)));
+  assert.ok(state.slowdown);
+  const worse = { ...allTimes(1.09), order: 1.3 };
+  const note = growthNote(state.slowdown, twice(worse, worse, '8.1.0-dev.4'));
+  assert.match(note, /now takes 110\.9%.* It was 105\.0% with 8\.1\.0-dev\.2/);
+  assert.match(note, /`order` grew most, from 105\.0% to 130\.0%/);
+  assert.match(note, /between 8\.1\.0-dev\.2 and 8\.1\.0-dev\.4/);
 });

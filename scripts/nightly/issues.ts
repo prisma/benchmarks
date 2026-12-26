@@ -1,7 +1,16 @@
-import type { Result } from '../report.ts';
-import { LIMITS, type State, type Version } from './judge.ts';
+import type { Cost, Result } from '../report.ts';
+import {
+  candidateOf,
+  HALF_LIMITS,
+  type Judgement,
+  LIMITS,
+  meanCost,
+  referenceOf,
+  type Slowdown,
+  type Version,
+} from './judge.ts';
 import { exact, ORM, row } from './page.ts';
-import { buildIn, costOfCandidate, namesIn } from './result.ts';
+import { costOfCandidate } from './result.ts';
 
 /** Calls GitHub's API for this repository. An issue that doesn't exist is `undefined`. */
 export type Call = (
@@ -38,11 +47,13 @@ export async function tell(
     readonly problem?: Problem | undefined;
     /** What to say when the problem is over. */
     readonly over: string;
+    /** What to say about a problem that got worse, because an update alone reaches nobody. */
+    readonly news?: string | undefined;
     readonly known?: number | undefined;
     readonly assignee?: string | undefined;
   },
 ): Promise<number | undefined> {
-  const { label, problem, over, known, assignee } = about;
+  const { label, problem, over, news, known, assignee } = about;
   const [open] = (await call('GET', `issues?state=open&labels=${label}`)) as Issue[];
   const issue = (await get(call, known)) ?? open;
   const comment = (body: string) => call('POST', `issues/${issue?.number}/comments`, { body });
@@ -61,6 +72,7 @@ export async function tell(
   }
   if (issue.state !== 'open') await comment('Open again, because the problem is still there.');
   await call('PATCH', `issues/${issue.number}`, { ...problem, state: 'open' });
+  if (news) await comment(news);
   return issue.number;
 }
 
@@ -79,53 +91,80 @@ export const offerToAccept = (call: Call): Promise<unknown> =>
 
 const commits = (from: Version, to: Version): string =>
   from.commit === 'unknown' || to.commit === 'unknown'
-    ? `${from.version} and ${to.version}`
-    : `[${from.version} and ${to.version}](${ORM}/compare/${from.commit}...${to.commit})`;
+    ? `between ${from.version} and ${to.version}`
+    : `[between ${from.version} and ${to.version}](${ORM}/compare/${from.commit}...${to.commit})`;
 
+const more = (share: number) => `${(100 * (share - 1)).toFixed(0)}% more CPU time`;
+
+/** Names only what both runs found, and not what one of them did. */
+function titleOf({ verdict, slower }: Judgement, cost: Cost, reference: Version): string {
+  if (verdict === 'partly') return 'Prisma 8 got slower, and is only partly repaired';
+  const found = slower.overall
+    ? more(cost.overall)
+    : slower.requests
+        .map((name) => `${more(cost.requests[name] ?? Number.NaN)} on \`${name}\``)
+        .join(' and ');
+  return `Prisma 8 got slower: \`dev\` takes ${found} than ${reference.version}`;
+}
+
+/** What is true tonight about a slowdown that was reported, or has to be. */
 export function slowdownIssue(
-  { since, first: began, before }: NonNullable<State['slowdown']>,
-  first: Result,
-  second: Result,
+  judgement: Judgement,
+  slowdown: Slowdown,
+  runs: readonly Result[],
   run: string,
 ): Problem {
-  const { reference, candidate } = namesIn(first);
-  const [from, to] = [buildIn(first, reference), buildIn(first, candidate)];
-  const costs = [first, second].map(costOfCandidate);
+  const [first] = runs;
+  if (first === undefined) throw new Error('There is no run to report');
+  const [from, to] = [referenceOf(first), candidateOf(first)];
+  const costs = runs.map(costOfCandidate);
   const lines = Object.keys(costs[0]?.requests ?? {}).map((request) =>
     row([
       request.padEnd(9),
       ...costs.map(({ requests }) => exact(requests[request] ?? Number.NaN).padStart(7)),
     ]),
   );
-  const more = Math.round(
-    costs.reduce((sum, { overall }) => sum + 100 * (overall - 1), 0) / costs.length,
-  );
-  // One request can be much slower while all ten together are not.
-  const worst = Object.keys(costs[0]?.requests ?? {}).toSorted(
-    (a, b) => (costs[0]?.requests[b] ?? 0) - (costs[0]?.requests[a] ?? 0),
-  )[0];
-  const what = more >= 3 ? `takes ${more}% more CPU time` : `takes more CPU time on \`${worst}\``;
+  const tonight =
+    judgement.verdict === 'partly'
+      ? `\`dev\` (${to.version}) is no longer found over the limit in two runs, which is ${LIMITS}. But it isn't clearly within ${HALF_LIMITS} either, so part of the slowdown is still there.`
+      : `The nightly run measured \`dev\` (${to.version}) against the reference version ${from.version}, twice, on two machines. Both times the difference was over the limit, which is ${LIMITS}.`;
   return {
-    title: `Prisma 8 got slower: \`dev\` ${what} than ${from.version}`,
-    body: `The nightly run measured \`dev\` (${to.version}) against the reference version ${from.version}, twice, on two machines. Both times the difference was over the limit, which is ${LIMITS}.
+    title: titleOf(judgement, meanCost(costs), from),
+    body: `${tonight}
 
-Node's CPU time per request, as a share of the reference:
+Node's CPU time per request, as a share of the reference, ${from.version}:
 
-| | first run | second run |
-|---|---:|---:|
+${row(['', ...['first run', 'second run'].slice(0, runs.length)])}
+|---|${'---:|'.repeat(runs.length)}
 ${lines.join('\n')}
 ${row(['all ten  ', ...costs.map(({ overall }) => exact(overall).padStart(7))])}
 
-- It was first seen on ${since}. The step over the limit is between ${commits(before, began)}. If the cost grew slowly, only its last part is there.
+- It was first confirmed on ${slowdown.since}, in ${slowdown.first.version}. The last build before that which was clearly not slower was ${slowdown.before.version}. The cause is ${commits(slowdown.before, slowdown.first)}, unless the cost grew slowly over a longer time.
 - To see it yourself: \`pnpm compare ${from.version} ${to.version}\`
 - [The last run](${run}), and [every night](../blob/nightly/README.md)
 
 ## What to do
 
-- **Repair it.** The nightly run closes this issue when the cost is back.
-- **Or accept it,** if it is worth its cost: add the label \`${ACCEPTED}\`. The next nightly run then compares with ${to.version}, or with a later version if this text names one by then, and closes this issue.
+- **Repair it.** The nightly run closes this issue when the cost is within ${HALF_LIMITS}.
+- **Or accept it,** if it is worth its cost: add the label \`${ACCEPTED}\`. The next nightly run then takes ${to.version} as the reference, or the version that this text names by then, and closes this issue.
 
-Closing this issue accepts nothing. It opens again while \`dev\` is slower.
+Closing this issue accepts nothing. It opens again while the slowdown lasts.
 `,
   };
 }
+
+/** What to say when a further slowdown came on top. */
+export function growthNote(before: Slowdown, runs: readonly Result[]): string {
+  const { told } = before;
+  const cost = meanCost(runs.map(costOfCandidate));
+  const worst = Object.keys(cost.requests).toSorted(
+    (a, b) => grown(cost, told.cost, b) - grown(cost, told.cost, a),
+  )[0];
+  const [first] = runs;
+  if (first === undefined || worst === undefined) throw new Error('There is no run to report');
+  const to = candidateOf(first);
+  return `**It got slower again.** Over all ten requests, \`dev\` (${to.version}) now takes ${exact(cost.overall)} of the reference's CPU time. It was ${exact(told.cost.overall)} with ${told.version}. \`${worst}\` grew most, from ${exact(told.cost.requests[worst] ?? Number.NaN)} to ${exact(cost.requests[worst] ?? Number.NaN)}. The cause is ${commits(told, to)}.`;
+}
+
+const grown = (cost: Cost, before: Cost, name: string) =>
+  (cost.requests[name] ?? 0) - (before.requests[name] ?? 0);

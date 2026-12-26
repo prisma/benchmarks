@@ -41,7 +41,9 @@ jobs:
         env:
           REFERENCE: ${{ steps.reference.outputs.reference }}
       - id: look
-        run: pnpm nightly look .builds/results
+        run: pnpm nightly look .builds/results "$REPORTED"
+        env:
+          REPORTED: ${{ steps.reference.outputs.reported }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: first
@@ -93,6 +95,7 @@ jobs:
         with:
           path: measured
       - name: Open the branch with the results, or begin it
+        id: branch
         run: |
           if git ls-remote --exit-code origin "refs/heads/$NIGHTLY_BRANCH"; then
             git fetch --depth 1 origin "$NIGHTLY_BRANCH"
@@ -105,7 +108,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           # Whom to assign to a new issue. May stay empty.
           NIGHTLY_ASSIGNEE: ${{ vars.NIGHTLY_ASSIGNEE }}
+      # Also when GitHub failed while the step above told of a problem: the night is written by then.
       - name: Push the results
+        if: ${{ !cancelled() && steps.branch.outcome == 'success' }}
         working-directory: nightly
         run: |
           git config user.name 'github-actions[bot]'
@@ -121,6 +126,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: write
       contents: read
       issues: write
     steps:
@@ -136,3 +142,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           NEEDS: ${{ toJSON(needs) }}
           NIGHTLY_ASSIGNEE: ${{ vars.NIGHTLY_ASSIGNEE }}
+      # GitHub switches a schedule off after 60 days without activity in a public repository, and its
+      # documentation doesn't say whether the pushes to `nightly` count. So this switches it on again.
+      - name: Keep the schedule on
+        if: ${{ !cancelled() }}
+        run: gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}

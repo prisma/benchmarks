@@ -100,6 +100,12 @@ export function buildIn({ clients }: Result, name: string): { version: string; c
   return { version: client.version, commit: client.commit ?? 'unknown' };
 }
 
+/** What the reference and its copy differ by is noise. */
+export function costOfCopy(result: Result): Cost {
+  const { reference, copy } = namesIn(result);
+  return costOf(result.rounds, copy, [reference]);
+}
+
 export function costOfCandidate(result: Result): Cost {
   const { reference, copy, candidate } = namesIn(result);
   return costOf(result.rounds, candidate, [reference, copy]);
