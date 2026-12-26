@@ -23,16 +23,20 @@ interface Attestations {
   }[];
 }
 
-async function read<T>(path: string): Promise<T> {
+async function request(path: string): Promise<Response> {
   const signal = AbortSignal.timeout(TIMEOUT_MS);
   const response = await fetch(`${REGISTRY}/${path}`, { signal }).catch((error) => {
     throw new Error(`Could not reach the npm registry: ${error.message}`);
   });
-  if (!response.ok) throw new Error(`The npm registry answered ${path} with ${response.status}`);
-  return response.json();
+  if (response.ok || response.status === 404) return response;
+  throw new Error(`The npm registry answered ${path} with ${response.status}`);
 }
 
-export const readPublished = (): Promise<Published> => read(MAIN_PACKAGE);
+export async function readPublished(): Promise<Published> {
+  const response = await request(MAIN_PACKAGE);
+  if (!response.ok) throw new Error('The npm registry has no Prisma 8');
+  return response.json();
+}
 
 /** The exact version of Prisma 8 that a tag such as `dev`, or a version, stands for. */
 export function versionOf(
@@ -45,13 +49,14 @@ export function versionOf(
 
 /**
  * The commit of prisma/orm from which a version was published. The packages don't name it, but
- * their provenance, which npm publishes with them, does.
+ * their provenance, which npm publishes with them, does. For a version without any, npm answers 404.
  */
 export async function commitOf(version: string): Promise<string> {
-  return commitIn(await read(`-/npm/v1/attestations/${MAIN_PACKAGE}@${version}`));
+  const response = await request(`-/npm/v1/attestations/${MAIN_PACKAGE}@${version}`);
+  return response.ok ? commitIn(await response.json()) : 'unknown';
 }
 
-export function commitIn({ attestations }: Attestations): string {
+function commitIn({ attestations }: Attestations): string {
   const provenance = attestations.find(({ predicateType }) =>
     predicateType.includes('/provenance/'),
   );
