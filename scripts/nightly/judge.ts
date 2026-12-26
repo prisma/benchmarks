@@ -2,8 +2,8 @@ import type { Cost, Result } from '../report.ts';
 import { buildIn, costOfCandidate, namesIn } from './result.ts';
 
 /**
- * More than two copies of one build ever differed on GitHub's Linux machines: up to 1.2% over all
- * requests, and up to 5.7% on one of them.
+ * More than two copies of one build ever differed on GitHub's Linux machines: up to 1.3% over all
+ * requests, and up to 7.5% on one of them, in 14 runs.
  */
 const OVERALL_LIMIT = 0.03;
 const REQUEST_LIMIT = 0.1;
