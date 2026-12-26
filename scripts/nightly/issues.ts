@@ -107,7 +107,7 @@ export function slowdownIssue(
   const what = more >= 3 ? `takes ${more}% more CPU time` : `takes more CPU time on \`${worst}\``;
   return {
     title: `Prisma 8 got slower: \`dev\` ${what} than ${from.version}`,
-    body: `The nightly run measured \`dev\` (${to.version}) against the reference version ${from.version}, twice, on two machines. Both times it was ${LIMITS}.
+    body: `The nightly run measured \`dev\` (${to.version}) against the reference version ${from.version}, twice, on two machines. Both times the difference was over the limit, which is ${LIMITS}.
 
 Node's CPU time per request, as a share of the reference:
 
