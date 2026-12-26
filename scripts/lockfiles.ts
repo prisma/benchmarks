@@ -1,16 +1,22 @@
-/** The packages in a pnpm lockfile, as `name` and `name@version`. */
-function packagesIn(lockfile: string): Map<string, string[]> {
+/** The packages in a pnpm lockfile, as `name@version`. */
+export function packagesIn(lockfile: string): string[] {
   const [, section = ''] = /^packages:\n([\s\S]*?)^snapshots:/m.exec(lockfile) ?? [];
+  return [...section.matchAll(/^ {2}'?(@?[^@\s]+@[^:']+)'?:$/gm)].map(([, found = '']) => found);
+}
+
+function versionsByName(packages: readonly string[]): Map<string, string[]> {
   const found = new Map<string, string[]>();
-  for (const [, name = '', version = ''] of section.matchAll(/^ {2}'?(@?[^@\s]+)@([^:']+)'?:$/gm)) {
-    found.set(name, [...(found.get(name) ?? []), version].sort());
+  for (const each of packages) {
+    const at = each.indexOf('@', 1);
+    const name = each.slice(0, at);
+    found.set(name, [...(found.get(name) ?? []), each.slice(at + 1)].sort());
   }
   return found;
 }
 
-/** The packages of which the lockfiles have different versions, without our own. */
-export function differingPackages(lockfiles: string[]): string[] {
-  const all = lockfiles.map(packagesIn);
+/** The packages of which the builds have different versions, without our own. */
+export function differingPackages(builds: readonly (readonly string[])[]): string[] {
+  const all = builds.map(versionsByName);
   const names = new Set(all.flatMap((packages) => [...packages.keys()]));
   return [...names]
     .filter((name) => !name.startsWith('@prisma/orm-'))

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { differingPackages } from './lockfiles.ts';
+import { differingPackages, packagesIn } from './lockfiles.ts';
 
 const lockfile = (...packages: string[]) => `lockfileVersion: '9.0'
 
@@ -19,9 +19,16 @@ snapshots:
   other@9.9.9: {}
 `;
 
+test('the packages of a lockfile are listed with their versions, and nothing else is', () => {
+  assert.deepEqual(packagesIn(lockfile('arktype@2.2.9', "'@ark/util@0.56.0'")), [
+    'arktype@2.2.9',
+    '@ark/util@0.56.0',
+  ]);
+});
+
 test('equal lockfiles have no differing packages', () => {
   const one = lockfile('arktype@2.2.9', "'@ark/util@0.56.0'");
-  assert.deepEqual(differingPackages([one, one]), []);
+  assert.deepEqual(differingPackages([packagesIn(one), packagesIn(one)]), []);
 });
 
 test('another version, a second version and a missing package differ, and our own do not', () => {
@@ -33,7 +40,7 @@ test('another version, a second version and a missing package differ, and our ow
     "'@prisma/orm-framework@8.0.1'",
     'pg@8.22.0',
   );
-  assert.deepEqual(differingPackages([first, second]), [
+  assert.deepEqual(differingPackages([first, second].map(packagesIn)), [
     '@ark/util 0.56.0 / none',
     'arktype 2.2.9 / 2.3.0',
     'pathe 2.0.3 / 1.1.2 and 2.0.3',

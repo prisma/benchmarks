@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { differingPackages } from './lockfiles.ts';
+import { packagesIn } from './lockfiles.ts';
 import { run } from './processes.ts';
 import { commitOf, PACKAGES, readPublished, versionOf } from './registry.ts';
 
@@ -96,6 +96,10 @@ export async function keepBuild(name: string, path: string): Promise<void> {
   await buildCheckout(path, folder);
 }
 
+/** The commit of a checkout, with `-dirty` when something in it was changed. */
+export const commitAt = (checkout: string): Promise<string> =>
+  run(['git', 'describe', '--always', '--dirty', '--abbrev=40', '--exclude=*'], checkout);
+
 /** Builds a checkout, and packs it into `folder` as it would be published. */
 async function buildCheckout(path: string, folder: string): Promise<Source> {
   const checkout = resolve(path);
@@ -114,9 +118,8 @@ async function buildCheckout(path: string, folder: string): Promise<Source> {
   for (const name of PACKAGES) {
     await run(['pnpm', 'pack', '--out', join(folder, `${name}.tgz`)], sourceOf(name));
   }
-  const describe = ['git', 'describe', '--always', '--dirty', '--abbrev=40', '--exclude=*'];
   const { version } = readManifest(sourceOf('orm-postgres'));
-  const build = { version, commit: await run(describe, checkout) };
+  const build = { version, commit: await commitAt(checkout) };
   writeFileSync(join(folder, 'build.json'), JSON.stringify(build));
   return readPacked(folder);
 }
@@ -161,11 +164,9 @@ async function install(folder: string, packages: Record<string, string>): Promis
   }
 }
 
-/** Lists the packages by others of which the builds have different versions. */
-export const differingDependencies = (builds: Build[]): string =>
-  differingPackages(
-    builds.map(({ folder }) => readFileSync(join(folder, 'pnpm-lock.yaml'), 'utf8')),
-  ).join(', ') || 'none';
+/** All packages that a build got, as `name@version`. */
+export const packagesOf = ({ folder }: Build): string[] =>
+  packagesIn(readFileSync(join(folder, 'pnpm-lock.yaml'), 'utf8'));
 
 /** Every build runs the same apps, on contracts that it emitted itself. */
 async function addApps(folder: string): Promise<void> {
