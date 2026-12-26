@@ -93,7 +93,13 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: measured
+          name: first
+          path: measured/first
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.confirm.result == 'success'
+        with:
+          name: second
+          path: measured/second
       - name: Open the branch with the results, or begin it
         id: branch
         run: |
