@@ -119,7 +119,7 @@ A [workflow](.github/workflows/nightly.yml) measures `pg`, Prisma 7, the last re
 
 To tell whether `dev` got slower, each night also measures one **reference**, a version of Prisma 8 that stays the same from night to night. So neither many small steps nor a new release can hide a slowdown.
 
-- **A slowdown** is more than 3% over all ten requests, or more than 10% on one of them. It counts only when a second run, on another machine, finds the same.
+- **A slowdown** is more than 3% over all ten requests, or more than 10% on one of them. It counts only when a second run, on another machine, finds the same. We tried this with planted slowdowns: 4% on every request, or 12% on one, was found in more than half of the attempts, so within a few nights. Smaller ones may stay unseen.
 - **It opens one issue,** which every night updates, and which closes when the cost is back. To accept the cost instead, add the label `accepted` to the issue: the version that it names then becomes the reference. Closing the issue accepts nothing.
 - **A faster build** becomes the reference by itself, when the second run confirms it.
 - **There is also an issue** when a run failed, and when `dev` has been behind `main` for more than a day.
