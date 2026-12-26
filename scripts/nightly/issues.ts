@@ -30,6 +30,8 @@ interface Issue {
 export interface Problem {
   readonly title: string;
   readonly body: string;
+  /** Leave the title of an issue that exists as it is. */
+  readonly keepTitle?: boolean;
 }
 
 const get = async (call: Call, number: number | undefined) =>
@@ -64,14 +66,19 @@ export async function tell(
     }
     return undefined;
   }
+  const { title, body } = problem;
   if (issue === undefined) {
-    const { number } = (await call('POST', 'issues', { ...problem, labels: [label] })) as Issue;
+    const { number } = (await call('POST', 'issues', { title, body, labels: [label] })) as Issue;
     // Afterwards, because GitHub refuses a new issue whose assignee doesn't exist.
     if (assignee) await call('POST', `issues/${number}/assignees`, { assignees: [assignee] });
     return number;
   }
   if (issue.state !== 'open') await comment('Open again, because the problem is still there.');
-  await call('PATCH', `issues/${issue.number}`, { ...problem, state: 'open' });
+  await call('PATCH', `issues/${issue.number}`, {
+    ...(!problem.keepTitle && { title }),
+    body,
+    state: 'open',
+  });
   if (news) await comment(news);
   return issue.number;
 }
@@ -98,7 +105,9 @@ const more = (share: number) => `${(100 * (share - 1)).toFixed(0)}% more CPU tim
 
 /** Names only what both runs found, and not what one of them did. */
 function titleOf({ verdict, slower }: Judgement, cost: Cost, reference: Version): string {
-  if (verdict === 'partly') return 'Prisma 8 got slower, and is only partly repaired';
+  if (verdict === 'unconfirmed') {
+    return 'Prisma 8 got slower: not confirmed tonight, and not clearly repaired';
+  }
   const found = slower.overall
     ? more(cost.overall)
     : slower.requests
@@ -131,13 +140,14 @@ export function slowdownIssue(
       ...costs.map(({ requests }) => exact(requests[request] ?? Number.NaN).padStart(7)),
     ]),
   );
-  const tonight =
-    judgement.verdict === 'partly'
-      ? `\`dev\` (${to.version}) is no longer found over the limit in two runs, which is ${LIMITS}. But it isn't clearly within ${HALF_LIMITS} either, so part of the slowdown is still there.`
-      : `The nightly run measured \`dev\` (${to.version}) against the reference version ${from.version}, twice, on two machines. Both times the difference was over the limit, which is ${LIMITS}.`;
+  const isConfirmed = judgement.verdict === 'slower';
+  const measured = isConfirmed
+    ? `The nightly run measured \`dev\` (${to.version}) against the reference version ${from.version}, twice, on two machines. Both times the difference was over the limit, which is ${LIMITS}.`
+    : `${runs.length > 1 ? `**Not confirmed tonight.** The nightly run measured \`dev\` (${to.version}) twice, and it wasn't over the limit both times.` : `**Measured only once tonight,** because the second run gave no result. So nothing is confirmed about \`dev\` (${to.version}).`} The limit is ${LIMITS}. It isn't clearly repaired either, which would be within ${HALF_LIMITS}.`;
   return {
     title: titleOf(judgement, meanCost(costs), from),
-    body: `${tonight}
+    keepTitle: !isConfirmed && runs.length < 2,
+    body: `${measured}
 
 Node's CPU time per request, as a share of the reference, ${from.version}:
 

@@ -92,10 +92,10 @@ test('while a slowdown is reported, what is not clearly fine is measured again',
   assert.equal(needsSecondRun(exampleResult(allTimes(1.01)), true), false);
 });
 
-test('after a partial repair, tonight’s version is the one to accept', () => {
+test('on a night that confirms nothing, tonight’s version is still the one to accept', () => {
   const options = { version: '8.1.0-dev.5' };
   const { verdict, state } = night(slow.state, allTimes(1.02), allTimes(1.02), options);
-  assert.equal(verdict, 'partly');
+  assert.equal(verdict, 'unconfirmed');
   assert.equal(state.slowdown?.now.version, '8.1.0-dev.5');
   const accepted = night(state, allTimes(1.02), undefined, { accepted: true });
   assert.equal(accepted.state.reference.version, '8.1.0-dev.5');
@@ -108,17 +108,26 @@ test('a second slowdown on top of the first is news, and the first one again is 
   assert.equal(more.grew, true);
   assert.equal(more.state.slowdown?.told.version, '8.1.0-dev.4');
   assert.equal(night(more.state, allTimes(1.09), allTimes(1.09)).grew, false);
-  const other = night(
-    slow.state,
-    { ...allTimes(1.05), loop: 1.2 },
-    { ...allTimes(1.05), loop: 1.2 },
-  );
+  const loop = { ...allTimes(1.05), loop: 1.2 };
+  const other = night(slow.state, loop, loop, { version: '8.1.0-dev.4' });
   assert.equal(other.grew, true);
 });
 
-test('after a partial repair, the same slowdown is news again', () => {
-  const partly = night(slow.state, allTimes(1.016), allTimes(1.016));
-  assert.equal(night(partly.state, allTimes(1.05), allTimes(1.05)).grew, true);
+test('the same slowdown is news again after a build that cost less', () => {
+  const next = { version: '8.1.0-dev.4' };
+  const last = { version: '8.1.0-dev.5' };
+  const underTheLimit = night(slow.state, allTimes(1.016), allTimes(1.016), next);
+  assert.equal(night(underTheLimit.state, allTimes(1.05), allTimes(1.05), last).grew, true);
+  const verySlow = night(start, allTimes(1.12), allTimes(1.12));
+  const less = night(verySlow.state, allTimes(1.04), allTimes(1.04), next);
+  assert.equal(less.verdict, 'slower');
+  assert.equal(less.grew, false);
+  assert.equal(night(less.state, allTimes(1.12), allTimes(1.12), last).grew, true);
+});
+
+test('one build did not get slower, whatever two nights measured', () => {
+  const low = night(slow.state, allTimes(1.016), allTimes(1.016));
+  assert.equal(night(low.state, allTimes(1.055), allTimes(1.055)).grew, false);
 });
 
 test('a night just under the limit does not hide where the slowdown began', () => {
@@ -135,7 +144,7 @@ test('what is reported as slower is what both runs found', () => {
 
 test('a slowdown ends when the cost is clearly back, and not at the limit', () => {
   const atTheLimit = night(slow.state, allTimes(1.025));
-  assert.equal(atTheLimit.verdict, 'partly');
+  assert.equal(atTheLimit.verdict, 'unconfirmed');
   assert.ok(atTheLimit.state.slowdown);
   const repaired = night(slow.state, allTimes(1));
   assert.equal(repaired.verdict, 'repaired');

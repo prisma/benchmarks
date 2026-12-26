@@ -48,8 +48,8 @@ export type Verdict =
   | 'same'
   /** Over a limit in both runs. */
   | 'slower'
-  /** A reported slowdown is no longer over a limit in both runs, and not clearly gone. */
-  | 'partly'
+  /** A reported slowdown is not over a limit in two runs tonight, and not clearly gone. */
+  | 'unconfirmed'
   | 'repaired'
   | 'accepted'
   | 'faster'
@@ -85,7 +85,7 @@ const NOTHING: Slower = { overall: false, requests: [] };
 const some = ({ overall, requests }: Slower) => overall || requests.length > 0;
 
 /** What costs more than `base` by more than a part of the limits. */
-function slowerThan(cost: Cost, base: Cost | undefined, part = 1): Slower {
+function slowerThan(cost: Cost, base?: Cost, part = 1): Slower {
   const requests = Object.keys(cost.requests).filter(
     (name) => (cost.requests[name] ?? 0) > (base?.requests[name] ?? 1) + part * REQUEST_LIMIT,
   );
@@ -99,13 +99,15 @@ function inBoth(one: Slower, two: Slower): Slower {
   };
 }
 
-/** What a build gained that would be lost unseen if it didn't become the reference. */
-function gainsOf(cost: Cost): Slower {
+/** What costs less than `base` by more than the limits. */
+function lowerThan(cost: Cost, base?: Cost): Slower {
   const requests = Object.keys(cost.requests).filter(
-    (name) => (cost.requests[name] ?? 1) < 1 - REQUEST_LIMIT,
+    (name) => (cost.requests[name] ?? 1) < (base?.requests[name] ?? 1) - REQUEST_LIMIT,
   );
-  return { overall: cost.overall < 1 - OVERALL_LIMIT, requests };
+  return { overall: cost.overall < (base?.overall ?? 1) - OVERALL_LIMIT, requests };
 }
+/** What a build gained that would be lost unseen if it didn't become the reference. */
+const gainsOf = (cost: Cost) => lowerThan(cost);
 /** Not with a cost elsewhere, or that could grow unseen with each new reference. */
 const costsNothing = (cost: Cost) =>
   cost.overall <= 1 && slowerThan(cost, undefined, CLEARLY).requests.length === 0;
@@ -165,12 +167,15 @@ export function judge(
   const [one, two] = costs;
   const told = { ...tonight, cost: meanCost(costs) };
   if (one && two) {
-    const slower = inBoth(slowerThan(one, undefined), slowerThan(two, undefined));
+    const slower = inBoth(slowerThan(one), slowerThan(two));
     if (some(slower)) {
       const base = slowdown?.told.cost;
-      const grew = !!base && some(inBoth(slowerThan(one, base), slowerThan(two, base)));
+      // One build can't have got slower through a commit.
+      const isOther = slowdown?.told.version !== tonight.version;
+      const grew = !!base && isOther && some(inBoth(slowerThan(one, base), slowerThan(two, base)));
+      const fell = !!base && some(inBoth(lowerThan(one, base), lowerThan(two, base)));
       const next: Slowdown = slowdown
-        ? { ...slowdown, now: tonight, ...(grew && { told }) }
+        ? { ...slowdown, now: tonight, ...((grew || fell) && { told }) }
         : { since: today, now: tonight, first: tonight, before: state.fine, told };
       return { verdict: 'slower', slower, grew, state: { ...rest, slowdown: next } };
     }
@@ -182,14 +187,14 @@ export function judge(
 
   const isFine = !costs.some((cost) => some(slowerThan(cost, undefined, CLEARLY)));
   if (slowdown && !isFine) {
-    const next = { ...rest, slowdown: { ...slowdown, now: tonight, told } };
-    return { ...quiet, verdict: 'partly', state: next };
+    const next = { ...rest, slowdown: { ...slowdown, now: tonight, ...(two && { told }) } };
+    return { ...quiet, verdict: 'unconfirmed', state: next };
   }
   const next = isFine ? { ...rest, fine: tonight } : state;
   if (slowdown) return { ...quiet, verdict: 'repaired', state: next };
   if (one && some(gainsOf(one)) && !costsNothing(one)) {
     return { ...quiet, verdict: 'mixed', state: next };
   }
-  const isSuspect = costs.some((cost) => some(slowerThan(cost, undefined)) || some(gainsOf(cost)));
+  const isSuspect = costs.some((cost) => some(slowerThan(cost)) || some(gainsOf(cost)));
   return { ...quiet, verdict: isSuspect ? 'unsure' : 'same', state: next };
 }

@@ -27,7 +27,7 @@ export const ORM = 'https://github.com/prisma/orm';
 const MEANING: Record<Verdict, string> = {
   same: 'as before',
   slower: '**slower**',
-  partly: '**slower**, but partly repaired',
+  unconfirmed: 'slowdown still open, not confirmed',
   repaired: 'as before again',
   accepted: 'slower cost accepted, new reference',
   faster: 'faster, new reference',

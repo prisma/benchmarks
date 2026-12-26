@@ -139,13 +139,28 @@ test('the title names only what both runs found', () => {
   assert.doesNotMatch(title, /loop/);
 });
 
-test('after a partial repair, the issue has the numbers and the version of tonight', () => {
-  const { state } = issueAfter(twice(allTimes(1.08), allTimes(1.08)));
-  const { title, body } = issueAfter(twice(allTimes(1.02), allTimes(1.02), '8.1.0-dev.5'), state);
-  assert.match(title, /only partly repaired/);
-  assert.match(body, /102\.0%/);
-  assert.match(body, /then takes 8\.1\.0-dev\.5 as the reference/);
-  assert.doesNotMatch(body, /108/);
+test('a night that confirms nothing says so, and claims no repair', () => {
+  const { state } = issueAfter(twice(allTimes(1.045), allTimes(1.045)));
+  const { title, body, keepTitle } = issueAfter(twice(allTimes(1.045), allTimes(1.029)), state);
+  assert.match(title, /not confirmed tonight, and not clearly repaired/);
+  assert.doesNotMatch(`${title}${body}`, /partly/);
+  assert.match(body, /102\.9%/);
+  assert.match(body, /then takes 8\.1\.0-dev\.2 as the reference/);
+  assert.equal(keepTitle, false);
+});
+
+test('a night without a second run keeps the title, and says that it was measured once', async () => {
+  const runs = twice(allTimes(1.08), allTimes(1.08));
+  const { state, ...before } = issueAfter(runs);
+  const judgement = judge(state, runs[0], undefined, false);
+  assert.ok(judgement.state.slowdown);
+  const once = slowdownIssue(judgement, judgement.state.slowdown, [runs[0]], 'https://x.example');
+  assert.match(once.body, /Measured only once tonight/);
+  const { issues, call } = fakeGitHub();
+  await tell(call, { label: 'nightly-slower', problem: before, over });
+  await tell(call, { label: 'nightly-slower', problem: once, over });
+  assert.equal(issues[0]?.title, before.title);
+  assert.equal(issues[0]?.body, once.body);
 });
 
 test('the note on a further slowdown says what it was before, and where to look', () => {
