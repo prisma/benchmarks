@@ -4,7 +4,7 @@ We ran `pnpm compare 8.0.1` on 14 standard machines of GitHub Actions on 26 Dece
 
 ## All runs
 
-These are the shares over all ten requests. No run was left out. Each file has the samples of every round, and `pnpm show <file>` prints its report.
+These are the shares over all ten requests. No run was left out. They ran the benchmark as it was at commit `bf09826`, which is part of [the pull request that added it](https://github.com/prisma/benchmarks/pull/1), and not of `main`. Each file has the samples of every round, and `pnpm show <file>` prints its report.
 
 | Processor | 8.0.1 as a share of Prisma 7 | 8.0.1 as a share of `pg` | Prisma 7 as a share of `pg` | Samples |
 |---|---:|---:|---:|---|
