@@ -9,6 +9,8 @@ const seed = readFileSync(join(import.meta.dirname, 'seed.sql'), 'utf8');
 const LABEL = `shop benchmark ${createHash('sha256').update(seed).digest('hex').slice(0, 8)}`;
 const TABLES = ['Customer', 'Order', 'Item'];
 const LOCK = 7467;
+/** As `apps/shop.prisma` says. */
+const OLDEST_POSTGRES = 16;
 const START_TIMEOUT_MS = 60_000;
 
 export interface Database {
@@ -26,10 +28,17 @@ export async function openDatabase(): Promise<Database> {
   const url = own || startPostgres();
   process.env['SHOP_DATABASE_URL'] = url;
   const client = own ? await connect(url) : await connectWhenReady(url);
-  const { rows } = await client.query('show server_version');
+  const { rows } = await client.query(
+    "select current_setting('server_version') as version, current_setting('server_version_num')::int as number",
+  );
+  if (rows[0].number < OLDEST_POSTGRES * 10_000) {
+    throw new Error(
+      `The benchmark needs PostgreSQL ${OLDEST_POSTGRES} or later, and SHOP_DATABASE_URL leads to ${rows[0].version}.`,
+    );
+  }
   await prepare(client);
   const place = own ? 'the one at SHOP_DATABASE_URL' : 'in a container';
-  return { client, about: `${rows[0].server_version}, ${place}` };
+  return { client, about: `${rows[0].version}, ${place}` };
 }
 
 async function connectWhenReady(url: string): Promise<pg.Client> {
