@@ -26,7 +26,6 @@ import { firstState, judge, needsSecondRun, type State } from './judge.ts';
 import { type Behind, behindNote, type Night, ORM, page } from './page.ts';
 import { buildIn, namesIn, readResult } from './result.ts';
 
-const API = 'https://api.github.com';
 /** `dev` is published minutes after each push to `main`, so a day means that this fails. */
 const BEHIND_FOR_MS = 24 * 60 * 60 * 1000;
 
@@ -38,7 +37,7 @@ function setting(name: string): string {
 
 /** `undefined` for what GitHub doesn't have, and for a label that it has already. */
 async function github(method: string, path: string, sent?: Record<string, unknown>) {
-  const response = await fetch(`${API}/${path}`, {
+  const response = await fetch(`${setting('GITHUB_API_URL')}/${path}`, {
     method,
     headers: {
       accept: 'application/vnd.github+json',
