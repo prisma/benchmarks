@@ -4,7 +4,7 @@ import { cpus, release, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { output } from './builds.ts';
 import { ALL_REQUESTS } from './requests.ts';
-import { allowedCores } from './tools.ts';
+import { allowedCores, SERVER_FLAGS } from './tools.ts';
 
 /** The name of the row for all requests together. */
 const ALL = 'all ten';
@@ -127,6 +127,7 @@ export const machine = (): Record<string, string> => ({
   Memory: `${Math.round(totalmem() / 2 ** 30)} GB`,
   'Operating system': `${systemName()}, kernel ${release()}`,
   Node: process.version,
+  'Flags of the measured servers': SERVER_FLAGS.join(' '),
 });
 
 /** The whole report, as markdown that is also readable as plain text. */
