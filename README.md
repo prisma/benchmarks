@@ -29,20 +29,21 @@ To use a PostgreSQL of your own, version 16 or later, set `SHOP_DATABASE_URL` to
 
 ## Read the table
 
-This is one of the tables that the command prints: Node's CPU time per request, as a share of what `pg` takes. It comes from a standard machine of GitHub Actions on 25 December 2026, with Prisma 8.0.1, Prisma 7.10.1 and `pg` 8.23.1. The [whole report](reference-report.md) has the others.
+This is one of the tables that the command prints: Node's CPU time per request, as a share of what `pg` takes. It comes from `pnpm compare 8.0.1` on a standard machine of GitHub Actions on 26 December 2026, with Prisma 7.10.1 and `pg` 8.23.1. [Our reference runs](reference-report.md) have the other tables, and the results of 13 more machines.
 
-|                            |             pg |        prisma7 |         latest |  latest (copy) |
+|                            |             pg |        prisma7 |          8.0.1 |   8.0.1 (copy) |
 |---|---:|---:|---:|---:|
-| customer                   |           100% |           243% |           295% |           295% |
-| customers                  |           100% |           191% |           346% |           332% |
-| names                      |           100% |           196% |           376% |           374% |
-| export                     |           100% |           175% |           401% |           405% |
-| loop                       |           100% |           196% |           458% |           459% |
-| order                      |           100% |           354% |           394% |           402% |
-| account                    |           100% |           370% |           413% |           412% |
-| signup                     |           100% |           234% |           349% |           341% |
-| edit                       |           100% |           223% |           379% |           386% |
-| checkout                   |           100% |           276% |           388% |           375% |
+| customer                   |           100% |           239% |           304% |           301% |
+| customers                  |           100% |           193% |           356% |           343% |
+| names                      |           100% |           199% |           381% |           389% |
+| export                     |           100% |           175% |           391% |           391% |
+| loop                       |           100% |           201% |           472% |           460% |
+| order                      |           100% |           359% |           400% |           406% |
+| account                    |           100% |           381% |           413% |           418% |
+| signup                     |           100% |           231% |           355% |           356% |
+| edit                       |           100% |           225% |           381% |           376% |
+| checkout                   |           100% |           285% |           402% |           391% |
+| all ten                    |           100% |           241% |           383% |           381% |
 
 The requests are:
 
@@ -67,13 +68,20 @@ Compare clients by their shares, not by their microseconds, which depend on the 
 
 ### Compare your table with ours
 
-**Expect other numbers and the same picture.** Shares depend on the processor: on GitHub's machines, Prisma 8.0.1 took 3.3 to 4.4 times the CPU time of `pg` over all ten requests, depending on the processor that we got. What should hold on yours too:
+Measure the version that ours is about, because `pnpm compare` takes the last release, which may be newer and have other numbers:
 
-- Prisma 8.0.1 takes more CPU time than Prisma 7 on every request, and 1.5 to 1.9 times as much over all ten.
-- The gap is widest where many rows are read (`export`, `loop`: at least twice as much), and narrowest where related rows are read (`order`, `account`: 6 to 36% more).
-- Both take at least 1.6 times as much as `pg` on every request, and Prisma 8.0.1 at least 2.7 times.
+```bash
+pnpm compare 8.0.1
+```
 
-These hold in seven runs on four kinds of processor, x64 and ARM.
+**Expect other numbers and the same picture.** Shares depend on the processor. This is what should hold on yours too, for Prisma 8.0.1 and 7.10.1:
+
+- Over all ten requests, Prisma 8 takes roughly one and a half to two times the CPU time of Prisma 7.
+- The gap is widest where many rows are read: about twice or more for `export` and `loop`.
+- It is much smaller where related rows are read. For `order` and `account` it can come near to nothing.
+- Over all ten requests, Prisma 7 takes two to three times the CPU time of `pg`, and Prisma 8 three to five times.
+
+We saw this in all [14 runs](reference-report.md#all-runs), on AMD EPYC, Intel Xeon and ARM Neoverse server processors. We haven't tried a desktop or laptop processor.
 
 If yours shows something else, please open an issue with the whole report. It names the versions, the processor and the rest that we need.
 
@@ -83,7 +91,7 @@ If yours shows something else, please open an issue with the whole report. It na
 - **Prepared queries and hand-written SQL.** Both cost less than a plain call, and this benchmark is about plain calls.
 - **Other databases, large results and long-running servers.** The largest request reads 500 rows, and each server lives for a few minutes.
 - **What Prisma costs on newer versions of Node.** All our numbers are from Node 24.22.3, and they don't hold on 24.24 or 26. There, the cost of Prisma 8 was much less steady when we measured it: some of its processes were up to 60% slower than others of the same build, for long stretches. Prisma 7 varied less, and `pg` least. We don't know why yet. If you run one of those versions, your calls may cost more than our table says. The command refuses to measure with any other version than ours, because its table would show chance.
-- **Small differences.** A run can't show a difference of 5% on one request. More rounds help: `--rounds 10`.
+- **Small differences.** In our 14 runs, two copies of one build differed by up to 7.5% on one request, and by up to 1.3% over all ten. A smaller difference may be chance. More rounds help: `--rounds 10`.
 
 ## Compare other versions
 
@@ -109,7 +117,7 @@ Kept builds are folders in `.builds/kept`. To replace one, delete it first.
 
 - `apps/` has the ten requests for each client: `pg.ts`, `prisma7.ts` and `prisma8-requests.ts`. Each app is an HTTP server that answers `/<request>?n=<number>`. All builds of Prisma 8 run the same app, so it may use only API that the oldest one has.
 - **Every client returns the same data, or there is no report.** `scripts/check.ts` compares the answers of each client, and the rows that it stored, with those of `pg`. It does so before the first round, and at the end of every round, because a client that starts to answer wrongly may look fast.
-- **Clients take turns.** For each request, each client is measured alone for half a second, four times, in a random order. The server has one core, `oha` uses the others, and PostgreSQL may use any. With two cores, it sometimes shares the server's, which costs time but hardly any CPU time of the server. Every round starts new servers on fresh rows.
+- **Clients take turns.** For each request, each client is measured alone for half a second, four times, in a random order. The server has one core, `oha` uses the others, and PostgreSQL may use any. Every round starts new servers on fresh rows.
 - **Each build is installed as you would install it,** from the npm registry, in a folder of its own. The report names the commit of prisma/orm that it was made from, and lists the packages by others of which the builds got different versions.
 - The versions of Prisma 7, `pg` and Node are in `package.json`. The samples of every round, and the versions of all packages that ran, are kept in `.builds/results`. `pnpm show <file>` prints the report of such a file again.
 
