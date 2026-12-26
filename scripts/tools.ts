@@ -42,7 +42,10 @@ export function requireCores(): void {
   }
 }
 
-/** Newer versions of Node are less steady with Prisma, so numbers from them would show chance. */
+/**
+ * From 24.23.0 on, Node throws away optimised code while a server waits for its turn, and compiles it
+ * again when it is measured.
+ */
 export function requireNode(running: string = process.versions.node): void {
   const manifest = readFileSync(join(import.meta.dirname, '../package.json'), 'utf8');
   const { version } = JSON.parse(manifest).devEngines.runtime;
