@@ -107,6 +107,13 @@ function titleOf({ verdict, slower }: Judgement, cost: Cost, reference: Version)
   return `Prisma 8 got slower: \`dev\` takes ${found} than ${reference.version}`;
 }
 
+function whereItBegan({ before, first }: Slowdown): string {
+  if (before.version === first.version) {
+    return 'On an earlier night the same build was clearly not slower. So look first at what differs between the two nights, such as the processor and the packages by others.';
+  }
+  return `The last build before that which was clearly not slower was ${before.version}. The cause is ${commits(before, first)}, unless the cost grew slowly over a longer time.`;
+}
+
 /** What is true tonight about a slowdown that was reported, or has to be. */
 export function slowdownIssue(
   judgement: Judgement,
@@ -139,7 +146,7 @@ ${row(['', ...['first run', 'second run'].slice(0, runs.length)])}
 ${lines.join('\n')}
 ${row(['all ten  ', ...costs.map(({ overall }) => exact(overall).padStart(7))])}
 
-- It was first confirmed on ${slowdown.since}, in ${slowdown.first.version}. The last build before that which was clearly not slower was ${slowdown.before.version}. The cause is ${commits(slowdown.before, slowdown.first)}, unless the cost grew slowly over a longer time.
+- It was first confirmed on ${slowdown.since}, in ${slowdown.first.version}. ${whereItBegan(slowdown)}
 - To see it yourself: \`pnpm compare ${from.version} ${to.version}\`
 - [The last run](${run}), and [every night](../blob/nightly/README.md)
 

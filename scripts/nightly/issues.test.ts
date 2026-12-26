@@ -125,6 +125,14 @@ test('the issue about a slowdown says how much, since when, and how to see it on
   assert.match(body, /`accepted`/);
 });
 
+test('a build that was fine on an earlier night is not compared with itself', () => {
+  const runs = twice(allTimes(1.05), allTimes(1.05));
+  const { state } = judge(firstState(runs[0]), exampleResult(), undefined, false);
+  const { body } = issueAfter(runs, state);
+  assert.match(body, /On an earlier night the same build was clearly not slower/);
+  assert.doesNotMatch(body, /compare\//);
+});
+
 test('the title names only what both runs found', () => {
   const { title } = issueAfter(twice({ loop: 1.2, order: 1.12 }, { order: 1.12 }));
   assert.match(title, /12% more CPU time on `order` than/);
