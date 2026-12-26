@@ -4,6 +4,7 @@ import { buildIn, costOfCandidate, namesIn } from './result.ts';
 /**
  * More than two copies of one build ever differed on GitHub's Linux machines: up to 0.9% over all
  * requests, and up to 4.2% on one of them, in 14 runs with the present version of Node.
+ * How often a slowdown is found was tried on Node 24.22.3 only, where copies differed more.
  */
 const OVERALL_LIMIT = 0.03;
 const REQUEST_LIMIT = 0.1;

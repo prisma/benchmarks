@@ -44,8 +44,8 @@ export function requireCores(): void {
 
 /**
  * From 24.23.0 on, V8 throws away optimised code while a server waits for its turn, to save memory,
- * and compiles it again when the server is measured. A server under steady load doesn't wait, so the
- * measured servers run without this.
+ * and compiles it again when the server is measured. A busy server doesn't meet this, so the measured
+ * servers run without it. The README says what it costs a server with little traffic.
  */
 export const SERVER_FLAGS = ['--no-memory-reducer'];
 
