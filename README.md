@@ -15,7 +15,7 @@ pnpm install
 pnpm compare
 ```
 
-This compares `pg`, Prisma 7 and the last release of Prisma 8. It takes about 12 minutes, and the machine should have little else to do meanwhile. The command downloads what it needs:
+This compares `pg`, Prisma 7 and the last release of Prisma 8. It takes about 20 minutes, and the machine should have little else to do meanwhile. The command downloads what it needs:
 
 - **Node** in the version that we measure with, whichever you have. It goes to pnpm's store, like all packages.
 - **PostgreSQL**, in a container that is removed at the end. Its image stays in Docker or Podman, under the name `postgres`.
@@ -29,21 +29,21 @@ To use a PostgreSQL of your own, version 16 or later, set `SHOP_DATABASE_URL` to
 
 ## Read the table
 
-This is one of the tables that the command prints: Node's CPU time per request, as a share of what `pg` takes. It comes from `pnpm compare 8.0.1` on a standard machine of GitHub Actions on 26 December 2026, with Prisma 7.10.1 and `pg` 8.23.1. [Our reference runs](reference-report.md) have the other tables, and the results of 13 more machines.
+This is one of the tables that the command prints: Node's CPU time per request, as a share of what `pg` takes. It comes from `pnpm compare 8.0.1` on a standard ARM machine of GitHub Actions on 27 December 2026, with Prisma 7.10.1 and `pg` 8.23.1. [Our reference runs](reference-report.md) have the other tables, and the results of 13 more machines.
 
 |                            |             pg |        prisma7 |          8.0.1 |   8.0.1 (copy) |
 |---|---:|---:|---:|---:|
-| customer                   |           100% |           240% |           306% |           313% |
-| customers                  |           100% |           196% |           359% |           356% |
-| names                      |           100% |           202% |           415% |           409% |
-| export                     |           100% |           183% |           416% |           397% |
-| loop                       |           100% |           205% |           487% |           487% |
-| order                      |           100% |           345% |           397% |           391% |
-| account                    |           100% |           381% |           430% |           436% |
-| signup                     |           100% |           244% |           358% |           364% |
-| edit                       |           100% |           228% |           392% |           409% |
-| checkout                   |           100% |           290% |           387% |           407% |
-| all ten                    |           100% |           244% |           392% |           394% |
+| customer                   |           100% |           219% |           256% |           262% |
+| customers                  |           100% |           188% |           352% |           342% |
+| names                      |           100% |           205% |           380% |           378% |
+| export                     |           100% |           174% |           434% |           440% |
+| loop                       |           100% |           186% |           504% |           498% |
+| order                      |           100% |           351% |           350% |           358% |
+| account                    |           100% |           369% |           380% |           380% |
+| signup                     |           100% |           224% |           307% |           303% |
+| edit                       |           100% |           226% |           344% |           341% |
+| checkout                   |           100% |           269% |           335% |           348% |
+| all ten                    |           100% |           234% |           359% |           360% |
 
 The requests are:
 
@@ -89,10 +89,28 @@ If yours shows something else, please open an issue with the whole report. It na
 
 - **How long a request takes, or how many a server can answer.** It measures the CPU time of the Node process only. The time that PostgreSQL works, and that the network takes, comes on top and is often larger.
 - **Prepared queries and hand-written SQL.** Both cost less than a plain call, and this benchmark is about plain calls.
-- **Other databases, large results and long-running servers.** The largest request reads 500 rows, and each server lives for a few minutes.
-- **What quiet periods and little traffic cost.** Since versions 24.23.0 and 26.14.0, Node collects garbage in a special way when a process has been quiet for some seconds, to give memory back, and throws away optimised code with it. When work returns, that code is compiled again. This concerns every program, but Prisma 8 more than Prisma 7: in one trial with pauses it lost 363 functions, Prisma 7 lost 148 and `pg` 90. For Prisma 8 it took about half a second of CPU time after a pause. It also happens without a pause, when there is little traffic: over 200 seconds at 5 requests per second, Prisma 8 took 22% and 32% more CPU time in two trials, and Prisma 7 took 8% more in one. At 20 per second, Prisma 8 took 16% more. These are a few trials on a busy machine, so the percentages are rough. Our servers wait while the others take their turns, so the table would show this effect by chance. That is why we start them with `--no-memory-reducer`, which switches it off. So the table shows what a busy server pays. With little traffic, Prisma 8 costs more than the table says, and the gap to Prisma 7 is probably wider.
+- **Other databases, large results and long-running servers.** The largest request reads 500 rows, and each server gets about a minute of load.
+- **What quiet periods and little traffic cost.** Since versions 24.23.0 and 26.14.0, Node collects garbage in a special way when a process has been quiet for some seconds, to give memory back, and throws away optimised code with it. When work returns, that code is compiled again. This concerns every program, but Prisma 8 more than Prisma 7: in one trial with pauses it lost 363 functions, Prisma 7 lost 148 and `pg` 90. For Prisma 8 it took about half a second of CPU time after a pause. It also happens without a pause, when there is little traffic: over 200 seconds at 5 requests per second, Prisma 8 took 22% and 32% more CPU time in two trials, and Prisma 7 took 8% more in one. At 20 per second, Prisma 8 took 16% more. These are a few trials on a busy machine, so the percentages are rough. Our servers wait while the others take their turns, so the table would show this effect by chance. That is why we start them with `--no-memory-reducer`, which switches it off. So the table shows what a server pays that has been busy for about a minute. With little traffic, Prisma 8 costs more than the table says, and the gap to Prisma 7 is probably wider.
 - **Other versions of Node.** The command measures with the one in `package.json` and refuses any other, because each may cost something else.
-- **Small differences.** In our 14 runs, two copies of one build differed by up to 4.2% on one request, and by up to 0.9% over all ten. A smaller difference may be chance. More rounds help: `--rounds 10`.
+- **Small differences.** In our 14 runs, two copies of one build differed by up to 8.8% on one request, and by up to 1.4% over all ten. Mostly it was 1 or 2%, but any difference below those two may be chance. More rounds help: `--rounds 10`.
+
+### A server that has just started
+
+Node optimises the code of a new process while it runs, so the first calls cost more. This hits Prisma 8 harder than Prisma 7. We followed new servers on six machines for four and a half minutes of load, with all ten requests in turn. That was a trial of its own, which `pnpm compare` doesn't repeat. This is the CPU time per request over all ten, as a share of what the same client takes once its cost stays level:
+
+| Load so far | `pg` | Prisma 7 | Prisma 8.0.1 | Prisma 8.0.1 as a share of Prisma 7 | The same for the three writes |
+|---|---:|---:|---:|---:|---:|
+| the first 6 seconds | 116% | 132% | 137% | 168% | 152% |
+| 6 to 12 seconds | 99% | 112% | 117% | 177% | 175% |
+| 12 to 30 seconds | 99% | 101% | 106% | 173% | 166% |
+| **30 to 54 seconds, which our tables show** | 100% | 101% | 105% | 170% | 162% |
+| level, after 3.5 to 4.5 minutes | 100% | 100% | 100% | 167% | 153% |
+
+These are medians, and the machines lay up to about 10% on either side. The writes are `signup`, `edit` and `checkout`.
+
+- **`pg` is level after about 6 seconds of load, and Prisma 7 after about 12,** but for `checkout`, for which it needs about a minute. Prisma 8 needs about 30 seconds for the reads, up to one and a half minutes for `signup` and `edit`, and two to three for `checkout`.
+- **So our tables still show a little too much for Prisma 8:** each write costs 6 to 8% more there than it does once it is level. As a share of Prisma 7, that is about 2% over all ten requests, and 6% over the writes.
+- **A server that restarts often, or a serverless function, lives in the first rows.** There Prisma 8 costs more than our tables say, and mostly more against Prisma 7, too. The time that a process needs to start, and its very first call, are not in any of these numbers.
 
 ## Compare other versions
 
@@ -120,9 +138,9 @@ A [workflow](.github/workflows/nightly.yml) measures `pg`, Prisma 7, the last re
 
 To tell whether `dev` got slower, each night also measures one **reference**, a version of Prisma 8 that stays the same from night to night. So neither many small steps nor a new release can hide a slowdown.
 
-- **A slowdown** is more than 3% over all ten requests, or more than 10% on one of them. It counts only when a second run, on another machine, finds the same. We tried this with planted slowdowns on Node 24.22.3, before we moved to the present version: 4% on every request, or 12% on one, was found in more than half of the attempts, so within a few nights. Smaller ones may stay unseen.
+- **A slowdown** is more than 3% over all ten requests, or more than 10% on one of them. It counts only when a second run, on another machine, finds the same. We tried this with planted slowdowns on eight machines, and judged each pair of them: 4% on every request was found in 21 of 28 pairs, and 12% on one request in 10 and 15 of 28, so within a few nights. Smaller ones may stay unseen. The unchanged build raised no alarm in any pair.
 - **It opens one issue,** which every night updates while the slowdown lasts. A comment says when it got slower again. The issue closes when the cost is back within half of the limits. To accept the cost instead, add the label `accepted`: the version that the issue names then becomes the reference. Closing the issue accepts nothing.
-- **A faster build becomes the reference by itself,** so that we notice when a gain is lost again. It has to be more than 3% faster over all ten requests, or more than 10% on one of them, in two runs. It may not be slower over all ten, nor more than 5% slower on any. The page says when a build is faster and didn't become the reference for that reason. To take it anyway, change `reference` in `state.json` on the branch. Like a slowdown, a gain just above the limits is found within some nights: one of about 11% on one request in 10 of 28 attempts, in the same trials. Until then, and below the limits, it isn't protected.
+- **A faster build becomes the reference by itself,** so that we notice when a gain is lost again. It has to be more than 3% faster over all ten requests, or more than 10% on one of them, in two runs. It may not be slower over all ten, nor more than 5% slower on any. The page says when a build is faster and didn't become the reference for that reason. To take it anyway, change `reference` in `state.json` on the branch. Like a slowdown, a gain just above the limits is found within some nights: one of about 11% on one request in 3 of 28 pairs, in the same trials. Until then, and below the limits, it isn't protected.
 - **There is also an issue** when a run failed, and when `dev` has been behind `main` for more than a day.
 
 New issues are assigned to the login in the repository's variable `NIGHTLY_ASSIGNEE`, or to nobody if that is empty. To start a run by hand: `gh workflow run nightly.yml`.
@@ -131,7 +149,8 @@ New issues are assigned to the login in the repository's variable `NIGHTLY_ASSIG
 
 - `apps/` has the ten requests for each client: `pg.ts`, `prisma7.ts` and `prisma8-requests.ts`. Each app is an HTTP server that answers `/<request>?n=<number>`. All builds of Prisma 8 run the same app, so it may use only API that the oldest one has.
 - **Every client returns the same data, or there is no report.** `scripts/check.ts` compares the answers of each client, and the rows that it stored, with those of `pg`. It does so before the first round, and at the end of every round, because a client that starts to answer wrongly may look fast.
-- **Clients take turns.** For each request, each client is measured alone for half a second, four times, in a random order. The server has one core, `oha` uses the others, and PostgreSQL may use any. Every round starts new servers on fresh rows.
+- **Every round starts new servers,** and gives each of them 30 seconds of load before it measures, with all requests in turn. Every client gets the same time, chosen for the slowest one as far as the length of a run allows. [What is left](#a-server-that-has-just-started) is said above.
+- **Clients take turns.** Each client is measured alone for half a second with each request, in a random order, and the whole is done four times. The server has one core, `oha` uses the others, and PostgreSQL may use any. The rows are fresh in every round.
 - **Each build is installed as you would install it,** from the npm registry, in a folder of its own. The report names the commit of prisma/orm that it was made from, and lists the packages by others of which the builds got different versions.
 - The versions of Prisma 7, `pg` and Node are in `package.json`. The samples of every round, and the versions of all packages that ran, are kept in `.builds/results`. `pnpm show <file>` prints the report of such a file again.
 
