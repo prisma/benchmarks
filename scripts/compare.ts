@@ -32,8 +32,12 @@ import {
 } from './tools.ts';
 
 const CONNECTIONS = 10;
-const WARM_UP_MS = 1000;
-/** In each round, every client gets this many turns with each request. */
+/**
+ * Every server gets this much load before the measuring begins, on all requests in turn. The writes of
+ * Prisma 8 get cheaper for longer than this. The README says by how much.
+ */
+const WARM_UP_MS = 30_000;
+/** Then every client is measured this many times with each request, in every round. */
 const TURNS = 4;
 const SETTLE_MS = 100;
 const MEASURE_MS = 500;
@@ -65,27 +69,45 @@ async function drive(oha: string, server: Server, request: string, ms: number) {
   return Number(statuses['200']);
 }
 
-/**
- * Measures one request: the clients take turns, in a new random order each time, so that whatever
- * else the machine does falls on all of them alike, and none disturbs another.
- */
-async function measureRequest(oha: string, servers: Server[], request: string) {
-  const sums = new Map(servers.map((server) => [server, { cpu: 0, count: 0 }]));
-  for (let turn = 0; turn < TURNS; turn++) {
-    for (const [server, sum] of shuffled([...sums])) {
-      await drive(oha, server, request, SETTLE_MS);
-      const before = Number(await server.get('cpu'));
-      sum.count += await drive(oha, server, request, MEASURE_MS);
-      sum.cpu += Number(await server.get('cpu')) - before;
-    }
-  }
-  return Object.fromEntries([...sums].map(([{ name }, { cpu, count }]) => [name, cpu / count]));
+interface Usage {
+  cpu: number;
+  count: number;
 }
 
 /**
- * Returns the CPU time for each request and client. Afterwards the servers, which have by then answered
- * many calls, still have to answer as expected, because a build that starts to answer wrongly may
- * look fast.
+ * One turn with a request: each server in a new random order, and alone, so that whatever else the
+ * machine does falls on all of them alike, and none disturbs another.
+ */
+async function takeTurn(
+  oha: string,
+  servers: Server[],
+  request: string,
+): Promise<Record<string, Usage>> {
+  const usages: Record<string, Usage> = {};
+  for (const server of shuffled(servers)) {
+    await drive(oha, server, request, SETTLE_MS);
+    const before = Number(await server.get('cpu'));
+    const count = await drive(oha, server, request, MEASURE_MS);
+    usages[server.name] = { cpu: Number(await server.get('cpu')) - before, count };
+  }
+  return usages;
+}
+
+/** The CPU time per call over some turns with one request, by client. */
+function costPerCall(turns: Record<string, Usage>[]): Record<string, number> {
+  const names = Object.keys(turns[0] ?? {});
+  const total = (name: string, key: keyof Usage) =>
+    turns.reduce((sum, turn) => sum + (turn[name]?.[key] ?? Number.NaN), 0);
+  return Object.fromEntries(names.map((name) => [name, total(name, 'cpu') / total(name, 'count')]));
+}
+
+/**
+ * Returns the CPU time for each request and client. A new server is slow until Node has optimised its
+ * code, and some clients take longer than others, so the first turns only warm the servers up. The
+ * requests alternate in both phases: otherwise the one that is measured first would look dearest.
+ *
+ * Afterwards the servers, which have by then answered many calls, still have to answer as expected,
+ * because a build that starts to answer wrongly may look fast.
  */
 async function measureRound(
   oha: string,
@@ -97,14 +119,19 @@ async function measureRound(
   const servers: Server[] = [];
   try {
     for (const client of shuffled(clients)) servers.push(await startServer(client, serverCores));
-    for (const request of requests) {
-      for (const server of servers) await drive(oha, server, request, WARM_UP_MS);
+    const warmUpTurns = Math.ceil(WARM_UP_MS / (requests.length * (SETTLE_MS + MEASURE_MS)));
+    for (let turn = 0; turn < warmUpTurns; turn++) {
+      for (const request of requests) await takeTurn(oha, servers, request);
     }
     await resetRows(database);
-    const samples: Round = {};
-    for (const request of requests) samples[request] = await measureRequest(oha, servers, request);
+    const measured = new Map(requests.map((request) => [request, [] as Record<string, Usage>[]]));
+    for (let turn = 0; turn < TURNS; turn++) {
+      for (const [request, turns] of measured) turns.push(await takeTurn(oha, servers, request));
+    }
     for (const server of servers) await requireAnswers(expected, server, database);
-    return samples;
+    return Object.fromEntries(
+      [...measured].map(([request, turns]) => [request, costPerCall(turns)]),
+    );
   } finally {
     for (const server of servers) server.stop();
   }
@@ -140,7 +167,7 @@ await main(async () => {
       ]),
     ),
     ...(builds.length > 1 && { 'Other packages that differ between the builds': differing }),
-    Rounds: `${count}; ${pinning}`,
+    Rounds: `${count}, each with new servers that first get ${WARM_UP_MS / 1000} seconds of load; ${pinning}`,
     'Load at the start': load.toFixed(1),
     ...(note && { 'Read this first': note }),
   };
