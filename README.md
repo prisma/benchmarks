@@ -60,6 +60,7 @@ The requests are:
 
 - **`pg`** is the driver that both versions of Prisma use here. It shows what the same work costs without an ORM.
 - **`8.0.1 (copy)`** is the same build measured a second time. Whatever lies between the two is noise. Believe no difference that isn't clearly larger.
+- **It shows servers that have been busy for about a minute.** One that has just started, or that has little to do, costs more, and Prisma 8 above all. [What it doesn't show](#what-it-doesnt-show) has the figures.
 - **`all ten`** is the geometric mean of the ten shares above it, so each request counts alike. The sum of the times would mostly show `export` and `loop`, which read 500 rows and take several times as long as the others. A run of fewer requests doesn't have this row.
 
 **These are shares of a small web request, and not of the call alone.** The CPU time includes what Node needs to receive the request, and to send the answer as JSON. That part is the same for every client, so it brings all of them closer together. The calls alone lie further apart: Prisma further from `pg`, and Prisma 8 further from Prisma 7, than this table shows.
@@ -96,7 +97,7 @@ If yours shows something else, please open an issue with the whole report. It na
 
 ### A server that has just started
 
-Node optimises the code of a new process while it runs, so the first calls cost more. This hits Prisma 8 harder than Prisma 7. We followed new servers on six machines for four and a half minutes of load, with all ten requests in turn. That was a trial of its own, which `pnpm compare` doesn't repeat. This is the CPU time per request over all ten, as a share of what the same client takes once its cost stays level:
+Node optimises the code of a new process while it runs, so the first calls cost more. This hits Prisma 8 harder than Prisma 7. We followed new servers on six machines for four and a half minutes of load, with all ten requests in turn. This is the CPU time per request over all ten, as a share of what the same client takes once its cost stays level:
 
 | Load so far | `pg` | Prisma 7 | Prisma 8.0.1 | Prisma 8.0.1 as a share of Prisma 7 | The same for the three writes |
 |---|---:|---:|---:|---:|---:|
@@ -107,6 +108,8 @@ Node optimises the code of a new process while it runs, so the first calls cost 
 | level, after 3.5 to 4.5 minutes | 100% | 100% | 100% | 167% | 153% |
 
 These are medians, and the machines lay up to about 10% on either side. The writes are `signup`, `edit` and `checkout`.
+
+This was a trial of its own, which `pnpm compare` doesn't repeat. It measured in the same way, but one round without a warm-up, with 45 turns for each request instead of four. It kept the cost of every turn, and made the rows fresh again after every fifth. The samples are in [`trials/new-servers`](trials/new-servers), without those of a fifth client, a build of Prisma 8 that isn't released. `pnpm exec node scripts/trials/new-servers.ts` makes the table from them.
 
 - **`pg` is level after about 6 seconds of load, and Prisma 7 after about 12,** but for `checkout`, for which it needs about a minute. Prisma 8 needs about 30 seconds for the reads, up to one and a half minutes for `signup` and `edit`, and two to three for `checkout`.
 - **So our tables still show a little too much for Prisma 8:** each write costs 6 to 8% more there than it does once it is level. As a share of Prisma 7, that is about 2% over all ten requests, and 6% over the writes.
@@ -138,9 +141,10 @@ A [workflow](.github/workflows/nightly.yml) measures `pg`, Prisma 7, the last re
 
 To tell whether `dev` got slower, each night also measures one **reference**, a version of Prisma 8 that stays the same from night to night. So neither many small steps nor a new release can hide a slowdown.
 
-- **A slowdown** is more than 3% over all ten requests, or more than 10% on one of them. It counts only when a second run, on another machine, finds the same. We tried this with planted slowdowns on eight machines, and judged each pair of them: 4% on every request was found in 21 of 28 pairs, and 12% on one request in 10 and 15 of 28, so within a few nights. Smaller ones may stay unseen. The unchanged build raised no alarm in any pair.
+- **A slowdown** is more than 3% over all ten requests, or more than 10% on one of them. It counts only when a second run, on another machine, finds the same. We tried this with planted slowdowns on eight machines, and judged each pair of them: 4% on every request was found in 21 of 28 pairs, and 12% on one request in 10 and 15 of 28, so within a few nights. Smaller ones may stay unseen. The unchanged build raised no alarm in any pair. A planted server ran 8.0.1, and after every 20 answers used so much more CPU time than they had taken. Otherwise these runs were like those of `pnpm compare`. Their samples are in [`trials/planted-slowdowns`](trials/planted-slowdowns), and `pnpm exec node scripts/trials/planted-slowdowns.ts` judges them again.
 - **It opens one issue,** which every night updates while the slowdown lasts. A comment says when it got slower again. The issue closes when the cost is back within half of the limits. To accept the cost instead, add the label `accepted`: the version that the issue names then becomes the reference. Closing the issue accepts nothing.
 - **A faster build becomes the reference by itself,** so that we notice when a gain is lost again. It has to be more than 3% faster over all ten requests, or more than 10% on one of them, in two runs. It may not be slower over all ten, nor more than 5% slower on any. The page says when a build is faster and didn't become the reference for that reason. To take it anyway, change `reference` in `state.json` on the branch. Like a slowdown, a gain just above the limits is found within some nights: one of about 11% on one request in 3 of 28 pairs, in the same trials. Until then, and below the limits, it isn't protected.
+- **It doesn't see what the tables don't show.** A build in which only the start of a server got slower, or the return from a quiet period, passes unnoticed.
 - **There is also an issue** when a run failed, and when `dev` has been behind `main` for more than a day.
 
 New issues are assigned to the login in the repository's variable `NIGHTLY_ASSIGNEE`, or to nobody if that is empty. To start a run by hand: `gh workflow run nightly.yml`.
