@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { root } from '../builds.ts';
 import { allTimes, exampleResult } from './example.ts';
-import { firstState, judge, needsSecondRun, type State } from './judge.ts';
+import { firstState, judge, NOISE, needsSecondRun, type State } from './judge.ts';
+import { costOfCopy } from './result.ts';
 
 const again = (factors: Record<string, number>, version = '8.1.0-dev.2') =>
   exampleResult(factors, { others: [], candidate: version, version });
@@ -14,6 +18,25 @@ const night = (
   { accepted = false, version = '8.1.0-dev.2' } = {},
 ) => judge(state, exampleResult(first, { version }), second && again(second, version), accepted);
 const slow = night(start, allTimes(1.05), allTimes(1.05));
+
+test('the noise that we name is that of the reference runs', () => {
+  const folder = join(root, 'reference-runs');
+  const costs = readdirSync(folder).map((file) =>
+    costOfCopy(JSON.parse(readFileSync(join(folder, file), 'utf8'))),
+  );
+  const most = (shares: number[]) =>
+    `${(100 * Math.max(...shares.map((share) => Math.max(share, 1 / share) - 1))).toFixed(1)}%`;
+  assert.deepEqual(NOISE, {
+    overall: most(costs.map(({ overall }) => overall)),
+    request: most(costs.flatMap(({ requests }) => Object.values(requests))),
+  });
+  const readme = readFileSync(join(root, 'README.md'), 'utf8');
+  assert.ok(
+    readme.includes(
+      `differed by up to ${NOISE.request} on one request, and by up to ${NOISE.overall} over all ten`,
+    ),
+  );
+});
 
 test('a second run is needed for what looks slower or faster, and for nothing else', () => {
   assert.equal(needsSecondRun(exampleResult(), false), false);

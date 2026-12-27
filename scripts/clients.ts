@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { type Build, readManifest, root } from './builds.ts';
 import { run, start } from './processes.ts';
+import { SERVER_FLAGS } from './tools.ts';
 
 const START_TIMEOUT_MS = 30_000;
 export const REQUEST_TIMEOUT_MS = 10_000;
@@ -55,6 +56,7 @@ export interface Server {
 export async function startServer({ name, folder, app }: Client, cores: number[]): Promise<Server> {
   const { stdout, ended, failure, stop } = start(name, cores, [
     process.execPath,
+    ...SERVER_FLAGS,
     join(folder, 'apps', app),
   ]);
   const port = await Promise.race([

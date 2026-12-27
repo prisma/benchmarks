@@ -43,9 +43,13 @@ export function requireCores(): void {
 }
 
 /**
- * From 24.23.0 on, Node throws away optimised code while a server waits for its turn, and compiles it
- * again when it is measured.
+ * From 24.23.0 on, V8 throws away optimised code while a server waits for its turn, to save memory,
+ * and compiles it again when the server is measured. A busy server doesn't meet this, so the measured
+ * servers run without it. The README says what it costs a server with little traffic.
  */
+export const SERVER_FLAGS = ['--no-memory-reducer'];
+
+/** Each version of Node may cost something else, so all numbers are from one. */
 export function requireNode(running: string = process.versions.node): void {
   const manifest = readFileSync(join(import.meta.dirname, '../package.json'), 'utf8');
   const { version } = JSON.parse(manifest).devEngines.runtime;

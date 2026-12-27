@@ -1,9 +1,12 @@
 import type { Cost, Result } from '../report.ts';
 import { buildIn, costOfCandidate, namesIn } from './result.ts';
 
+/** The most by which two copies of one build differed in our reference runs. A test works it out. */
+export const NOISE = { overall: '1.4%', request: '8.8%' };
+
 /**
- * More than two copies of one build ever differed on GitHub's Linux machines: up to 1.3% over all
- * requests, and up to 7.5% on one of them, in 14 runs.
+ * More than the noise. No two of the reference runs, nor of the runs with planted slowdowns, would
+ * have raised a false alarm, as `scripts/trials/planted-slowdowns.ts` shows.
  */
 const OVERALL_LIMIT = 0.03;
 const REQUEST_LIMIT = 0.1;
