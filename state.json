@@ -1,0 +1,11 @@
+{
+  "reference": {
+    "version": "8.1.0-dev.29",
+    "commit": "945d165b78ea9dffa9569952e1416e431722b8b8",
+    "since": "2026-12-27"
+  },
+  "fine": {
+    "version": "8.1.0-dev.29",
+    "commit": "945d165b78ea9dffa9569952e1416e431722b8b8"
+  }
+}
