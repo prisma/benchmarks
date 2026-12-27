@@ -113,6 +113,19 @@ pnpm compare before ../orm
 
 Kept builds are folders in `.builds/kept`. To replace one, delete it first.
 
+## Every night
+
+A [workflow](.github/workflows/nightly.yml) measures `pg`, Prisma 7, the last release and the newest build of `main` (`dev`) of Prisma 8 every night. **[This page](https://github.com/prisma/benchmarks/tree/nightly) shows the last night, and the course over time.** It is on a branch of its own, `nightly`, with the samples of every night.
+
+To tell whether `dev` got slower, each night also measures one **reference**, a version of Prisma 8 that stays the same from night to night. So neither many small steps nor a new release can hide a slowdown.
+
+- **A slowdown** is more than 3% over all ten requests, or more than 10% on one of them. It counts only when a second run, on another machine, finds the same. We tried this with planted slowdowns: 4% on every request, or 12% on one, was found in more than half of the attempts, so within a few nights. Smaller ones may stay unseen.
+- **It opens one issue,** which every night updates while the slowdown lasts. A comment says when it got slower again. The issue closes when the cost is back within half of the limits. To accept the cost instead, add the label `accepted`: the version that the issue names then becomes the reference. Closing the issue accepts nothing.
+- **A faster build becomes the reference by itself,** so that we notice when a gain is lost again. It has to be more than 3% faster over all ten requests, or more than 10% on one of them, in two runs. It may not be slower over all ten, nor more than 5% slower on any. The page says when a build is faster and didn't become the reference for that reason. To take it anyway, change `reference` in `state.json` on the branch. Like a slowdown, a gain just above the limits is found within some nights: one of about 11% on one request in 10 of 28 attempts. Until then, and below the limits, it isn't protected.
+- **There is also an issue** when a run failed, and when `dev` has been behind `main` for more than a day.
+
+New issues are assigned to the login in the repository's variable `NIGHTLY_ASSIGNEE`, or to nobody if that is empty. To start a run by hand: `gh workflow run nightly.yml`.
+
 ## How it works
 
 - `apps/` has the ten requests for each client: `pg.ts`, `prisma7.ts` and `prisma8-requests.ts`. Each app is an HTTP server that answers `/<request>?n=<number>`. All builds of Prisma 8 run the same app, so it may use only API that the oldest one has.

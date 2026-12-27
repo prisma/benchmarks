@@ -8,8 +8,9 @@
     "compare": "node scripts/compare.ts",
     "keep": "node scripts/keep.ts",
     "show": "node scripts/show.ts",
+    "nightly": "node scripts/nightly/nightly.ts",
     "lint": "biome check . --error-on-warnings",
-    "test": "node --test \"scripts/*.test.ts\"",
+    "test": "node --test \"scripts/**/*.test.ts\"",
     "typecheck": "tsc && for build in .builds/installed/*/tsconfig.json; do [ ! -e \"$build\" ] || tsc --project \"$build\" || exit 1; done"
   },
   "engines": {
