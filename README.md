@@ -1,5 +1,124 @@
 # Prisma ORM benchmarks
 
-This repository will measure ordinary Prisma ORM calls, written the way the documentation teaches them, next to the previous major version and the raw `pg` driver. Anyone will be able to run it, and it will run every night.
+How much CPU time does an ordinary Prisma ORM call cost? This repository measures it for Prisma 8, next to Prisma 7 and the raw [`pg`](https://node-postgres.com) driver, on ten requests of a small shop: read a customer, list customers, read an order with its items, sign up, check out, and so on.
 
-The first benchmark is being moved here from `prisma/orm`.
+The queries are plain ORM calls, written the way the documentation teaches them. Nothing is prepared or tuned. You can run it yourself with one command.
+
+## Run it
+
+You need Linux, [pnpm](https://pnpm.io/installation) 10 or later, two processor cores, and Docker or Podman.
+
+```bash
+git clone https://github.com/prisma/benchmarks
+cd benchmarks
+pnpm install
+pnpm compare
+```
+
+This compares `pg`, Prisma 7 and the last release of Prisma 8. It takes about 12 minutes, and the machine should have little else to do meanwhile. The command downloads what it needs:
+
+- **Node** in the version that we measure with, whichever you have. It goes to pnpm's store, like all packages.
+- **PostgreSQL**, in a container that is removed at the end. Its image stays in Docker or Podman, under the name `postgres`.
+- **[`oha`](https://github.com/hatoo/oha)**, which sends the requests, as released on GitHub and checked against a checksum in this repository.
+
+It sends no usage data, and switches that of the measured tools off.
+
+To use a PostgreSQL of your own, version 16 or later, set `SHOP_DATABASE_URL` to an **empty** database. The benchmark fills it, and changes and deletes rows in it. It refuses a database that has other tables.
+
+**On macOS** the command works with a PostgreSQL of your own, but we don't trust its numbers: on the virtual Macs that we tried, two copies of one build differed by up to 11% on one request. We haven't tried it on a real Mac, or with a container on macOS.
+
+## Read the table
+
+This is one of the tables that the command prints: Node's CPU time per request, as a share of what `pg` takes. It comes from `pnpm compare 8.0.1` on a standard machine of GitHub Actions on 26 December 2026, with Prisma 7.10.1 and `pg` 8.23.1. [Our reference runs](reference-report.md) have the other tables, and the results of 13 more machines.
+
+|                            |             pg |        prisma7 |          8.0.1 |   8.0.1 (copy) |
+|---|---:|---:|---:|---:|
+| customer                   |           100% |           239% |           304% |           301% |
+| customers                  |           100% |           193% |           356% |           343% |
+| names                      |           100% |           199% |           381% |           389% |
+| export                     |           100% |           175% |           391% |           391% |
+| loop                       |           100% |           201% |           472% |           460% |
+| order                      |           100% |           359% |           400% |           406% |
+| account                    |           100% |           381% |           413% |           418% |
+| signup                     |           100% |           231% |           355% |           356% |
+| edit                       |           100% |           225% |           381% |           376% |
+| checkout                   |           100% |           285% |           402% |           391% |
+| all ten                    |           100% |           241% |           383% |           381% |
+
+The requests are:
+
+| Request | What it does |
+|---|---|
+| `customer` | reads a customer by id |
+| `customers`, `export` | read 50 and 500 customers |
+| `names` | reads three columns of 50 customers |
+| `loop` | adds up the ids of 500 customers in a loop over the result |
+| `order` | reads an order with its customer and items |
+| `account` | reads a customer with the last 10 orders and their items |
+| `signup`, `edit` | create and change a customer |
+| `checkout` | creates an order with three items, in a transaction |
+
+- **`pg`** is the driver that both versions of Prisma use here. It shows what the same work costs without an ORM.
+- **`8.0.1 (copy)`** is the same build measured a second time. Whatever lies between the two is noise. Believe no difference that isn't clearly larger.
+- **`all ten`** is the geometric mean of the ten shares above it, so each request counts alike. The sum of the times would mostly show `export` and `loop`, which read 500 rows and take several times as long as the others. A run of fewer requests doesn't have this row.
+
+**These are shares of a small web request, and not of the call alone.** The CPU time includes what Node needs to receive the request, and to send the answer as JSON. That part is the same for every client, so it brings all of them closer together. The calls alone lie further apart: Prisma further from `pg`, and Prisma 8 further from Prisma 7, than this table shows.
+
+Compare clients by their shares, not by their microseconds, which depend on the machine. Each share is worked out in every round, and the table shows the median of the rounds. The last table that the command prints also shows the middle half of the rounds in brackets, such as `94% (91–99)`.
+
+### Compare your table with ours
+
+Measure the version that ours is about, because `pnpm compare` takes the last release, which may be newer and have other numbers:
+
+```bash
+pnpm compare 8.0.1
+```
+
+**Expect other numbers and the same picture.** Shares depend on the processor. This is what should hold on yours too, for Prisma 8.0.1 and 7.10.1:
+
+- Over all ten requests, Prisma 8 takes roughly one and a half to two times the CPU time of Prisma 7.
+- The gap is widest where many rows are read: about twice or more for `export` and `loop`.
+- It is much smaller where related rows are read. For `order` and `account` it can come near to nothing.
+- Over all ten requests, Prisma 7 takes two to three times the CPU time of `pg`, and Prisma 8 three to five times.
+
+We saw this in all [14 runs](reference-report.md#all-runs), on AMD EPYC, Intel Xeon and ARM Neoverse server processors. We haven't tried a desktop or laptop processor.
+
+If yours shows something else, please open an issue with the whole report. It names the versions, the processor and the rest that we need.
+
+## What it doesn't show
+
+- **How long a request takes, or how many a server can answer.** It measures the CPU time of the Node process only. The time that PostgreSQL works, and that the network takes, comes on top and is often larger.
+- **Prepared queries and hand-written SQL.** Both cost less than a plain call, and this benchmark is about plain calls.
+- **Other databases, large results and long-running servers.** The largest request reads 500 rows, and each server lives for a few minutes.
+- **What a pause costs on newer versions of Node.** Since 24.23.0 and 26.14.0, Node collects garbage in a special way when a process has been quiet for some seconds, to give memory back, and throws away optimised code with it. When work returns, that code is compiled again, which took about half a second of CPU time for Prisma 8 in our trials. This concerns every program, not only Prisma, and not one under steady load. Our servers wait while the others take their turns, so on those versions the table would show this effect by chance. That is why the command measures with Node 24.22.3 and refuses any other version. If your application has quiet periods and runs a newer Node, its calls cost more for a moment after each of them.
+- **Small differences.** In our 14 runs, two copies of one build differed by up to 7.5% on one request, and by up to 1.3% over all ten. A smaller difference may be chance. More rounds help: `--rounds 10`.
+
+## Compare other versions
+
+```bash
+pnpm compare latest dev                # the last release and the newest build of main
+pnpm compare 8.0.1 8.1.0-dev.19        # any published versions from 8.0.1 on
+pnpm compare latest --requests customer,signup --rounds 10
+```
+
+The first build is the one that is measured twice. Judge Prisma 8 against Prisma 7 only from runs with all ten requests, because a request that is measured alone gives another share.
+
+To measure a change in [prisma/orm](https://github.com/prisma/orm), keep a build from before it, and compare your checkout with that. A name with a `/` is the path of a checkout, in which you have to run `pnpm install` first.
+
+```bash
+pnpm keep before ../orm                # builds the checkout and keeps it as "before"
+# make the change
+pnpm compare before ../orm
+```
+
+Kept builds are folders in `.builds/kept`. To replace one, delete it first.
+
+## How it works
+
+- `apps/` has the ten requests for each client: `pg.ts`, `prisma7.ts` and `prisma8-requests.ts`. Each app is an HTTP server that answers `/<request>?n=<number>`. All builds of Prisma 8 run the same app, so it may use only API that the oldest one has.
+- **Every client returns the same data, or there is no report.** `scripts/check.ts` compares the answers of each client, and the rows that it stored, with those of `pg`. It does so before the first round, and at the end of every round, because a client that starts to answer wrongly may look fast.
+- **Clients take turns.** For each request, each client is measured alone for half a second, four times, in a random order. The server has one core, `oha` uses the others, and PostgreSQL may use any. Every round starts new servers on fresh rows.
+- **Each build is installed as you would install it,** from the npm registry, in a folder of its own. The report names the commit of prisma/orm that it was made from, and lists the packages by others of which the builds got different versions.
+- The versions of Prisma 7, `pg` and Node are in `package.json`. The samples of every round, and the versions of all packages that ran, are kept in `.builds/results`. `pnpm show <file>` prints the report of such a file again.
+
+To work on the benchmark itself, run `pnpm lint`, `pnpm test` and `pnpm typecheck`. The last one needs what a `pnpm compare` generates and installs, so run that first. `pnpm compare latest --rounds 1 --requests customer` is enough. On a system for which Prisma 7 has no engines, such as NixOS, set `PRISMA_SCHEMA_ENGINE_BINARY` to the path of any program: Prisma 7 looks for that engine, but doesn't run it here.

@@ -1,0 +1,37 @@
+{
+  "name": "prisma-benchmarks",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "pnpm@10.27.0+sha512.72d699da16b1179c14ba9e64dc71c9a40988cbdc65c264cb0e489db7de917f20dcf4d64d8723625f2969ba52d4b7e2a1170682d9ac2a5dcaeaab732b7e16f04a",
+  "scripts": {
+    "compare": "node scripts/compare.ts",
+    "keep": "node scripts/keep.ts",
+    "show": "node scripts/show.ts",
+    "lint": "biome check . --error-on-warnings",
+    "test": "node --test \"scripts/*.test.ts\"",
+    "typecheck": "tsc && for build in .builds/installed/*/tsconfig.json; do [ ! -e \"$build\" ] || tsc --project \"$build\" || exit 1; done"
+  },
+  "engines": {
+    "pnpm": ">=10"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "24.22.3",
+      "onFail": "download"
+    }
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.6",
+    "@types/node": "26.1.2",
+    "@types/pg": "8.20.4",
+    "prisma": "7.10.1",
+    "typescript": "5.9.3"
+  }
+}
