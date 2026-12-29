@@ -1,0 +1,73 @@
+name: Probe
+on:
+  push:
+    branches: [probe/stack]
+permissions:
+  contents: read
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+  DO_NOT_TRACK: "1"
+jobs:
+  build:
+    name: build ${{ matrix.name }}
+    strategy:
+      matrix:
+        include:
+          - { name: before, ref: 444652d794f6904aa54fcf77314857a3b88cf4b7 }
+          - { name: free, ref: 68728348ba9a117c015e2d5e44308d49775d8f2f }
+          - { name: fields, ref: 071e5c0529fac96bcdd1856aa841c8c99905380f }
+          - { name: less, ref: d9230a0164093fb3cd5796c62fcc92e41ffdf940 }
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: prisma/orm
+          ref: ${{ matrix.ref }}
+          path: wip/orm
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          package_json_file: package.json
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
+        working-directory: wip/orm
+      - run: pnpm keep ${{ matrix.name }} ./wip/orm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.name }}
+          path: .builds/kept/${{ matrix.name }}
+          include-hidden-files: true
+          if-no-files-found: error
+  measure:
+    needs: build
+    name: measure ${{ matrix.n }}
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 266b21b146428d5ed84e1c3b4a0595d2bcf239af
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: .builds/kept
+      - run: cd .builds/kept && for d in build-*; do mv "$d" "${d#build-}"; done; ls
+      - run: pnpm compare before free fields less
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: run-${{ matrix.n }}
+          path: .builds/results/*.json
+          include-hidden-files: true
+          if-no-files-found: error
