@@ -13,8 +13,10 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: before, ref: eaa545df536681b8c0de8d4ed04bbba5d9d4d7c5 }
-          - { name: parser, ref: 17537a9b480f7d520511ec83d46c29d3263cd12e }
+          - { name: fields, ref: 071e5c0529fac96bcdd1856aa841c8c99905380f }
+          - { name: less, ref: 8847a4e8f39989d43edf24334cf82c0fc7f9fba2 }
+          - { name: before, ref: 006d1eebbfbbbc091b36b2717d9f2b1278fd777c }
+          - { name: parser, ref: c63c68985d081168600c1ac176e7e963137ca6ee }
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -62,7 +64,7 @@ jobs:
           pattern: build-*
           path: .builds/kept
       - run: cd .builds/kept && for d in build-*; do mv "$d" "${d#build-}"; done; ls
-      - run: pnpm compare before parser
+      - run: pnpm compare fields less before parser
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: run-${{ matrix.n }}
