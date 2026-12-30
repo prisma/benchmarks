@@ -13,8 +13,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: before, ref: 7d63b1c2fe31d3c3baa72951ec5423c880233b24 }
-          - { name: rows, ref: 0147d2d535124c624df005e013198c8acab873aa }
+          - { name: before, ref: cebccb1c7ef9631783ae304712d9596fed2afae3 }
+          - { name: rows, ref: 1b9db140bfb10a7b234b1f52f59a6f49846e4a4f }
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
