@@ -13,8 +13,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: before, ref: ac9bc740110855eca5b86dabdb38804b79541b89 }
-          - { name: rows, ref: f06e54ebde4c51648b8dfdc459d59908599bbbc2 }
+          - { name: before, ref: 124d2b77d5198423fc9dbfadec2e66436be3e524 }
+          - { name: memory, ref: 1a1ef6562156e4aa4e3ebbc2d41dc29751dbd0d0 }
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -62,7 +62,7 @@ jobs:
           pattern: build-*
           path: .builds/kept
       - run: cd .builds/kept && for d in build-*; do mv "$d" "${d#build-}"; done; ls
-      - run: pnpm compare before rows
+      - run: pnpm compare before memory
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: run-${{ matrix.n }}
