@@ -14,7 +14,7 @@ jobs:
       matrix:
         include:
           - { name: before, ref: 1b9db140bfb10a7b234b1f52f59a6f49846e4a4f }
-          - { name: loops, ref: 26ea4c02b2d18757ca5345830b430ff1a63357b9 }
+          - { name: loops, ref: 00302594fcbd76f2cb841d109502749240b51841 }
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
