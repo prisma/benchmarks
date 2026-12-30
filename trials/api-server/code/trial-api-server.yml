@@ -1,0 +1,46 @@
+name: Trial api-server
+
+on:
+  push:
+    branches: ["trial/api-server**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trial-api-server
+  cancel-in-progress: false
+
+jobs:
+  trial:
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - { experiment: long, os: ubuntu-latest, n: 1 }
+          - { experiment: long, os: ubuntu-latest, n: 2 }
+          - { experiment: long, os: ubuntu-24.04-arm, n: 1 }
+          - { experiment: gcOne gcTwo, os: ubuntu-latest, n: 1 }
+    name: ${{ matrix.experiment }} ${{ matrix.os }} ${{ matrix.n }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      - run: pnpm install --frozen-lockfile
+      - name: Machine and network delay
+        run: |
+          lscpu; free -m; nproc
+          sudo modprobe sch_netem || { sudo apt-get update -q && sudo apt-get install -yq "linux-modules-extra-$(uname -r)" && sudo modprobe sch_netem; }
+          cd trial && CGO_ENABLED=0 GOTELEMETRY=off GOFLAGS=-mod=mod go build -o tool .
+      - run: for e in $EXPERIMENTS; do echo "== $e"; pnpm exec node trial/run.ts "$e" trial/out; done
+        env:
+          EXPERIMENTS: ${{ matrix.experiment }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.experiment }}-${{ matrix.os }}-${{ matrix.n }}
+          path: trial/out
