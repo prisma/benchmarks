@@ -14,6 +14,8 @@ export interface Tool {
   /** Of Prisma 8: the build as it was asked for, such as `latest` or `dev`, and its commit of prisma/orm. */
   readonly build?: string;
   readonly commit?: string;
+  /** Of Prisma 8: the folder where this build is installed. */
+  readonly buildFolder?: string;
   /** Its database calls, in this repository. */
   readonly code: string;
   /** All packages that are installed with it, as `name@version`. */
@@ -61,6 +63,7 @@ export async function prepareClients(builds: string[]): Promise<Client[]> {
         version: build.version,
         build: build.name,
         commit: build.commit,
+        buildFolder: build.folder,
         code: 'shop/prisma8/calls.ts',
         packages: packagesOf(build),
       },

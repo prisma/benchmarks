@@ -56,8 +56,16 @@ export interface Measurement {
   readonly conditions: {
     readonly runtime: string;
     readonly database: string;
-    readonly customers: number;
-    readonly orders: number;
+    /** The data: orders for each customer and reviews for each product are averages. */
+    readonly shop: {
+      readonly name: 'young' | 'grown';
+      readonly customers: number;
+      readonly ordersPerCustomer: number;
+      readonly products: number;
+      readonly reviewsPerProduct: number;
+    };
+    /** So far always those of shop/schema.sql. A measurement with others would say here what was added or removed. */
+    readonly indexes: 'those of the shop';
     readonly roundTripMs: number;
     readonly connections: number;
     readonly serverCores: number;

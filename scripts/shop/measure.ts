@@ -12,7 +12,7 @@ import {
   startShop,
   withMemoryLimit,
 } from './clients.ts';
-import { POSTGRES_SETTINGS, prepareMeasuredDatabase } from './database.ts';
+import { GROWN, ordersIn, POSTGRES_SETTINGS, prepareMeasuredDatabase, YOUNG } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
 import { type Measurement, readRun, writeRun } from './results.ts';
 import {
@@ -30,12 +30,12 @@ import { isRunning } from './usage.ts';
 const PLANS = {
   full: {
     ...{ warmUpSeconds: 240, maximumSeconds: 12, trafficSeconds: 60, aloneSeconds: 30 },
-    // More than twice as many carts as `pg` checked out in a full run on an AMD EPYC 9254.
-    ...{ customers: 50_000, carts: 500_000 },
+    // `pg` would use up about 52,000 carts and 68,000 open orders in a full run, calculated from a short one.
+    size: { ...GROWN, openCarts: 200_000, cartsToCheckOut: 150_000, openOrders: 150_000 },
   },
   short: {
     ...{ warmUpSeconds: 10, maximumSeconds: 2, trafficSeconds: 5, aloneSeconds: 3 },
-    ...{ customers: 5_000, carts: 100_000 },
+    size: { ...YOUNG, openCarts: 50_000, cartsToCheckOut: 50_000, openOrders: 25_000 },
   },
 };
 
@@ -75,8 +75,10 @@ await main(async () => {
   const clients = await prepareClients(positionals.length > 0 ? positionals : ['latest']);
   const [reference] = clients;
   if (reference === undefined) throw new Error('There is nothing to measure.');
-  console.error(`Filling the shop with ${plan.customers} customers and ${plan.carts} carts`);
-  const database = await prepareMeasuredDatabase(plan, [databaseCore, secondDatabaseCore]);
+  console.error(
+    `Filling the shop with ${plan.size.customers} customers and ${ordersIn(plan.size)} orders`,
+  );
+  const database = await prepareMeasuredDatabase(plan.size, [databaseCore, secondDatabaseCore]);
   const { withFreshDatabase, network } = database;
   network.setRoundTrip(1);
 

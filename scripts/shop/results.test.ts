@@ -6,6 +6,7 @@ import { after, test } from 'node:test';
 import type { Problem } from './answers.ts';
 import { type Client, ToolFailed } from './clients.ts';
 import { countsOf } from './counts.ts';
+import { YOUNG } from './database.ts';
 import { type Run, readRun, writeRun } from './results.ts';
 import {
   cpuOverTimeOf,
@@ -16,6 +17,7 @@ import {
   withoutWrongFigures,
 } from './steps.ts';
 import { bottleneckOf, tablesOf } from './tables.ts';
+import { REQUESTS } from './traffic.ts';
 
 const folder = mkdtempSync(join(tmpdir(), 'results-'));
 after(() => rmSync(folder, { recursive: true }));
@@ -27,12 +29,8 @@ const client: Client = {
   command: [],
 };
 const plan = {
-  customers: 5000,
-  carts: 1,
-  warmUpSeconds: 1,
-  maximumSeconds: 1,
-  trafficSeconds: 1,
-  aloneSeconds: 1,
+  size: { ...YOUNG, openCarts: YOUNG.customers, cartsToCheckOut: 1, openOrders: 1 },
+  ...{ warmUpSeconds: 1, maximumSeconds: 1, trafficSeconds: 1, aloneSeconds: 1 },
 };
 /** As if every step had been measured. */
 const measurements = measurementsWithoutFigures(client, plan, 'PostgreSQL 1.0', {
@@ -89,10 +87,8 @@ const reasonsAfter = (...problems: Problem[]) =>
   );
 
 test('a problem takes the figures only from its request and from the whole traffic', () => {
-  const none = {
-    ...{ 'whole traffic': undefined, 'product page': undefined },
-    ...{ 'customer list': undefined, checkout: undefined },
-  };
+  const tasks = ['whole traffic', ...REQUESTS.map(({ name }) => name)];
+  const none = Object.fromEntries(tasks.map((name) => [name, undefined]));
   const wrong = 'wrong answers';
   assert.deepEqual(reasonsAfter(), none);
   assert.deepEqual(reasonsAfter(problem('GET /products/499')), {
@@ -101,7 +97,11 @@ test('a problem takes the figures only from its request and from the whole traff
   assert.deepEqual(reasonsAfter(problem('stored orders')), {
     ...{ ...none, 'whole traffic': wrong, checkout: wrong },
   });
-  assert.deepEqual(Object.values(reasonsAfter(problem('something else'))), Array(4).fill(wrong));
+  assert.deepEqual(reasonsAfter(problem('GET /tracking/unknown')), {
+    ...{ ...none, 'order by tracking number': wrong },
+  });
+  const all = reasonsAfter(problem('something else'));
+  assert.deepEqual(Object.values(all), Array(tasks.length).fill(wrong));
 });
 
 test('a request that was not answered is a failure, also if it left wrong rows behind', () => {
@@ -112,7 +112,7 @@ test('a request that was not answered is a failure, also if it left wrong rows b
   );
   assert.equal(reasons['checkout'], 'the tool failed');
   assert.equal(reasons['product page'], 'wrong answers');
-  assert.equal(reasons['customer list'], undefined);
+  assert.equal(reasons['my orders'], undefined);
 });
 
 test('only an error that says so blames the tool', () => {

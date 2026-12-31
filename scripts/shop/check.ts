@@ -1,20 +1,31 @@
 import type { Answers } from '../check.ts';
 import { main, requireNode, requireOnlyRun } from '../tools.ts';
-import { answersOf, CUSTOMER_COUNT, problemsOf, requireNoneUnexpected } from './answers.ts';
+import { answersOf, CHECK_SIZE, problemsOf, requireNoneUnexpected } from './answers.ts';
 import { prepareClients, startShop } from './clients.ts';
 import { prepareDatabase } from './database.ts';
+import { schemaDifferencesOf } from './descriptions.ts';
+import { statementCountsOf } from './statements.ts';
+import { markdownTable } from './tables.ts';
 
 await main(async () => {
   requireNode();
   await requireOnlyRun();
   const names = process.argv.slice(2);
   const clients = await prepareClients(names.length > 0 ? names : ['latest']);
-  const withFreshDatabase = await prepareDatabase({
-    customers: CUSTOMER_COUNT,
-    carts: CUSTOMER_COUNT,
-  });
+  const withFreshDatabase = await prepareDatabase(CHECK_SIZE);
+
+  for (const folder of new Set(clients.flatMap(({ tool }) => tool.buildFolder ?? []))) {
+    const found = await withFreshDatabase(({ url }) => schemaDifferencesOf(folder, url));
+    if (found.length > 0) {
+      throw new Error(
+        `shop/schema.sql and the Prisma schemas don't describe the same tables. Change what is wrong:\n  ${found.join('\n  ')}`,
+      );
+    }
+  }
+  console.log('The schemas for Prisma 7 and Prisma 8 match shop/schema.sql.');
 
   let expected: Answers | undefined;
+  const statements = new Map<string, Record<string, number>>();
   let failed = 0;
   for (const client of clients) {
     let failure: Error | undefined;
@@ -23,6 +34,7 @@ await main(async () => {
       try {
         const answers = await answersOf(shop, fresh);
         expected ??= requireNoneUnexpected(answers);
+        statements.set(client.name, await statementCountsOf(shop, fresh));
         return problemsOf(expected, answers).map(({ details }) => details);
       } finally {
         shop.stop();
@@ -44,6 +56,18 @@ await main(async () => {
     for (const problem of problems) console.log(`  ${problem}`);
     if (problems.length > 0) failed++;
   }
+  const columns = [...statements];
+  const rows = Object.keys(columns[0]?.[1] ?? {}).map((request) => [
+    request,
+    ...columns.map(([, counts]) => String(counts[request])),
+  ]);
+  console.log(
+    markdownTable(
+      '\nStatements for each request, with BEGIN, COMMIT and the one that looks up the session',
+      columns.map(([name]) => name),
+      rows,
+    ),
+  );
   if (failed > 0) {
     throw new Error(
       `${failed} of ${clients.length} failed, or answered differently from ${clients[0]?.name}. The details are above.`,

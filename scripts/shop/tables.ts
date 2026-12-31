@@ -56,6 +56,12 @@ const NO_FIGURES: Record<Missing['reason'], string> = {
   'not measured': 'not measured',
 };
 
+/** In Markdown. The first cell of each row names it. */
+export function markdownTable(title: string, columns: string[], rows: string[][]): string {
+  const lines = [['', ...columns], ['---', ...columns.map(() => '---:')], ...rows];
+  return `${title}\n\n${lines.map((line) => `| ${line.join(' | ')} |`).join('\n')}`;
+}
+
 /** A row for each task and load, and a column for each tool on each runtime. */
 function table(
   title: string,
@@ -81,8 +87,7 @@ function table(
       return found?.missing ? NO_FIGURES[found.missing.reason] : '';
     }),
   ]);
-  const lines = [['', ...tools], ['---', ...tools.map(() => '---:')], ...cells];
-  return `${title}\n\n${lines.map((line) => `| ${line.join(' | ')} |`).join('\n')}`;
+  return markdownTable(title, tools, cells);
 }
 
 export function tablesOf(run: Run): string {
