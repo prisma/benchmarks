@@ -1,0 +1,18 @@
+import { readFileSync } from 'node:fs'; import { supabase } from '@prisma/orm-extension-supabase/runtime'; import { contractFromJson } from '@prisma/orm-postgres/static'; import { pg, make, url, quiet } from './base.mjs';
+if (process.argv[2] === 'setup') { const c = new pg.Client({ connectionString: url }); await c.connect(); await c.query(`DO $$ BEGIN CREATE ROLE anon; EXCEPTION WHEN duplicate_object THEN NULL; END $$; DROP TABLE IF EXISTS profile; CREATE TABLE profile (id uuid primary key default gen_random_uuid(), "userId" uuid not null, username text not null); GRANT ALL ON profile TO anon; INSERT INTO profile("userId", username) SELECT gen_random_uuid(), 'n' || g FROM generate_series(1,500) g; ANALYZE profile`); await c.end(); process.exit(0); }
+const db = make({ poolOptions: { max: 1 } }), held = make({ poolOptions: { max: 1 } }); const U = db.orm.public.User;
+const all = (on) => on.sql.public.user.select('id', 'name').orderBy((u) => u.id).build(); const one = (on) => on.sql.public.user.select('id', 'name').where((u, f) => f.eq(u.id, 7)).build();
+const connection = await held.runtime().connection();
+import { execFileSync } from 'node:child_process';
+const supa = await supabase({ contract: contractFromJson(JSON.parse(readFileSync('./supa.json', 'utf8'))), pg: new pg.Pool({ connectionString: url, max: 1 }), jwtSecret: 'x'.repeat(40), verifyContractSignature: false, log: quiet }); const P = supa.asAnon().orm.public.Profile;
+const loop = async (rows) => { let n = 0; for await (const _ of rows) n++; return n; }; const users = () => U.orderBy((u) => u.id.asc());
+const cases = { 'one row': [() => U.first({ id: 7 }), 2500], '50 rows': [() => users().limit(50).all(), 1200], '500 rows': [() => users().all(), 250], '500 rows, in a loop': [() => loop(users().all()), 250], 'include': [() => U.where({ id: 7 }).include('posts').first(), 1500], 'held connection, one row': [() => connection.query(one(held)), 2500], 'held connection, 500 rows': [() => connection.query(all(held)), 250], 'transaction, 500 rows': [() => db.transaction((tx) => tx.query(all(tx))), 250], 'Supabase role, one row': [() => P.select('username').limit(1).all(), 800], 'Supabase role, 500 rows': [() => P.select('username').all(), 250] };
+if (process.argv[2] === 'check') { for (const [k, [f]] of Object.entries(cases)) { const r = await f(); console.log(k, Array.isArray(r) ? r.length : JSON.stringify(r).slice(0, 80)); } process.exit(0); }
+// Mode `after`: the CPU of one call in a process that has run one other kind of call before. Also the garbage collection in it.
+import { PerformanceObserver } from 'node:perf_hooks';
+const K = 'held connection, 500 rows', first = process.argv[3];
+if (first === undefined) { const all = {}; for (const k of ['nothing', ...Object.keys(cases).filter((c) => c !== K), 'all']) Object.assign(all, JSON.parse(execFileSync(process.execPath, ['bench4.mjs', 'after', k], { encoding: 'utf8' }))); console.log(JSON.stringify(all)); process.exit(0); }
+for (const [k, [f, n]] of Object.entries(cases)) if (k === first || (first === 'all' && k !== K)) for (let i = 0; i < (n <= 250 ? 1250 : n * 1.5); i++) await f();
+const f = cases[K][0]; for (let i = 0; i < 1250; i++) await f(); let gc = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) gc += e.duration; }).observe({ entryTypes: ['gc'] });
+const t = process.cpuUsage(); for (let i = 0; i < 2500; i++) await f(); const u = process.cpuUsage(t); await new Promise((r) => setTimeout(r, 20));
+console.log(JSON.stringify({ [`after ${first}`]: (u.user + u.system) / 2500, ...(first === 'all' || first === 'nothing' ? { [`gc after ${first}`]: 1000 * gc / 2500, [`heap after ${first}`]: process.memoryUsage().heapUsed / 1e6 } : {}) })); process.exit(0);

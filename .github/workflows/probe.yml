@@ -67,7 +67,7 @@ jobs:
         with:
           pattern: tgz-*
           path: probe
-      - run: grep -m1 'model name' /proc/cpuinfo; node -v; bash probe/variants.sh closure sync same sync-same; bash probe/run.sh bench3.mjs 4 mixed before after closure sync same sync-same
+      - run: grep -m1 'model name' /proc/cpuinfo; node -v; bash probe/run.sh bench4.mjs 4 after before after
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: run-${{ matrix.n }}
