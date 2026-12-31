@@ -7,8 +7,8 @@ import type { Load } from './traffic.ts';
 /** The version of the file's format. Raise it when `readRun` can no longer read older files. */
 const FORMAT = 1;
 
-/** Of a full run. With `--short`, the warm-up takes less, so that such a run can be told by it. */
-export const WARM_UP_SECONDS = 240;
+/** How long the warm-up of a full run takes. A shorter one shows that a run was made with `--short`. */
+export const FULL_WARM_UP_SECONDS = 240;
 
 /** The cores that PostgreSQL has to itself. */
 export const DATABASE_CORES = 2;
@@ -27,6 +27,11 @@ export interface Run {
     readonly system: string;
   };
   readonly databaseSettings: Readonly<Record<string, string>>;
+  /**
+   * What PostgreSQL ran in, such as `podman 4.9.3` and `slirp4netns`. Some networks slow the connections
+   * down, so runs with different ones don't belong into one median.
+   */
+  readonly databaseContainer: { readonly engine: string; readonly network: string };
   /** The names of tools and runtimes, in the random order in which they were measured. */
   readonly clientOrder: string[];
   /** All packages of each tool, by its name and version. */
@@ -102,7 +107,7 @@ export interface Missing {
     | 'the tool failed'
     | 'the test failed'
     | 'not measured'
-    /** The build of this night, for whatever reason: the tool's, the registry's or ours. */
+    /** The build could not be installed. The cause may be the tool, the registry or us. */
     | 'not installed';
   readonly details: string;
   readonly failedRequests?: FailedRequests;
@@ -144,7 +149,7 @@ export interface Figures {
        * All that ran on the core of the load generator. Podman's proxy, through which the connections to
        * PostgreSQL go, may be there, too, and slow a tool down if this is near 1.
        */
-      readonly loadCore: number;
+      readonly onLoadCore: number;
     };
     /**
      * How many cores on average the host of a virtual machine took away while it had work for them. It may

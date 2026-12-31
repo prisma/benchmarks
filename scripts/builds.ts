@@ -57,7 +57,7 @@ export const readManifest = (folder: string) =>
 
 const isPath = (name: string) => name.includes('/');
 
-/** A build that can't be installed. Its version is known if the registry has it. */
+/** A build that can't be installed. `version` and `commit` are missing if it failed before they were known. */
 export interface FailedBuild {
   readonly name: string;
   readonly version?: string;
@@ -69,13 +69,13 @@ export interface FailedBuild {
  * Installs the named builds of Prisma 8. A name with a `/` is the path of a checkout of prisma/orm,
  * which this builds. Any other is a build that `pnpm keep` kept, or a version or tag in the npm
  * registry. Every run installs all its builds again, so that they get their other packages at the
- * same moment, and differ only where they ask for something else. With `noteFailure`, a build that
+ * same moment, and differ only where they ask for something else. With `onFailure`, a build that
  * can't be installed is left out.
  */
 export async function prepareBuilds(
   names: string[],
   apps = TEN_REQUEST_APPS,
-  noteFailure: (failed: FailedBuild) => void = ({ error }) => {
+  onFailure: (failed: FailedBuild) => void = ({ error }) => {
     throw error;
   },
 ): Promise<Build[]> {
@@ -84,7 +84,7 @@ export async function prepareBuilds(
   for (const [i, name] of names.entries()) {
     await findSource(name, join(output, 'checkouts', String(i + 1))).then(
       (source) => sources.push({ ...source, name }),
-      (error) => noteFailure({ name, error }),
+      (error) => onFailure({ name, error }),
     );
   }
   rmSync(installed, { recursive: true, force: true });
@@ -97,7 +97,7 @@ export async function prepareBuilds(
       await addApps(folder, apps);
       builds.push({ name, folder, version, commit });
     } catch (error) {
-      noteFailure({ name, version, commit, error: error as Error });
+      onFailure({ name, version, commit, error: error as Error });
     }
   }
   return builds;

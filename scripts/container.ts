@@ -69,6 +69,17 @@ export function startPostgres({
   return `postgresql://postgres@${address}/postgres`;
 }
 
+/** What PostgreSQL runs in, such as `podman 4.9.3`, and the kind of network that leads to it. */
+export function containerOfPostgres(): { engine: string; network: string } {
+  const engine = findEngine();
+  const { stdout } = spawnSync(engine, ['--version'], { encoding: 'utf8' });
+  const version = /\d[\w.-]*/.exec(stdout)?.[0] ?? 'unknown';
+  return {
+    engine: `${engine} ${version}`,
+    network: inspectPostgres('{{.HostConfig.NetworkMode}}'),
+  };
+}
+
 /** What Docker or Podman say about the container that `startPostgres` started, in the given format. */
 export function inspectPostgres(format: string): string {
   const { stdout, stderr, status } = spawnSync(

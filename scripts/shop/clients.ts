@@ -38,7 +38,7 @@ export interface Client {
   readonly runtime: string;
   readonly command: string[];
   /** Why it can't be started: its build could not be installed. */
-  readonly notInstalled?: string;
+  readonly installError?: string;
 }
 
 const SHOP_APPS: Apps = {
@@ -66,7 +66,7 @@ export async function prepareClients(
     SHOP_APPS,
     keepGoing ? (each) => failed.push(each) : undefined,
   );
-  const tools: { tool: Tool; app: string; notInstalled?: string }[] = [
+  const tools: { tool: Tool; app: string; installError?: string }[] = [
     {
       tool: { name: 'pg', version: dependencies.pg, code: 'shop/pg/calls.ts', packages },
       app: join(root, 'shop/pg/app.ts'),
@@ -98,7 +98,7 @@ export async function prepareClients(
         packages: [],
       },
       app: '',
-      notInstalled: error.message,
+      installError: error.message,
     })),
   ];
   const runtimes = [
@@ -106,13 +106,13 @@ export async function prepareClients(
     // Not `.bin/bun`: that is a script which starts Bun, and stopping it would leave Bun running.
     { name: `Bun ${pinnedVersion('bun')}`, program: join(root, 'node_modules/bun/bun') },
   ];
-  return tools.flatMap(({ tool, app, notInstalled }) =>
+  return tools.flatMap(({ tool, app, installError }) =>
     runtimes.map((runtime) => ({
       name: `${toolNameOf(tool)} on ${runtime.name}`,
       tool,
       runtime: runtime.name,
       command: [runtime.program, app],
-      ...(notInstalled && { notInstalled }),
+      ...(installError && { installError }),
     })),
   );
 }
@@ -129,7 +129,8 @@ export const readPreparedClients = (): Client[] => JSON.parse(readFileSync(PREPA
  * memory, and Linux counts the CPU time of all that runs in it. The command keeps its process id.
  */
 export const withMemoryLimit = (memoryGb: number): string[] => [
-  ...['systemd-run', '--user', '--scope', '--quiet', '--collect'],
+  // The slice lets nights/run.sh find what an earlier run left behind.
+  ...['systemd-run', '--user', '--scope', '--quiet', '--collect', '--slice', 'shop-servers'],
   ...['--property', `MemoryMax=${memoryGb}G`, '--property', 'MemorySwapMax=0'],
 ];
 

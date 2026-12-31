@@ -9,10 +9,13 @@ mkdir -p "$logs"
 find "$logs" -name '*.log' -mtime +7 -delete
 exec > "$logs/$(date --utc +%F-%H%M)-$1.log" 2>&1
 
+# If a night was killed, its servers may still run.
+systemctl --user stop shop-servers.slice
+
 case $1 in
   prepare)
     pnpm install --frozen-lockfile
     pnpm exec node scripts/shop/nights/prepare.ts latest dev
     ;;
-  measure) pnpm shop:measure --prepared ;;
+  measure) pnpm shop:measure --offline ;;
 esac

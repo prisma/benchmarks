@@ -1,30 +1,34 @@
 import { type Measurement, type Run, toolNameOf } from '../results.ts';
 import { tablesOf } from '../tables.ts';
+import { quoted } from './untrusted-run.ts';
 
-/** A night begins every day, so after this long one is missing. */
+/** A night begins every 24 hours. If the newest one began longer ago than this, one is missing. */
 const LATE_AFTER_HOURS = 30;
 
 export const hoursSince = ({ start }: Run, now: Date) =>
   (now.getTime() - Date.parse(start)) / 3_600_000;
 
-const clientOf = ({ tool, conditions }: Measurement) =>
+const clientNameOf = ({ tool, conditions }: Measurement) =>
   `${toolNameOf(tool)} on ${conditions.runtime}`;
 
-const byClientOf = ({ measurements }: Run) => Map.groupBy(measurements, clientOf);
+const byClientOf = ({ measurements }: Run) => Map.groupBy(measurements, clientNameOf);
 
 /** Whether every server had its turn. */
 export const isComplete = (run: Run) => byClientOf(run).size === run.clientOrder.length;
 
-/** The first line of what a tool wrote, so that nothing in it formats the page or notifies anybody. */
-const quoted = (text = '') =>
-  `\`${(text.split('\n')[0] ?? '').replaceAll('`', "'").slice(0, 200)}\``;
+const WHAT_HAPPENED = {
+  'wrong answers': 'it gave wrong answers, so it has no figures for them',
+  'the test failed': 'the benchmark itself failed, which says nothing about the tool',
+};
 
 /** What is wrong with a night, in words for the page and for the issue. Nothing if it is as it should be. */
-export function problemsOf(run: Run): string[] {
+export function nightProblemsOf(run: Run): string[] {
   const byClient = byClientOf(run);
   const problems: string[] = [];
   if (!isComplete(run)) {
-    problems.push(`it ended after ${byClient.size} of ${run.clientOrder.length} servers`);
+    problems.push(
+      `it ended early: ${byClient.size} of ${run.clientOrder.length} servers were measured`,
+    );
   }
   for (const [client, all] of byClient) {
     const reasons = new Set(
@@ -37,19 +41,19 @@ export function problemsOf(run: Run): string[] {
     if (all.every(({ figures }) => figures === undefined)) {
       problems.push(`${client} has no figures: ${quoted(all[0]?.missing?.details)}`);
     } else {
-      for (const reason of reasons) problems.push(`${client}: ${reason}`);
+      for (const reason of reasons) problems.push(`${client}: ${WHAT_HAPPENED[reason]}`);
     }
   }
   return problems;
 }
 
 /** What somebody has to look at today. Nothing if the last night came and is as it should be. */
-export function problemToday(last: Run | undefined, now: Date): string | undefined {
-  if (last === undefined) return 'There is no night yet.';
+export function lastNightProblem(last: Run | undefined, now: Date): string | undefined {
+  if (last === undefined) return 'There are no results of a night yet.';
   if (hoursSince(last, now) > LATE_AFTER_HOURS) {
-    return `No results have come since the night that began on ${last.start.slice(0, 16).replace('T', ' at ')} UTC.`;
+    return `No results have come since the night that began on ${last.start.slice(0, 16).replace('T', ' at ')} UTC. On the machine that measures, the logs of a week are in ~/logs, and \`systemctl status shop-night\` says how the last one ended.`;
   }
-  const problems = problemsOf(last);
+  const problems = nightProblemsOf(last);
   if (problems.length === 0) return undefined;
   return `The night that began on ${last.start.slice(0, 10)} has problems:\n\n${problems.map((each) => `- ${each}`).join('\n')}`;
 }
@@ -61,18 +65,18 @@ export interface Night {
   readonly run?: Run;
 }
 
-/** The page of the branch. The newest night comes first. */
+/** The README of the branch `shop-nights`, which holds the published results. The newest night comes first. */
 export function page(nights: readonly Night[]): string {
   const last = nights.find(({ run }) => run !== undefined)?.run;
   const list = nights.map(({ file, run }) => {
-    const state = run ? problemsOf(run).join('; ') || 'complete' : 'in an older format';
-    return `| ${file.slice(0, 10)} | ${state.replaceAll('|', '/')} | [data](results/${file}) |`;
+    const state = run ? nightProblemsOf(run).join('; ') || 'as it should be' : 'in an older format';
+    return `| ${file.slice(0, 10)} | ${state} | [data](results/${file}) |`;
   });
   return `# Trial nights of the shop
 
 **These numbers are not for comparing tools, and not to be cited.** Every night, we measure an online shop, written with \`pg\`, Prisma 7, and the last release and the newest unreleased build of Prisma 8. We do that to find out how much the results vary. They vary a lot, because the machine shares its processor with other programs: from one run to the next, the order of two tools can turn round.
 
-**The numbers for \`pg\` are too low,** and every night in the same way. Its connections to PostgreSQL go through a proxy, because nothing of a night may run as root. In a first comparison with a connection without it, the maximum of \`pg\` was up to about a quarter lower, and that of the others mostly less. So Prisma looks better beside \`pg\` than it is.
+**Prisma looks better beside \`pg\` than it is,** and every night in the same way. All tools reach PostgreSQL through a proxy, because nothing of a night may run as root, and the proxy slows \`pg\` down the most. In a first comparison, it lowered some maximums of \`pg\` by about a quarter, and the median of all tools by 7%.
 
 How it is measured stands in [the README](https://github.com/prisma/benchmarks/blob/performance-site/README.md#measure-it).
 

@@ -290,7 +290,7 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
           server: (last.server - first.server) / passed,
           database: (last.database - first.database) / passed,
           loadGenerator: (sent.generatorCpuMs + (own.user + own.system) / 1000) / passed,
-          loadCore: (last.onLoadCore - first.onLoadCore) / passed,
+          onLoadCore: (last.onLoadCore - first.onLoadCore) / passed,
         },
         stolenCores: (last.stolen - first.stolen) / passed,
         ...(connections && { connections }),

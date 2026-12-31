@@ -3,64 +3,41 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { Client } from '../clients.ts';
-import { YOUNG } from '../database.ts';
-import type { Measurement, Missing, Run } from '../results.ts';
-import { WARM_UP_SECONDS, writeRun } from '../results.ts';
+import { type Missing, type Run, writeRun } from '../results.ts';
 import { measurementsWithoutFigures } from '../steps.ts';
-import { isFull, readNight } from './night.ts';
-import { isComplete, page, problemsOf, problemToday } from './page.ts';
+import { clients, measured, missing, night, plan, without } from './example.ts';
+import { isComplete, lastNightProblem, nightProblemsOf, page } from './page.ts';
+import { isShort, quoted, readUntrustedRun } from './untrusted-run.ts';
 
-const plan = {
-  size: { ...YOUNG, openCarts: 1, cartsToCheckOut: 1, openOrders: 1 },
-  ...{ warmUpSeconds: WARM_UP_SECONDS, maximumSeconds: 1, trafficSeconds: 1, aloneSeconds: 1 },
-};
-const clients: Client[] = ['latest', 'dev'].map((build) => ({
-  name: `Prisma ${build} on Node 1`,
-  tool: { name: 'Prisma 8', version: build, build, code: '', packages: [] },
-  runtime: 'Node 1',
-  command: [],
-}));
-const missing = (reason: Missing['reason'], details = ''): Missing => ({ reason, details });
-const without = (client: Client | undefined, why: Missing) =>
-  client ? measurementsWithoutFigures(client, plan, 'PostgreSQL 1', why) : [];
-const measured = (client: Client | undefined): Measurement[] =>
-  without(client, missing('not measured')).map(({ missing: _, ...each }) => ({
-    ...{ ...each, figures: { perSecond: 1 } },
-  }));
-const night = (measurements: Measurement[], start = '2026-01-01T21:00:00.000Z'): Run => ({
-  ...{ format: 1, id: '', start, benchmarkCommit: '', databaseSettings: {}, packages: {} },
-  machine: { processor: '', cores: 4, memoryGb: 12, system: '' },
-  clientOrder: clients.map(({ name }) => name),
-  measurements,
-});
 const [latest, dev] = clients;
 const good = night([...measured(latest), ...measured(dev)]);
 const morning = new Date('2026-01-02T06:00:00Z');
 
 test('a night in which all was measured has no problem, also if a tool failed at some load', () => {
-  assert.equal(problemToday(good, morning), undefined);
+  assert.equal(lastNightProblem(good, morning), undefined);
   const [first, ...others] = good.measurements;
   assert(first);
   const { figures: _, ...step } = first;
   const failed = { ...step, missing: missing('the tool failed') };
-  assert.equal(problemToday(night([failed, ...others]), morning), undefined);
+  assert.equal(lastNightProblem(night([failed, ...others]), morning), undefined);
 });
 
 test('a missing night, one that ended early, and none at all are noticed', () => {
   assert.match(
-    problemToday(good, new Date('2026-01-03T06:00:00Z')) ?? '',
+    lastNightProblem(good, new Date('2026-01-03T06:00:00Z')) ?? '',
     /No results .* 2026-01-01 at 21:00 UTC/,
   );
-  assert.deepEqual(problemsOf(night(measured(latest))), ['it ended after 1 of 2 servers']);
-  assert.match(problemToday(undefined, morning) ?? '', /no night/);
+  assert.deepEqual(nightProblemsOf(night(measured(latest))), [
+    'it ended early: 1 of 2 servers were measured',
+  ]);
+  assert.match(lastNightProblem(undefined, morning) ?? '', /no results of a night/);
 });
 
 test('a build that could not be installed is named, and what it wrote notifies nobody', () => {
   const broken = without(dev, missing('not installed', 'It failed: `@somebody`\nmore'));
   const run = night([...measured(latest), ...broken]);
   const expected = "Prisma 8 dev on Node 1 has no figures: `It failed: '@somebody'`";
-  assert.deepEqual(problemsOf(run), [expected]);
+  assert.deepEqual(nightProblemsOf(run), [expected]);
   assert.match(page([{ file: 'one.json', run }]), /has no figures: `It failed/);
 });
 
@@ -75,17 +52,39 @@ test('the page shows the last night, and links to all', () => {
   assert.match(text, /2025-12-30 \| in an older format/);
   assert.match(
     text,
-    /2026-01-01 \| complete \| \[data\]\(results\/2026-01-01-new\.json\)[\s\S]*2025-12-31 \| complete/,
+    /2026-01-01 \| as it should be \| \[data\]\(results\/2026-01-01-new\.json\)[\s\S]*2025-12-31 \| as it should be/,
+  );
+});
+
+test('nothing that a tool wrote gets out of its quotes', () => {
+  for (const [text, shown] of [
+    ['failed\r\r@somebody', '`failed`'],
+    ['failed\u2028@somebody', '`failed`'],
+    ['`@a` | [b](https://c)', "`'@a' / [b](https://c)`"],
+    ['\r\n  failed', '`failed`'],
+    ['``', "`''`"],
+    ['\u00e9', 'without a message that can be shown'],
+    ['', 'without a message that can be shown'],
+  ] as const) {
+    assert.equal(quoted(text), shown);
+  }
+  assert.match(quoted('x'.repeat(300)), /^`x{200}`$/);
+});
+
+test('two measurements in one cell of a table are an error', () => {
+  assert.throws(
+    () => page([{ file: '', run: night([...good.measurements, ...good.measurements]) }]),
+    /measured twice/,
   );
 });
 
 test('a short trial is no night', () => {
-  assert.ok(isFull(good));
+  assert.ok(!isShort(good));
   const [client] = clients;
   assert(client);
   const short = { ...plan, warmUpSeconds: 10 };
   const measurements = measurementsWithoutFigures(client, short, '', missing('not measured'));
-  assert.ok(!isFull(night(measurements)));
+  assert.ok(isShort(night(measurements)));
 });
 
 test('two builds count as two, also if their versions are the same or not known', () => {
@@ -101,7 +100,7 @@ test('a file with a link, a mention or a table where a version should stand is r
   const file = join(folder, 'night.json');
   const read = (run: Run) => {
     writeRun(file, run);
-    return readNight(file);
+    return readUntrustedRun(file);
   };
   try {
     const intel = { ...good.machine, processor: 'Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz' };
@@ -113,13 +112,14 @@ test('a file with a link, a mention or a table where a version should stand is r
       'www.a.b',
       'a | b',
       '#12',
+      'GH-12',
       '1\n2',
       '`',
     ]) {
       const [first, ...others] = good.measurements;
       assert(first);
       const planted = { ...first, tool: { ...first.tool, version: text } };
-      assert.throws(() => read(night([planted, ...others])), /tool\.version has characters/, text);
+      assert.throws(() => read(night([planted, ...others])), /tool\.version is/, text);
       assert.throws(() => read({ ...good, machine: { ...good.machine, system: text } }), /system/);
     }
     assert.throws(() => read({ ...good, start: 'soon' }));

@@ -1,35 +1,27 @@
 /**
  * Fetches the nights from the machine that measures, and publishes those that are new:
- *   NIGHTS_MACHINE='<what ssh needs to reach it>' node scripts/shop/nights/publish.ts
+ *   NIGHTS_SSH_ARGS='<options for ssh> nights@<host>' node scripts/shop/nights/publish.ts
  * It runs on another machine, because the one that measures runs many packages by others, and so has no key.
  * It needs a git that may push, and a gh that may open issues. Run it every day, also when no night has come:
  * then it opens an issue.
  */
 import { spawnSync } from 'node:child_process';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Call, tell } from '../../nightly/issues.ts';
 import { main } from '../../tools.ts';
-import { isFull, readNight } from './night.ts';
-import { hoursSince, isComplete, type Night, page, problemToday } from './page.ts';
+import { hoursSince, isComplete, lastNightProblem, type Night, page } from './page.ts';
+import { isShort, readUntrustedRun } from './untrusted-run.ts';
 
 const REPOSITORY = 'prisma/benchmarks';
 const REMOTE = process.env['NIGHTS_REMOTE'] ?? `git@github.com:${REPOSITORY}`;
 const BRANCH = 'shop-nights';
 const LABEL = 'shop-nights';
-/** A run that began so recently and isn't complete may still go on. */
-const STILL_RUNNING_HOURS = 12;
+/** A run that isn't complete may still go on for so long. After that, systemd ends it (see set-up.sh). */
+const STILL_RUNNING_HOURS = 6;
 
-function output(command: string[], cwd?: string, input?: string): string {
+function runSync(command: string[], cwd?: string, input?: string): string {
   const [program = '', ...args] = command;
   const { status, stdout, stderr, error } = spawnSync(program, args, {
     ...{ cwd, input, encoding: 'utf8', timeout: 5 * 60_000, maxBuffer: 2 ** 30 },
@@ -39,7 +31,7 @@ function output(command: string[], cwd?: string, input?: string): string {
 }
 
 const github: Call = async (method, path, sent) => {
-  const answer = output(
+  const answer = runSync(
     [
       'gh',
       'api',
@@ -54,7 +46,7 @@ const github: Call = async (method, path, sent) => {
   return answer === '' ? undefined : JSON.parse(answer);
 };
 
-/** What went wrong today, in our own words. The log has the errors themselves. */
+/** What went wrong today, for a public issue, so in our own words. The log has the errors themselves. */
 const problems: string[] = [];
 
 function attempt<T>(problem: string, action: () => T): T | undefined {
@@ -67,50 +59,55 @@ function attempt<T>(problem: string, action: () => T): T | undefined {
   }
 }
 
-/** Copies the results that the branch doesn't have yet. */
-function fetchNew(machine: string[], results: string): void {
+/** Whether a text says where we measure. */
+function namesMachine(text: string, sshArgs: string[]): boolean {
+  const host = (sshArgs.at(-1) ?? '').replace(/^.*@/, '');
+  const names = [host, host.split('.')[0] ?? ''].filter((each) => each.length > 3);
+  // 10.0.2.100 is every container in the network that set-up.sh chooses.
+  const privateAddress = /\b(?!10\.0\.2\.100\b)(10|100)(\.\d{1,3}){3}\b/;
+  return names.some((each) => text.includes(each)) || privateAddress.test(text);
+}
+
+/** Copies the results of complete nights that the branch doesn't have yet. */
+function fetchNewResults(sshArgs: string[], results: string): void {
   const remote = 'benchmarks/.builds/shop-results';
   const onMachine = (command: string) =>
-    output([
+    runSync([
       ...['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=30', '-o', 'ForwardAgent=no'],
-      ...[...machine, command],
+      ...[...sshArgs, command],
     ]);
-  const names = attempt('The machine that measures could not be reached.', () =>
-    onMachine(`ls ${remote}`),
+  const names = attempt(
+    'The list of results could not be fetched from the machine that measures.',
+    () => onMachine(`ls ${remote}`),
   );
+  const refused: string[] = [];
   for (const name of names?.split('\n') ?? []) {
     const file = join(results, name);
     if (!/^\d{4}-\d\d-\d\dT[\dZ-]+\.json$/.test(name) || existsSync(file)) continue;
-    const isKept = attempt(`${name} could not be read.`, () => {
-      writeFileSync(file, onMachine(`cat ${remote}/${name}`));
-      const run = readNight(file);
-      if (!isFull(run)) {
-        console.log(`${name} is a short trial, and no night.`);
-        return false;
-      }
-      return isComplete(run) || hoursSince(run, new Date()) > STILL_RUNNING_HOURS;
-    });
+    let isKept = false;
+    try {
+      const text = onMachine(`cat ${remote}/${name}`);
+      if (namesMachine(text, sshArgs)) throw new Error('It says where we measure.');
+      writeFileSync(file, text);
+      const run = readUntrustedRun(file);
+      if (isShort(run)) console.log(`Not published, because it was measured with --short: ${name}`);
+      else isKept = isComplete(run) || hoursSince(run, new Date()) > STILL_RUNNING_HOURS;
+    } catch (error) {
+      console.error(`Not published: ${name}. ${error instanceof Error ? error.message : error}`);
+      refused.push(name);
+    }
     if (!isKept) rmSync(file, { force: true });
   }
-}
-
-/** Nothing published may say where we measure. */
-function requireNoAddress(folder: string, machine: string[]): void {
-  const host = (machine.at(-1) ?? '').replace(/^.*@/, '');
-  const secrets = [host, host.split('.')[0] ?? ''].filter((each) => each.length > 3);
-  for (const name of readdirSync(folder, { recursive: true, encoding: 'utf8' })) {
-    if (name.startsWith('.git') || !/\.(json|md)$/.test(name)) continue;
-    const text = readFileSync(join(folder, name), 'utf8');
-    const privateAddress = /\b(10|100)(\.\d{1,3}){3}\b/;
-    if (secrets.some((each) => text.includes(each)) || privateAddress.test(text)) {
-      throw new Error(`${name} names the machine, so nothing was published.`);
-    }
+  // One that was refused stays on the machine. Once a later night is published, nobody has to know any more.
+  const newest = readdirSync(results).toSorted().at(-1) ?? '';
+  for (const name of refused) {
+    if (name > newest) problems.push(`The results ${name} could not be fetched, or were refused.`);
   }
 }
 
 /** Brings the branch up to date, and returns its nights, the newest first. */
-function publish(folder: string, machine: string[]): Night[] {
-  const git = (...args: string[]) => output(['git', ...args], folder);
+function fetchAndPublish(folder: string, sshArgs: string[]): Night[] {
+  const git = (...args: string[]) => runSync(['git', ...args], folder);
   git('init', '--quiet', '--initial-branch', BRANCH);
   git('remote', 'add', 'origin', REMOTE);
   if (git('ls-remote', '--heads', 'origin', BRANCH) !== '') {
@@ -119,25 +116,22 @@ function publish(folder: string, machine: string[]): Night[] {
   }
   const results = join(folder, 'results');
   mkdirSync(results, { recursive: true });
-  const published = new Set(readdirSync(results));
-  fetchNew(machine, results);
+  fetchNewResults(sshArgs, results);
 
   const nights = readdirSync(results)
     .toSorted()
     .toReversed()
     .map((file): Night => {
       try {
-        return { file, run: readNight(join(results, file)) };
-      } catch (error) {
-        // An older format. A new file that can't be read is not among them.
-        if (published.has(file)) return { file };
-        throw error;
+        return { file, run: readUntrustedRun(join(results, file)) };
+      } catch {
+        // It could be read when it was published, so its format is older.
+        return { file };
       }
     });
   attempt('The new results could not be published.', () => {
     if (nights.length === 0) return;
     writeFileSync(join(folder, 'README.md'), page(nights));
-    requireNoAddress(folder, machine);
     git('add', '--all');
     if (git('status', '--porcelain') === '') return;
     const day = nights[0]?.file.slice(0, 10);
@@ -148,42 +142,55 @@ function publish(folder: string, machine: string[]): Night[] {
   return nights;
 }
 
-/** Keeps one issue open while something is wrong, with a comment for each change, because only that is noticed. */
-async function tellProblems(): Promise<void> {
-  const text = problems.join('\n\n');
+const withoutDates = (text: string) => text.replace(/\d{4}-\d\d-\d\d[\dTZ-]*/g, '');
+
+/**
+ * Keeps one issue open while something is wrong. When the problems change, it also gets a comment, because
+ * GitHub tells nobody about a change of its text.
+ */
+async function tellProblems(sshArgs: string[]): Promise<void> {
+  const all = problems.join('\n\n');
+  const text = namesMachine(all, sshArgs)
+    ? 'Something is wrong that must not be said in public. The log has it.'
+    : all;
   const open = (await github('GET', `issues?state=open&labels=${LABEL}`)) as { body?: string }[];
-  const isNew = !open[0]?.body?.startsWith(text);
+  const isNew = !withoutDates(open[0]?.body ?? '').startsWith(withoutDates(text));
   await tell(github, {
     label: LABEL,
     problem:
       problems.length === 0
         ? undefined
         : {
-            title: 'The nights of the shop need a look',
-            body: `${text}\n\n[All nights](https://github.com/${REPOSITORY}/tree/${BRANCH}). This issue closes by itself when a night has come in without problems.\n`,
+            title: 'The nightly runs of the shop benchmark have a problem',
+            body: `${text}\n\nMore is in the log of \`publish.ts\`, on the machine that runs it. [All nights](https://github.com/${REPOSITORY}/tree/${BRANCH}). This issue closes by itself when a night has come in without problems.\n`,
           },
-    news: isNew ? `This is new:\n\n${text}` : undefined,
+    news: isNew ? `The problems have changed. These are all of today:\n\n${text}` : undefined,
     over: 'A night has come in without problems.',
     assignee: process.env['NIGHTLY_ASSIGNEE'],
   });
 }
 
 await main(async () => {
-  const machine = process.env['NIGHTS_MACHINE']?.split(' ').filter(Boolean) ?? [];
-  if (machine.length === 0) throw new Error('NIGHTS_MACHINE is not set.');
+  const sshArgs = process.env['NIGHTS_SSH_ARGS']?.split(' ').filter(Boolean) ?? [];
+  if (sshArgs.length === 0) {
+    throw new Error(
+      "Set NIGHTS_SSH_ARGS to what ssh needs to reach the machine that measures, with the host at the end, such as '-i <key> nights@<host>'.",
+    );
+  }
   const folder = mkdtempSync(join(tmpdir(), 'shop-nights-'));
   try {
-    const nights = attempt('The branch with the nights could not be opened.', () =>
-      publish(folder, machine),
+    const nights = attempt(
+      `The branch ${BRANCH} could not be fetched or read, so nothing was published.`,
+      () => fetchAndPublish(folder, sshArgs),
     );
     const last = nights?.find(({ run }) => run !== undefined)?.run;
-    const today = attempt('The last night could not be judged.', () =>
-      nights ? problemToday(last, new Date()) : undefined,
+    const problem = attempt('The last night could not be checked for problems.', () =>
+      nights ? lastNightProblem(last, new Date()) : undefined,
     );
-    if (today) problems.unshift(today);
+    if (problem) problems.unshift(problem);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
-  await tellProblems();
+  await tellProblems(sshArgs);
   if (problems.length > 0) throw new Error(problems.join('\n\n'));
 });

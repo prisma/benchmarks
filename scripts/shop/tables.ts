@@ -83,7 +83,12 @@ function table(
   const cells = [...rows].map(([name, each]) => [
     name,
     ...tools.map((tool) => {
-      const found = each.find((one) => toolOf(one) === tool);
+      const [found, another] = each.filter((one) => toolOf(one) === tool);
+      if (another) {
+        throw new Error(
+          `"${name}" was measured twice with ${tool}, for example in two shops, and this table can't show the difference.`,
+        );
+      }
       if (found?.figures)
         return `${show(found.figures, found.seconds) ?? ''}${failedNote(found.figures)}${lateNote(found.figures)}`;
       return found?.missing ? NO_FIGURES[found.missing.reason] : '';
