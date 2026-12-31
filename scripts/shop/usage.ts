@@ -1,0 +1,32 @@
+import { existsSync, readFileSync } from 'node:fs';
+
+/** The folder in which Linux counts what a process, and all that it starts, uses. */
+function cgroupPathOf(pid: number): string {
+  const path = /^0::(.*)$/m.exec(readFileSync(`/proc/${pid}/cgroup`, 'utf8'))?.[1];
+  if (path === undefined) throw new Error('The measurement needs a Linux with cgroups v2.');
+  return `/sys/fs/cgroup${path}`;
+}
+
+export const isRunning = (pid: number): boolean => existsSync(`/proc/${pid}`);
+
+/** Returns a function that reads the CPU time in ms of the control group of a process. */
+export function cpuReaderOf(pid: number): () => number {
+  const file = `${cgroupPathOf(pid)}/cpu.stat`;
+  return () => Number(/^usage_usec (\d+)$/m.exec(readFileSync(file, 'utf8'))?.[1]) / 1000;
+}
+
+/**
+ * How long in ms this machine had work for its cores while its host used them for others, since it started.
+ * Always 0 on a machine that isn't virtual.
+ */
+export function stolenMs(): number {
+  const [, , , , , , , , stolen] = readFileSync('/proc/stat', 'utf8').split(/\s+/, 9);
+  // In hundredths of a second.
+  return Number(stolen) * 10;
+}
+
+/** The most memory that a process has had so far, in MB: its resident set. */
+export function highestMemoryOf(pid: number): number {
+  const status = readFileSync(`/proc/${pid}/status`, 'utf8');
+  return Number(/^VmHWM:\s*(\d+) kB$/m.exec(status)?.[1]) / 1024;
+}

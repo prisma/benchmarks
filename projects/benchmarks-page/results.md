@@ -20,9 +20,9 @@ There is no record for the memory of the customer list, because a server's memor
 | Part | What it says | For example |
 | --- | --- | --- |
 | **Task** | What the app needs, whichever tool provides it, and the version of this definition. The whole traffic of the shop is a task, too, and the share of each request belongs to its definition. So are a cold start, a warm-up, an export, and a single call. Tasks outside the traffic, such as finding an order by its tracking number, have no share | the customer list: customers, each with their latest 3 orders |
-| **Way** | The code that does the task, with the options and indexes that it relies on, and [its role](#the-role-of-a-way) | one call that includes the orders; main way |
+| **Way** | The code that does the task, with the options that it relies on, and [its role](#the-role-of-a-way) | one call that includes the orders; main way |
 | **Tool** | Name, version and all its packages, the commit of an unreleased build, and whether it was the last release or the unreleased build that night | Prisma 8, 8.1.0, last release |
-| **Conditions** | Runtime, database, rows in the database, the size of the task (the number that its definition leaves open, such as how many orders a customer is created with), round trip, connections, CPU cores and memory of the server, and the settings of PostgreSQL | Node 24, PostgreSQL 18, 500,000 orders, 50 customers, 1 ms, 10 connections, 1 core, 2 GB, 1 GB of buffers |
+| **Conditions** | Runtime, database, whether it is the young or the grown shop, with the size of each and the rows that are there only for the slow patterns, such as the large category, the size of the task (the numbers that its definition leaves open, such as how many orders a customer is created with, and **how many orders each customer in the list has:** 1,000, or the usual mixture), **the indexes** (those of the shop, or which one was added or missing, the same for all tools in a comparison), round trip, connections, CPU cores and memory of the server, and the settings of PostgreSQL | Node 24, PostgreSQL 18, the grown shop: 10,000 customers with 50 orders each on average, and 5,000 products with 50 reviews each, 50 customers in the list with the usual mixture of orders, 1 ms, 10 connections, 1 core, 2 GB, 1 GB of buffers |
 | **Step and load** | Which [step of the run](#the-steps-and-what-each-measures) it was, and what was sent. In the whole traffic, also the version of its shares | this request alone, 10 per second |
 | **Run** | An identifier, the date and start, the machine, the versions of its system and of the benchmark's own code, and the order of the tools, which is random | the run of 3 February 2027 |
 
@@ -33,13 +33,13 @@ The same task needs different code in different tools: SQL with `pg`, sometimes 
 | Role | Where | What it is |
 | --- | --- | --- |
 | **Main way** | all tasks except the export | how users of this tool do the task, as its documentation teaches. Each tool has exactly one. For `pg`, it is good SQL |
-| **Faster option** | some tasks | another way that takes an extra step, such as prepared queries, `relationJoins`, several bulk creates instead of a nested one, or SQL sent through Prisma. It isn't faster in every case: without the right index, `relationJoins` can be slower |
+| **Faster option** | some tasks | another way that takes an extra step, such as prepared queries, `relationJoins`, several bulk creates instead of a nested one, a count of the links instead of the products in a category, or SQL sent through Prisma. It isn't faster in every case: without the right index, `relationJoins` can be slower |
 | **Slow way** | tasks with a slow pattern | the code that makes an app slow, such as a loop with a query for each customer |
 | **One of several** | the export | reading all rows at once, in a loop, with `cursor`, or page by page. None of them is the main way, so each has a name, and tools are compared by the same name |
 
 **A slow way belongs to a task, beside its main way.** If Prisma itself does the task slowly, its main way is the slow one, and a faster option stands beside it, where there is one. `pg` has a slow way only where its users can make the same mistake, such as a loop.
 
-These are the ten slow patterns, and the role in which each is stored:
+These are the thirteen slow patterns, and how each is stored:
 
 | Task | Pattern | What is slow | What stands beside it |
 | --- | --- | --- | --- |
@@ -48,11 +48,16 @@ These are the ten slow patterns, and the role in which each is stored:
 | List customers with their latest orders | the latest 3 orders in one call | the main way of Prisma 7 | its faster option, `relationJoins` |
 | List all orders | offset pagination | a slow way | the main way: cursor pagination |
 | | 50 concurrent lookups of the customers | a slow way. In Prisma 8, it is slow because Prisma doesn't batch the lookups. Prisma 7 does | the main way: one call that includes the customers |
-| Find an order by its tracking number | missing index | a slow way: the same code without the index | the main way, with the index |
+| List customers with their latest orders | missing index on a foreign key | the main way without the index | the main way with the index of the shop. For Prisma, the code is the same, and the condition differs. `pg` has another main way without the index, two statements, because its usual one is slow there. So what it gains isn't the index alone |
+| Find an order by its tracking number | missing index | the main way without the index | the main way with the index of the shop. The code is the same, and the condition differs |
+| List customers with their latest orders | an index without the column that sorts | the main way with the index of the shop, on the customer | the main way with an index on customer and order id. The code is the same, and the condition differs |
 | Check out with a payment | long-running transaction | a slow way: the payment service is called inside the transaction | the main way: a short transaction reserves the stock and creates the order, then the service is called, and a second transaction confirms or cancels the order |
 | Add 100 new products | N+1 queries that write | a slow way: a create for each | the main way: one bulk create |
 | Load a supplier's price list | bulk upsert | the main way of Prisma 7 and 8: an upsert for each | a faster option: one SQL statement, sent through Prisma |
 | Import a customer with 20 orders | nested create | the main way of Prisma 7 and 8 | a faster option: one create and two bulk creates |
+| Sales by day | adding up in the app | a slow way: all orders of these days are read | the main way: grouping in the database, by the SQL query builder in Prisma 8 and raw SQL in Prisma 7 |
+
+**An everyday task can have a faster option without being one of these patterns.** The category page is the first: its main way counts the products of the category, as Prisma's documentation leads to, and its faster option counts the links between products and categories. Both are measured alone, at 10 requests per second and at the maximum. In the whole traffic, only the main way is sent.
 
 **A way may return more than the task needs.** An app wants to show 20 products. The slow way reads all 2,000, and the main way 20. Both do the task, and each is checked against the answer that its own code should give.
 
@@ -61,12 +66,12 @@ These are the ten slow patterns, and the role in which each is stored:
 | Step | What is sent | Figures |
 | --- | --- | --- |
 | **Warm-up** of each new server | the whole traffic, as many as possible, for four minutes | CPU time of a request, every 5 seconds. It falls until the server has reached its normal speed |
-| **Each request alone, little traffic** | 10 per second, on all rows and on a tenth of them | response times, CPU time, time in the database |
+| **Each request alone, little traffic** | 10 per second, in the grown and in the young shop, all in random order | response times, CPU time, time in the database |
 | **Each request alone, maximum** | as many as possible, with 32 always under way | requests per second, response times, CPU time |
 | **Whole traffic** | 100, 200 and 400 per second, and 80% of the tool's maximum for the whole traffic | for the whole traffic: response times, CPU time, pauses. For each request within it: response times |
 | **Whole traffic, maximum** | as many as possible, with 32 always under way, with 1 ms and with 5 ms to the database | for the whole traffic: requests per second, response times, CPU time, pauses, highest memory. For each request within it: response times |
-| **Memory** | the whole traffic at 10 per second for ten minutes, then at 100 for an hour. An export of 100,000 rows, in each of its ways, each with a new server | memory only: after the ten minutes, every 10 seconds during the hour, and on Node also what is still in use right after each full garbage collection. For an export, the highest value. All tools run at the same time during the traffic, so their response times don't count |
-| **Slow queries** | each way alone, in two sizes, such as 2 and 20 orders for the nested create. 50 answers each, or 250 for the main way of adding products, loading a price list and importing a customer. The answers before that, for warming up, aren't stored. 10 per second, or less for all tools and both ways if one of them can't carry that. If the slow way sends many queries, both ways also run with 5 ms to the database, in the large size only | response times, CPU time, time in the database |
+| **Memory** | the whole traffic at 10 per second for ten minutes, then at 100 for an hour. An export of 100,000 order items, in each of its ways, each with a new server | memory only: after the ten minutes, every 10 seconds during the hour, and on Node also what is still in use right after each full garbage collection. For an export, the highest value. All tools run at the same time during the traffic, so their response times don't count |
+| **Slow queries** | each way alone, most of them in two sizes, such as 2 and 20 orders for the nested create. 50 answers each, or 250 for the main way of adding products, loading a price list, importing a customer and sales by day. The answers before that, for warming up, aren't stored. 10 per second, or less for all tools and both ways if one of them can't carry that. If the slow way sends many queries, both ways also run with 5 ms to the database, in the large size only | response times, CPU time, time in the database |
 | **The long-running transaction** that waits for a payment service, one of the slow queries | 10 and 50 checkouts per second, each with the slow way (the call to the service inside the transaction) or the main way (between two short ones). Meanwhile, 10 product pages per second | for the product pages and the checkouts: response times, and how many failed. The product pages show what others notice when the checkouts hold all connections |
 | **Single calls** | twelve kinds of call, each by itself, ten at a time, without a server | CPU time, duration |
 | **Counting queries** | every way of every request, slow query and single call, in each size, one at a time. The checkout with 1 to 5 items | SQL, number of queries, how many stand in the longest chain in which each waits for the one before, rows that the database looked at, rows that it returned. No times. The checkout has a number of queries for each number of items |
@@ -85,12 +90,12 @@ These are the ten slow patterns, and the role in which each is stored:
 | Question | What differs | What must be the same |
 | --- | --- | --- |
 | Is the last release of Prisma 8 faster than Prisma 7, and how far are both from `pg`? | the tool, and with it the code | the role, everything else, and the nights. For slow queries, `pg` always stands there with its main way |
-| What does the better code gain? | the role: slow way and main way, or main way and faster option | the tool, everything else, and the nights |
-| Does it get slow as the data or the traffic grows? | one condition, or the load | everything else, and the nights |
+| What does the better code gain? | the role: slow way and main way, or main way and faster option. For an index, the condition, with the same role | the tool, everything else, and the nights |
+| Does it get slow as the data or the traffic grows? | the young or the grown shop, the size of the task with the length of the histories in it, or the load | everything else, and the nights |
 | Has Prisma 8 become faster? | the run and the version | everything else. `pg` and Prisma 7 in the same runs show whether the machine changed |
 
-- **Comparisons between the tools can be relied on, and milliseconds are approximate,** because other programs use the same machine, and because users have other processors.
-- **What is compared is the median of the last seven nights for each tool, and never a single night.** Within a night, one tool can meet a busy neighbour that another doesn't. Over many nights, that evens out. A night without a valid figure is left out. After a release, its median begins anew.
+- **Milliseconds are approximate,** because other programs use the same machine, and because users have other processors. Comparisons between the tools can be relied on from as many nights as [they need](architecture.md#where-the-tests-run).
+- **What is compared is the median of the last seven nights for each tool, and never a single night.** Within a night, one tool can meet a busy neighbour that another doesn't. Over several nights, that evens out, more or less, and each answer says how far its nights vary. A night without a valid figure is left out. After a release, its median begins anew.
 - **At the maximum and at 80% of it, each tool has another load.** So response times from these steps aren't compared between tools. The requests per second are.
 - **If the definition of a task changes, its line in the charts ends, and a new one begins.** If only the shares of the requests change, that is true for everything measured in the whole traffic, and not for the requests alone.
 
@@ -115,7 +120,7 @@ A rule may change later, and must then hold for past nights, too. Ratios, median
 ## What a person writes
 
 - **That a record is withdrawn,** with the date and the reason.
-- **Who causes a slow query,** with the date and the SQL that they judged. If a new version sends other SQL, somebody has to judge again.
+- **Who causes a slow query,** also in an everyday task whose response time is far longer with Prisma than with `pg`, with the date and the SQL that they judged. If a new version sends other SQL, somebody has to judge again.
 - **A description of each task by which developers recognise it in their own app:** what it reads or writes, whether it loads related records, and how many rows come back.
 
 ## A missing figure has a reason
@@ -126,10 +131,12 @@ A rule may change later, and must then hold for past nights, too. Ratios, median
 | The server needed more than its memory | This task needs a larger server |
 | The tool returned wrong data | Don't rely on this version for the task |
 | Over 1% of the tool's requests failed, or its server ended | The tool fails at this load: how many requests failed, and on how many of the last seven nights. This is a result, and is shown where the figure would be |
+| Not installed: this build of Prisma couldn't be installed that night, while the others were measured | Nothing about its speed. The median leaves this night out |
 | The test itself failed: every tool failed, or `pg` answered wrongly | Nothing about the tool. The median leaves this night out. After seven such nights there is no figure |
 | Fewer than 200 answers in a night, too few for a p95, as for a slow query, or at 100 requests per second for a task with a share of 2% | Only the median is reliable |
+| Nothing was sent in this step, because the server had ended before, or because its maximum isn't known, which decides the load | Nothing about the tool at this load. The step before says what happened |
 | Left out on purpose, such as a faster option at 200 requests per second | That there is no result, and why |
-| Not measured yet, such as another database | That there is no result |
+| No test for it exists yet, such as for another database | That there is no result |
 
 ## When a night turns out to be faulty later
 

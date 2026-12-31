@@ -1,9 +1,11 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { constants } from 'node:os';
-import type { Readable } from 'node:stream';
+import type { Readable, Writable } from 'node:stream';
 import { onCores } from './tools.ts';
 
 export interface Program {
+  readonly pid: number | undefined;
+  readonly stdin: Writable;
   readonly stdout: Readable;
   /** Resolves when the program is over: to nothing after a success, and otherwise to what happened. */
   readonly ended: Promise<string | undefined>;
@@ -69,6 +71,8 @@ export function start(
     });
   });
   return {
+    pid: child.pid,
+    stdin: child.stdin,
     stdout: child.stdout,
     ended,
     failure: (what) => new Error(`${name} ${what}\n${errors}`.trim()),

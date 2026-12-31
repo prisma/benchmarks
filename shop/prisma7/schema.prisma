@@ -9,16 +9,25 @@ datasource db {
 }
 
 model Customer {
-  id        Int       @id @default(autoincrement())
-  email     String    @unique
-  name      String
-  phone     String?
-  city      String
-  country   String
-  createdAt DateTime  @default(now()) @db.Timestamptz(3)
-  sessions  Session[]
-  carts     Cart[]
-  orders    Order[]
+  id          Int      @id @default(autoincrement())
+  email       String   @unique
+  name        String
+  phone       String?
+  city        String
+  country     String
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  sessions    Session[]
+  carts       Cart[]
+  orders      Order[]
+  reviews     Review[]
+  addresses   Address[]
+  groups      CustomerGroupMember[]
+  wishlists   Wishlist[]
+  points      PointsEntry[]
+  notes       CustomerNote[]
+  questions   Question[]
+  reviewVotes ReviewVote[]
+  redemptions CouponRedemption[]
 }
 
 model Session {
@@ -26,32 +35,105 @@ model Session {
   token      String   @unique
   customerId Int
   customer   Customer @relation(fields: [customerId], references: [id])
+  // The cart that the shop fills when this customer adds a product.
+  cartId     Int
+  cart       Cart     @relation(fields: [cartId], references: [id])
   expiresAt  DateTime @db.Timestamptz(3)
 
   @@index([customerId])
+  @@index([cartId])
 }
 
 model Product {
-  id          Int         @id @default(autoincrement())
-  sku         String      @unique
-  name        String
-  description String
-  priceCents  Int
-  stock       Int
-  weightGrams Int?
-  attributes  Json
-  published   Boolean     @default(true)
-  createdAt   DateTime    @default(now()) @db.Timestamptz(3)
-  cartItems   CartItem[]
-  orderItems  OrderItem[]
+  id             Int      @id @default(autoincrement())
+  sku            String   @unique
+  name           String
+  description    String
+  priceCents     Int
+  stock          Int
+  weightGrams    Int?
+  attributes     Json
+  // Stored with the product, and worked out again when a review is added.
+  rating         Float?
+  reviewCount    Int      @default(0)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  categories     ProductCategory[]
+  pictures       Picture[]
+  reviews        Review[]
+  cartItems      CartItem[]
+  orderItems     OrderItem[]
+  tags           ProductTag[]
+  collections    CollectionProduct[]
+  documents      ProductDocument[]
+  questions      Question[]
+  priceChanges   PriceChange[]
+  offers         SupplierOffer[]
+  stockLevels    StockLevel[]
+  stockMovements StockMovement[]
+  purchaseItems  PurchaseItem[]
+  wishlistItems  WishlistItem[]
+  discounts      Discount[]
+}
+
+model Category {
+  id       Int        @id @default(autoincrement())
+  slug     String     @unique
+  name     String
+  parentId Int?
+  parent   Category?  @relation("Tree", fields: [parentId], references: [id])
+  children Category[] @relation("Tree")
+  products ProductCategory[]
+
+  @@index([parentId])
+}
+
+model ProductCategory {
+  productId  Int
+  product    Product  @relation(fields: [productId], references: [id])
+  categoryId Int
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  @@id([productId, categoryId])
+  @@index([productId])
+  @@index([categoryId])
+}
+
+model Picture {
+  id        Int     @id @default(autoincrement())
+  productId Int
+  product   Product @relation(fields: [productId], references: [id])
+  // The main picture has the position 1.
+  position  Int
+  url       String
+  alt       String
+
+  @@index([productId])
+}
+
+model Review {
+  id         Int      @id @default(autoincrement())
+  productId  Int
+  product    Product  @relation(fields: [productId], references: [id])
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  author     String
+  stars      Int
+  title      String
+  body       String
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  votes      ReviewVote[]
+
+  @@index([productId])
+  @@index([customerId])
 }
 
 model Cart {
-  id         Int        @id @default(autoincrement())
+  id         Int      @id @default(autoincrement())
   customerId Int
-  customer   Customer   @relation(fields: [customerId], references: [id])
-  createdAt  DateTime   @default(now()) @db.Timestamptz(3)
+  customer   Customer @relation(fields: [customerId], references: [id])
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
   items      CartItem[]
+  sessions   Session[]
 
   @@index([customerId])
 }
@@ -64,30 +146,568 @@ model CartItem {
   quantity  Int
 
   @@id([cartId, productId])
+  @@index([cartId])
   @@index([productId])
 }
 
 model Order {
-  id         Int         @id @default(autoincrement())
-  customerId Int
-  customer   Customer    @relation(fields: [customerId], references: [id])
-  status     String      @default("open")
-  totalCents Int
-  placedAt   DateTime    @default(now()) @db.Timestamptz(3)
-  items      OrderItem[]
+  id             Int      @id @default(autoincrement())
+  customerId     Int
+  customer       Customer @relation(fields: [customerId], references: [id])
+  // open, packing, shipped or delivered
+  status         String   @default("open")
+  totalCents     Int
+  trackingNumber String?
+  placedAt       DateTime @default(now()) @db.Timestamptz(3)
+  items          OrderItem[]
+  events         OrderEvent[]
+  payments       Payment[]
+  shipments      Shipment[]
+  returns        Return[]
+  invoices       Invoice[]
+  redemptions    CouponRedemption[]
 
-  @@index([customerId, id])
+  @@index([trackingNumber])
+  @@index([placedAt])
+  // schema.sql also has the partial index `order_open`. Prisma 7 can only describe it with a preview feature.
+  @@index([customerId])
 }
 
 model OrderItem {
-  id         Int     @id @default(autoincrement())
-  orderId    Int
-  order      Order   @relation(fields: [orderId], references: [id])
-  productId  Int
-  product    Product @relation(fields: [productId], references: [id])
-  quantity   Int
-  priceCents Int
+  id            Int     @id @default(autoincrement())
+  orderId       Int
+  order         Order   @relation(fields: [orderId], references: [id])
+  productId     Int
+  product       Product @relation(fields: [productId], references: [id])
+  quantity      Int
+  priceCents    Int
+  shipmentItems ShipmentItem[]
+  returnItems   ReturnItem[]
 
   @@index([orderId])
   @@index([productId])
+}
+
+// The benchmark doesn't use the tables below. They are here because an app has many more tables than one
+// request needs, and an ORM loads the description of all of them.
+
+model Tag {
+  id       Int    @id @default(autoincrement())
+  name     String @unique
+  products ProductTag[]
+}
+
+model ProductTag {
+  productId Int
+  product   Product @relation(fields: [productId], references: [id])
+  tagId     Int
+  tag       Tag     @relation(fields: [tagId], references: [id])
+
+  @@id([productId, tagId])
+  @@index([productId])
+  @@index([tagId])
+}
+
+model Collection {
+  id       Int       @id @default(autoincrement())
+  slug     String    @unique
+  name     String
+  startsAt DateTime? @db.Timestamptz(3)
+  endsAt   DateTime? @db.Timestamptz(3)
+  products CollectionProduct[]
+}
+
+model CollectionProduct {
+  collectionId Int
+  collection   Collection @relation(fields: [collectionId], references: [id])
+  productId    Int
+  product      Product    @relation(fields: [productId], references: [id])
+
+  @@id([collectionId, productId])
+  @@index([collectionId])
+  @@index([productId])
+}
+
+model ProductDocument {
+  id        Int     @id @default(autoincrement())
+  productId Int
+  product   Product @relation(fields: [productId], references: [id])
+  title     String
+  url       String
+
+  @@index([productId])
+}
+
+model Question {
+  id         Int      @id @default(autoincrement())
+  productId  Int
+  product    Product  @relation(fields: [productId], references: [id])
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  body       String
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  answers    Answer[]
+
+  @@index([productId])
+  @@index([customerId])
+}
+
+model Answer {
+  id         Int      @id @default(autoincrement())
+  questionId Int
+  question   Question @relation(fields: [questionId], references: [id])
+  employeeId Int
+  employee   Employee @relation(fields: [employeeId], references: [id])
+  body       String
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([questionId])
+  @@index([employeeId])
+}
+
+model ReviewVote {
+  reviewId   Int
+  review     Review   @relation(fields: [reviewId], references: [id])
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  helpful    Boolean
+
+  @@id([reviewId, customerId])
+  @@index([reviewId])
+  @@index([customerId])
+}
+
+model PriceChange {
+  id        Int      @id @default(autoincrement())
+  productId Int
+  product   Product  @relation(fields: [productId], references: [id])
+  oldCents  Int
+  newCents  Int
+  changedAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([productId])
+}
+
+model Address {
+  id         Int      @id @default(autoincrement())
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  name       String
+  street     String
+  postalCode String
+  city       String
+  country    String
+  isDefault  Boolean  @default(false)
+  shipments  Shipment[]
+
+  @@index([customerId])
+}
+
+model CustomerGroup {
+  id        Int    @id @default(autoincrement())
+  name      String @unique
+  customers CustomerGroupMember[]
+  discounts Discount[]
+}
+
+model CustomerGroupMember {
+  customerId Int
+  customer   Customer      @relation(fields: [customerId], references: [id])
+  groupId    Int
+  group      CustomerGroup @relation(fields: [groupId], references: [id])
+
+  @@id([customerId, groupId])
+  @@index([customerId])
+  @@index([groupId])
+}
+
+model Wishlist {
+  id         Int      @id @default(autoincrement())
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  name       String
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  items      WishlistItem[]
+
+  @@index([customerId])
+}
+
+model WishlistItem {
+  wishlistId Int
+  wishlist   Wishlist @relation(fields: [wishlistId], references: [id])
+  productId  Int
+  product    Product  @relation(fields: [productId], references: [id])
+  addedAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  @@id([wishlistId, productId])
+  @@index([wishlistId])
+  @@index([productId])
+}
+
+model PointsEntry {
+  id         Int      @id @default(autoincrement())
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  points     Int
+  reason     String
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([customerId])
+}
+
+model CustomerNote {
+  id         Int      @id @default(autoincrement())
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  employeeId Int
+  employee   Employee @relation(fields: [employeeId], references: [id])
+  body       String
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([customerId])
+  @@index([employeeId])
+}
+
+model Subscriber {
+  id          Int       @id @default(autoincrement())
+  email       String    @unique
+  confirmedAt DateTime? @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  deliveries  NewsletterDelivery[]
+}
+
+model Newsletter {
+  id         Int       @id @default(autoincrement())
+  subject    String
+  body       String
+  sentAt     DateTime? @db.Timestamptz(3)
+  deliveries NewsletterDelivery[]
+}
+
+model NewsletterDelivery {
+  newsletterId Int
+  newsletter   Newsletter @relation(fields: [newsletterId], references: [id])
+  subscriberId Int
+  subscriber   Subscriber @relation(fields: [subscriberId], references: [id])
+  openedAt     DateTime?  @db.Timestamptz(3)
+
+  @@id([newsletterId, subscriberId])
+  @@index([newsletterId])
+  @@index([subscriberId])
+}
+
+model Supplier {
+  id        Int @id @default(autoincrement())
+  name      String
+  email     String
+  country   String
+  offers    SupplierOffer[]
+  purchases Purchase[]
+}
+
+model SupplierOffer {
+  supplierId   Int
+  supplier     Supplier @relation(fields: [supplierId], references: [id])
+  productId    Int
+  product      Product  @relation(fields: [productId], references: [id])
+  costCents    Int
+  deliveryDays Int
+
+  @@id([supplierId, productId])
+  @@index([supplierId])
+  @@index([productId])
+}
+
+model Purchase {
+  id          Int       @id @default(autoincrement())
+  supplierId  Int
+  supplier    Supplier  @relation(fields: [supplierId], references: [id])
+  warehouseId Int
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+  status      String    @default("ordered")
+  orderedAt   DateTime  @default(now()) @db.Timestamptz(3)
+  items       PurchaseItem[]
+
+  @@index([supplierId])
+  @@index([warehouseId])
+}
+
+model PurchaseItem {
+  id         Int      @id @default(autoincrement())
+  purchaseId Int
+  purchase   Purchase @relation(fields: [purchaseId], references: [id])
+  productId  Int
+  product    Product  @relation(fields: [productId], references: [id])
+  quantity   Int
+  costCents  Int
+
+  @@index([purchaseId])
+  @@index([productId])
+}
+
+model Warehouse {
+  id             Int    @id @default(autoincrement())
+  code           String @unique
+  name           String
+  country        String
+  stockLevels    StockLevel[]
+  stockMovements StockMovement[]
+  purchases      Purchase[]
+  shipments      Shipment[]
+}
+
+model StockLevel {
+  warehouseId Int
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+  productId   Int
+  product     Product   @relation(fields: [productId], references: [id])
+  quantity    Int
+  shelf       String?
+
+  @@id([warehouseId, productId])
+  @@index([warehouseId])
+  @@index([productId])
+}
+
+model StockMovement {
+  id          Int       @id @default(autoincrement())
+  warehouseId Int
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+  productId   Int
+  product     Product   @relation(fields: [productId], references: [id])
+  change      Int
+  reason      String
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([warehouseId])
+  @@index([productId])
+}
+
+model OrderEvent {
+  id        Int      @id @default(autoincrement())
+  orderId   Int
+  order     Order    @relation(fields: [orderId], references: [id])
+  kind      String
+  details   Json
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([orderId])
+}
+
+model Payment {
+  id          Int      @id @default(autoincrement())
+  orderId     Int
+  order       Order    @relation(fields: [orderId], references: [id])
+  method      String
+  status      String   @default("pending")
+  amountCents Int
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  refunds     Refund[]
+
+  @@index([orderId])
+}
+
+model Refund {
+  id          Int      @id @default(autoincrement())
+  paymentId   Int
+  payment     Payment  @relation(fields: [paymentId], references: [id])
+  amountCents Int
+  reason      String
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([paymentId])
+}
+
+model Invoice {
+  id       Int      @id @default(autoincrement())
+  number   String   @unique
+  orderId  Int
+  order    Order    @relation(fields: [orderId], references: [id])
+  issuedAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([orderId])
+}
+
+model Carrier {
+  id            Int    @id @default(autoincrement())
+  name          String @unique
+  trackingUrl   String
+  shipments     Shipment[]
+  shippingRates ShippingRate[]
+}
+
+model Shipment {
+  id          Int       @id @default(autoincrement())
+  orderId     Int
+  order       Order     @relation(fields: [orderId], references: [id])
+  warehouseId Int
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+  carrierId   Int
+  carrier     Carrier   @relation(fields: [carrierId], references: [id])
+  addressId   Int
+  address     Address   @relation(fields: [addressId], references: [id])
+  shippedAt   DateTime? @db.Timestamptz(3)
+  items       ShipmentItem[]
+
+  @@index([orderId])
+  @@index([warehouseId])
+  @@index([carrierId])
+  @@index([addressId])
+}
+
+model ShipmentItem {
+  shipmentId  Int
+  shipment    Shipment  @relation(fields: [shipmentId], references: [id])
+  orderItemId Int
+  orderItem   OrderItem @relation(fields: [orderItemId], references: [id])
+  quantity    Int
+
+  @@id([shipmentId, orderItemId])
+  @@index([shipmentId])
+  @@index([orderItemId])
+}
+
+model Return {
+  id        Int      @id @default(autoincrement())
+  orderId   Int
+  order     Order    @relation(fields: [orderId], references: [id])
+  status    String   @default("announced")
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  items     ReturnItem[]
+
+  @@index([orderId])
+}
+
+model ReturnItem {
+  returnId    Int
+  return      Return    @relation(fields: [returnId], references: [id])
+  orderItemId Int
+  orderItem   OrderItem @relation(fields: [orderItemId], references: [id])
+  quantity    Int
+  reason      String
+
+  @@id([returnId, orderItemId])
+  @@index([returnId])
+  @@index([orderItemId])
+}
+
+model ShippingZone {
+  id        Int    @id @default(autoincrement())
+  name      String @unique
+  countries Json
+  rates     ShippingRate[]
+}
+
+model ShippingRate {
+  id         Int          @id @default(autoincrement())
+  zoneId     Int
+  zone       ShippingZone @relation(fields: [zoneId], references: [id])
+  carrierId  Int
+  carrier    Carrier      @relation(fields: [carrierId], references: [id])
+  upToGrams  Int
+  priceCents Int
+
+  @@index([zoneId])
+  @@index([carrierId])
+}
+
+model TaxRate {
+  id      Int @id @default(autoincrement())
+  country String
+  name    String
+  percent Float
+
+  @@unique([country, name])
+}
+
+model Discount {
+  id        Int            @id @default(autoincrement())
+  name      String
+  percent   Int
+  productId Int?
+  product   Product?       @relation(fields: [productId], references: [id])
+  groupId   Int?
+  group     CustomerGroup? @relation(fields: [groupId], references: [id])
+  startsAt  DateTime?      @db.Timestamptz(3)
+  endsAt    DateTime?      @db.Timestamptz(3)
+
+  @@index([productId])
+  @@index([groupId])
+}
+
+model Coupon {
+  id          Int       @id @default(autoincrement())
+  code        String    @unique
+  amountCents Int
+  expiresAt   DateTime? @db.Timestamptz(3)
+  redemptions CouponRedemption[]
+}
+
+model CouponRedemption {
+  id         Int      @id @default(autoincrement())
+  couponId   Int
+  coupon     Coupon   @relation(fields: [couponId], references: [id])
+  orderId    Int
+  order      Order    @relation(fields: [orderId], references: [id])
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  redeemedAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([couponId])
+  @@index([orderId])
+  @@index([customerId])
+}
+
+model Employee {
+  id           Int     @id @default(autoincrement())
+  email        String  @unique
+  name         String
+  active       Boolean @default(true)
+  roles        EmployeeRole[]
+  answers      Answer[]
+  notes        CustomerNote[]
+  auditEntries AuditEntry[]
+}
+
+model Role {
+  id          Int    @id @default(autoincrement())
+  name        String @unique
+  permissions Json
+  employees   EmployeeRole[]
+}
+
+model EmployeeRole {
+  employeeId Int
+  employee   Employee @relation(fields: [employeeId], references: [id])
+  roleId     Int
+  role       Role     @relation(fields: [roleId], references: [id])
+
+  @@id([employeeId, roleId])
+  @@index([employeeId])
+  @@index([roleId])
+}
+
+model AuditEntry {
+  id         Int      @id @default(autoincrement())
+  employeeId Int
+  employee   Employee @relation(fields: [employeeId], references: [id])
+  action     String
+  details    Json
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([employeeId])
+}
+
+model Page {
+  id        Int      @id @default(autoincrement())
+  slug      String   @unique
+  title     String
+  body      String
+  published Boolean  @default(false)
+  updatedAt DateTime @default(now()) @db.Timestamptz(3)
+}
+
+model Setting {
+  key   String @id
+  value Json
 }
