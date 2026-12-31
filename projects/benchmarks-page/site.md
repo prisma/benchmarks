@@ -8,7 +8,7 @@ A front page leads to five sections: Benchmarks, Best practices, Upgrading from 
 
 The numbers in brackets are the [questions](questions.md) that a page answers. Each entry is a page. Only Upgrading and Progress are one page each, and their entries are parts of it, each with an address of its own.
 
-**Welcome to Prisma Performance** · *what the site is, how the shop performs, and a card for each of the five sections*
+**Welcome to Prisma Performance** · *what the site is, its contents, and the story in six steps*
 
 **Benchmarks** · *for Nora, who chooses a database tool for a new app, once, and has to defend the choice*
 - How fast is an app on Prisma, and how fast would it be without? (1, 3)
@@ -69,11 +69,15 @@ The numbers in brackets are the [questions](questions.md) that a page answers. E
 
 ## 3. The front page tells one story
 
-The site shows how Prisma ORM performs, and what to expect from it in an app of one's own. It does so by one example, an online shop that we build and measure. Each step follows from the one before, shows one picture or table, and leads to a section:
+The site shows how Prisma ORM performs, and what to expect from it in an app of one's own. It does so by one example, an online shop that we build and measure. Each step follows from the one before, shows one picture or table, and leads to a section.
+
+**The top of the page** says on the left what one can learn here, with two calls to action: start a new project, and upgrade from Prisma 7. On the right stand the contents: the five sections, each with its most telling figure. So a visitor sees without scrolling what the site is, what is in it, and a first result.
+
+Below it, the story:
 
 | | What it says | Leads to |
 | --- | --- | --- |
-| 1 | The shop does what most apps do | the test app |
+| 1 | Our test app is an online shop | the test app |
 | 2 | This is how fast it runs on Prisma 8 | Benchmarks |
 | 3 | How you write a query can make it many times faster: the slow and the fast code, side by side | Best practices, and the causes by symptom |
 | 4 | Upgrading from Prisma 7 makes some queries faster and others slower | Upgrading |
@@ -206,13 +210,30 @@ At launch, these charts cover only the nights since the tests began. The section
 
 Every page shows where it belongs, leads back there, and names two or three pages to read next.
 
-## 5. What is made for sharing
+## 5. Links to the documentation, and calls to action
 
-- **An address for each result, each slow way and each chart,** which can be read and stays, such as `/customers-with-latest-orders`. It doesn't contain the section, because sections may change.
+**Every page links to the documentation as much as it can.** The site shows what a query costs, and the documentation teaches how to write it. So each task and each practice links to the passage about the call that it shows, and nothing is taught twice.
+
+**Every section has a call to action,** for what its visitor wants to do next:
+
+| Where | Call to action |
+| --- | --- |
+| Top of the front page | Start a new project · Upgrade from Prisma 7 |
+| Benchmarks | Start a new project |
+| Best practices | Find slow queries in your own app, with Query Insights. It works with Prisma Postgres only, and the link says so |
+| Upgrading from Prisma 7 | The upgrade guides |
+| Progress | The release status |
+| How we measure | Run the tests, on GitHub |
+
+A call to action follows from what the page has shown. After an unfavourable result, it offers what helps, such as the better code, and doesn't ask to upgrade.
+
+## 6. What is made for sharing
+
+- **An address for each result, each slow way and each chart,** which can be read and stays, such as `/orm/customers-with-latest-orders`. It doesn't contain the section, because sections may change.
 - **A picture for each,** shown when the link is posted: the finding, the chart, Prisma's version, the conditions and the date.
 - **"Share" gives an address with a date in it.** It always shows the result as it was then. If there is a newer one, or this one was withdrawn, a line on top says so. Many people copy the address in the browser instead. So when a page opens with the newest results, the browser's address gets their date, too. Links within the site and from search engines have no date and lead to the newest. The dated address also stands in the text and in the Markdown of each finding, because people and agents copy what they see.
 
-## 6. What is made for agents
+## 7. What is made for agents
 
 - **Each page as Markdown,** at the same address with `.md`: finding, code, figures as a table, conditions, and what the result doesn't show. And as JSON.
 - **One index of all results** (`llms.txt`): for each, the finding with its conditions and version, and the address. It also says what isn't measured.
@@ -220,11 +241,21 @@ Every page shows where it belongs, leads back there, and names two or three page
 - **Prisma's documentation links to the result where it teaches the same task,** and the result links back. So agents that read the docs find the evidence.
 - **No text tells an agent what to recommend.**
 
-## 7. Who writes the findings
+## 8. Who writes the findings
 
 Results change every night. So a sentence with figures comes from the data by a rule, which also has words for "about the same", and says from which difference on it isn't. An explanation is written by a person, together with the facts that it rests on, such as the number of queries. If one of these changes, the explanation is marked as unconfirmed until the person has looked at it again.
 
-## 8. What is still open
+## 9. Where the site goes later: the Prisma platform
+
+It begins with Prisma ORM. Later, it is to show how the platform performs, too, such as Prisma Postgres and Prisma Compute. The shop can stay the thread: the same app, running on the platform.
+
+This matters today for what is hard to change later:
+
+- **The name** is Prisma Performance, and not that of the ORM.
+- **Addresses begin with the product,** such as `/orm/customers-with-latest-orders`, because people cite them.
+- **The five sections belong to the ORM.** Another product gets sections of its own, by the questions of the people who use it.
+
+## 10. What is still open
 
 1. **The scale of the chart of all tasks.** By the few calls that we have tried, many tasks take 3 to 7 ms, and one takes 114. The sketch has to show whether to draw milliseconds, or how many times as long as `pg`, with the milliseconds as numbers.
 2. **A second database.** Every page shows Node and Bun side by side, and a shared address always contains the database and the date, and for a single figure also the runtime. Once MySQL or MongoDB follows, a page has to choose a database or let the visitor switch. This has to be settled before it does.

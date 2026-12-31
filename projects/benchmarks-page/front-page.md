@@ -1,12 +1,22 @@
 *Draft of the text of the front page. The figures come from different first trials, and from none of the nightly tests.*
 
-# Welcome to Prisma Performance
+# Prisma Performance
 
-This site shows you how Prisma ORM performs, and what to expect from it in your own app. To find out, we built an online shop and measure it.
+Learn and explore how Prisma ORM performs in a realistic app, under realistic conditions: what makes it fast or slow, whether to upgrade from Prisma 7, and how its performance is improving over time.
 
-## The shop does what most apps do
+Start a new project · Upgrade from Prisma 7
 
-People search for products, fill their carts and check out. Staff look up customers and pack orders. Behind it is a PostgreSQL database.
+*[Contents, on the right]*
+
+- **How fast it runs:** 780 requests per second on one CPU core
+- **What makes it fast or slow:** 146 ms or 5, for the same list
+- **Whether to upgrade from Prisma 7:** 5 ms instead of 69, but also 21 instead of 6
+- **How it is improving:** CPU time compared with Prisma 7: 150 to 200%, then 94%
+- **How we measure:** and how to check it yourself
+
+## Our test app is an online shop
+
+It does what most apps do. People search for products, fill their carts and check out. Staff look up customers and pack orders. Behind it is a PostgreSQL database.
 
 *[What people do, and what the code does]* · About the test app
 
