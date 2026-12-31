@@ -34,20 +34,40 @@ export function missingAfter(error: unknown): Missing {
   return { reason: 'the tool failed', details, ...(error.failed && { failed: error.failed }) };
 }
 
-/** What failed of all requests, or of one kind, if anything did. Throws if it was too much. */
-export function failedOf(
-  { kind, failed, firstFailure }: Pick<Sent, 'kind' | 'failed' | 'firstFailure'>,
-  wanted?: number,
-): Failed | undefined {
+type Failures = Pick<Sent, 'kind' | 'failed' | 'firstFailure'>;
+
+/** How many requests failed, of all or of one kind. */
+function countFailed({ kind, failed, firstFailure }: Failures, wanted?: number): Failed {
   const count = (kinds: number[]) =>
     wanted === undefined ? kinds.length : kinds.filter((each) => each === wanted).length;
-  const requests = count(failed);
-  if (requests === 0) return undefined;
-  const result = { requests, of: requests + count(kind), why: firstFailure };
-  if (requests > result.of * HIGHEST_SHARE_OF_FAILED) {
-    throw new ToolFailed(`${requests} of ${result.of} requests failed: ${firstFailure}`, result);
+  return { requests: count(failed), of: count(failed) + count(kind), why: firstFailure };
+}
+
+/** The same, if any failed. Throws if they were too many. */
+export function failedOf(sent: Failures, wanted?: number): Failed | undefined {
+  const failed = countFailed(sent, wanted);
+  if (failed.requests > failed.of * HIGHEST_SHARE_OF_FAILED) {
+    const message = `${failed.requests} of ${failed.of} requests failed: ${failed.why}`;
+    throw new TooManyFailed(message, failed, sent);
   }
-  return result;
+  return failed.requests > 0 ? failed : undefined;
+}
+
+class TooManyFailed extends ToolFailed {
+  readonly sent: Failures;
+  constructor(message: string, failed: Failed, sent: Failures) {
+    super(message, failed);
+    this.sent = sent;
+  }
+}
+
+/** If too many requests of the whole traffic failed, a single one has no figures either, but its own count. */
+export function missingForKind(error: unknown, kind: number): Missing {
+  const missing = missingAfter(error);
+  if (!(error instanceof TooManyFailed)) return missing;
+  const failed = countFailed(error.sent, kind);
+  const details = `In the whole traffic, ${missing.details}. Of this request, ${failed.requests} of ${failed.of} failed.`;
+  return { ...missing, details, failed };
 }
 
 /** The size of the shop, and how many seconds the steps take. */
@@ -292,7 +312,10 @@ export async function measureSteps(setting: Setting): Promise<Measurement[]> {
     } catch (error) {
       const missing = missingAfter(error);
       console.error(`  ${planned.step}: ${missing.details}`);
-      skip(missing);
+      measurements.push({ ...whole, missing });
+      for (const [kind, each] of within.entries()) {
+        measurements.push({ ...each, missing: missingForKind(error, kind) });
+      }
     }
   }
   return measurements;

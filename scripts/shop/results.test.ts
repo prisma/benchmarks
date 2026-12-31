@@ -7,7 +7,14 @@ import type { Problem } from './answers.ts';
 import { type Client, ToolFailed } from './clients.ts';
 import { countsOf } from './counts.ts';
 import { type Run, readRun, writeRun } from './results.ts';
-import { courseOf, failedOf, measuredNothing, missingAfter, withoutProblems } from './steps.ts';
+import {
+  courseOf,
+  failedOf,
+  measuredNothing,
+  missingAfter,
+  missingForKind,
+  withoutProblems,
+} from './steps.ts';
 import { limitOf, tablesOf } from './tables.ts';
 
 const folder = mkdtempSync(join(tmpdir(), 'results-'));
@@ -138,7 +145,15 @@ test('up to 1% of failed requests are stored beside the figures, and more are a 
   const few = { ...sent, failed: Array(10).fill(0) };
   assert.deepEqual(failedOf(few), { requests: 10, of: 1099, why: 'no answer' });
   assert.equal(failedOf(few, 1), undefined);
-  assert.throws(() => failedOf({ ...sent, failed: Array(12).fill(0) }), ToolFailed);
+  assert.throws(
+    () => failedOf({ ...sent, failed: Array(12).fill(0) }),
+    (error) => {
+      // The whole traffic failed, and the other request is told apart from the one that did it.
+      assert.deepEqual(missingAfter(error).failed, { requests: 12, of: 1101, why: 'no answer' });
+      assert.deepEqual(missingForKind(error, 1).failed, { requests: 0, of: 99, why: 'no answer' });
+      return error instanceof ToolFailed;
+    },
+  );
   // Few of all, and too many of the kind that failed.
   assert.throws(() => failedOf({ ...sent, failed: [1, 1] }, 1), /2 of 101 requests failed/);
 });
