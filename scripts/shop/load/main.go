@@ -77,6 +77,7 @@ func main() {
 	url := flag.String("url", "", "the server")
 	atOnce := flag.Int("at-once", 0, "how many requests are always under way, or 0 to send each when it is due")
 	seconds := flag.Float64("seconds", 0, "with -at-once, for how long")
+	limit := flag.Float64("limit", 0, "the seconds after which a request has failed")
 	flag.Parse()
 
 	// Few, because those that were read and not sent are lost.
@@ -99,7 +100,7 @@ func main() {
 	}()
 
 	// Closes an idle connection before Node does, after 5 s, or Bun, after 10 s.
-	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+	client := &http.Client{Timeout: time.Duration(*limit * float64(time.Second)), Transport: &http.Transport{
 		MaxIdleConnsPerHost: 4096, DisableCompression: true, IdleConnTimeout: 4 * time.Second}}
 	var lock sync.Mutex
 	// The memory is there from the start, because copying a list that grows would hold up the requests.

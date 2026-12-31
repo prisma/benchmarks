@@ -31,6 +31,11 @@ export function limitOf(machine: Figures['machine']): string {
   return 'not known';
 }
 
+/** From when on, the load generator's own delay is a part of the response time that a reader should know. */
+const LATE_MS = 5;
+const lateOf = ({ sentLate }: Figures) =>
+  sentLate && quantileOf(sentLate, 0.95) > LATE_MS ? ' (sent late)' : '';
+
 const failedOf = ({ failed }: Figures) =>
   failed ? ` (${((100 * failed.requests) / failed.of).toFixed(2)}% failed)` : '';
 
@@ -54,7 +59,7 @@ function table(
     ...tools.map((tool) => {
       const found = each.find((one) => toolOf(one) === tool);
       if (found?.figures)
-        return `${show(found.figures, found.seconds) ?? ''}${failedOf(found.figures)}`;
+        return `${show(found.figures, found.seconds) ?? ''}${failedOf(found.figures)}${lateOf(found.figures)}`;
       return found?.missing?.reason ?? '';
     }),
   ]);

@@ -4,18 +4,17 @@ import { parseArgs } from 'node:util';
 import { commitAt, output, root } from '../builds.ts';
 import { run as runProgram } from '../processes.ts';
 import { allowedCores, main, onCores, requireNode, requireOnlyRun, shuffled } from '../tools.ts';
-import { answersOf, problemsOf } from './answers.ts';
+import { answersOf, problemsOf, requireExpected } from './answers.ts';
 import { type Client, inGroupOf, prepareClients, type ShopServer, startShop } from './clients.ts';
 import { MEASURED_SETTINGS, prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
-import { type Measurement, type Missing, readRun, writeRun } from './results.ts';
+import { type Measurement, readRun, writeRun } from './results.ts';
 import {
   measuredNothing,
   measureSteps,
   missingAfter,
   SERVER_MEMORY_GB,
-  ToolFailed,
-  withoutWrongAnswers,
+  withoutProblems,
 } from './steps.ts';
 import { tablesOf } from './tables.ts';
 import { isRunning } from './usage.ts';
@@ -32,9 +31,6 @@ const PLANS = {
     ...{ customers: 5_000, carts: 100_000 },
   },
 };
-
-/** A question was answered with the wrong status, or not at all. */
-class WrongAnswers extends Error {}
 
 await main(async () => {
   requireNode();
@@ -100,24 +96,19 @@ await main(async () => {
     withFreshDatabase((fresh) => answersOf(shop, fresh));
 
   const model = await withFreshDatabase(({ url }) => serve(reference, url));
-  const expected = await answersWithFreshRows(model).finally(model.stop);
+  const expected = requireExpected(await answersWithFreshRows(model).finally(model.stop));
 
   /** A client that starts to answer wrongly may look fast, so the same server is asked before and after. */
   async function measure(client: Client, shop: ShopServer): Promise<Measurement[]> {
-    const problemsNow = async () => {
-      const answers = await answersWithFreshRows(shop).catch((error: Error) => {
-        throw new WrongAnswers(error.message);
-      });
-      return problemsOf(expected, answers);
-    };
+    const problemsNow = async () => problemsOf(expected, await answersWithFreshRows(shop));
     const problems = await problemsNow();
     const measured = await withFreshDatabase((fresh) =>
       measureSteps({ client, shop, fresh, database, generator, loadCore, plan, id }),
     );
     // A server that has ended can't be asked, and its measurements say so.
     if (isRunning(shop.pid)) problems.push(...(await problemsNow()));
-    for (const problem of problems) console.error(`  ${problem}`);
-    return withoutWrongAnswers(measured, problems);
+    for (const { details } of problems) console.error(`  ${details}`);
+    return withoutProblems(measured, problems);
   }
 
   const measurements: Measurement[] = [];
@@ -125,15 +116,10 @@ await main(async () => {
     console.error(`${i + 1} of ${order.length}: ${client.name}`);
     let shop: ShopServer | undefined;
     try {
-      shop = await withFreshDatabase(({ url }) => serve(client, url)).catch((error: Error) => {
-        throw new ToolFailed(error.message);
-      });
+      shop = await withFreshDatabase(({ url }) => serve(client, url));
       measurements.push(...(await measure(client, shop)));
     } catch (error) {
-      const missing: Missing =
-        error instanceof WrongAnswers
-          ? { reason: 'wrong answers', details: error.message }
-          : missingAfter(error);
+      const missing = missingAfter(error);
       console.error(`  ${missing.details}`);
       measurements.push(...measuredNothing(client, plan, missing));
     } finally {

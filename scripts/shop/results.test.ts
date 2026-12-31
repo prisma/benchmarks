@@ -3,10 +3,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import type { Client } from './clients.ts';
+import type { Problem } from './answers.ts';
+import { type Client, ToolFailed } from './clients.ts';
 import { countsOf } from './counts.ts';
 import { type Run, readRun, writeRun } from './results.ts';
-import { courseOf, failedOf, measuredNothing, ToolFailed, withoutWrongAnswers } from './steps.ts';
+import { courseOf, failedOf, measuredNothing, missingAfter, withoutProblems } from './steps.ts';
 import { limitOf, tablesOf } from './tables.ts';
 
 const folder = mkdtempSync(join(tmpdir(), 'results-'));
@@ -60,22 +61,48 @@ test('a file of another form is refused, and so is a measurement without figures
   assert.throws(() => readRun(file), /a reason for none/);
 });
 
-const namesWithFigures = (problems: string[]) => [
-  ...new Set(
-    withoutWrongAnswers(measurements, problems)
-      .filter(({ figures }) => figures !== undefined)
-      .map(({ task }) => task.name),
-  ),
-];
+const problem = (question: string, reason: Problem['reason'] = 'wrong answers'): Problem => ({
+  ...{ question, reason, details: `${question}: details` },
+});
+/** For each task, the reason why it has no figures. */
+const reasonsAfter = (...problems: Problem[]) =>
+  Object.fromEntries(
+    withoutProblems(measurements, problems).map(({ task, missing }) => [
+      task.name,
+      missing?.reason,
+    ]),
+  );
 
-test('a wrong answer takes the figures from its request and from the whole traffic', () => {
-  assert.equal(namesWithFigures([]).length, 4);
-  const wrong = ['GET /products/499\n    expected: {}\n    answered: {}'];
-  assert.deepEqual(namesWithFigures(wrong).sort(), ['checkout', 'customer list']);
-  assert.deepEqual(namesWithFigures(['stored orders']).sort(), ['customer list', 'product page']);
-  assert.deepEqual(namesWithFigures(['something else']), []);
-  const [first] = withoutWrongAnswers(measurements, wrong);
-  assert.deepEqual(first?.missing, { reason: 'wrong answers', details: wrong[0] });
+test('a problem takes the figures only from its request and from the whole traffic', () => {
+  const none = {
+    ...{ 'whole traffic': undefined, 'product page': undefined },
+    ...{ 'customer list': undefined, checkout: undefined },
+  };
+  const wrong = 'wrong answers';
+  assert.deepEqual(reasonsAfter(), none);
+  assert.deepEqual(reasonsAfter(problem('GET /products/499')), {
+    ...{ ...none, 'whole traffic': wrong, 'product page': wrong },
+  });
+  assert.deepEqual(reasonsAfter(problem('stored orders')), {
+    ...{ ...none, 'whole traffic': wrong, checkout: wrong },
+  });
+  assert.deepEqual(Object.values(reasonsAfter(problem('something else'))), Array(4).fill(wrong));
+});
+
+test('a request that was not answered is a failure, also if it left wrong rows behind', () => {
+  const reasons = reasonsAfter(
+    problem('stored orders'),
+    problem('POST /checkout/1', 'the tool failed'),
+    problem('GET /products/1'),
+  );
+  assert.equal(reasons['checkout'], 'the tool failed');
+  assert.equal(reasons['product page'], 'wrong answers');
+  assert.equal(reasons['customer list'], undefined);
+});
+
+test('only an error that says so blames the tool', () => {
+  assert.equal(missingAfter(new ToolFailed('It ended')).reason, 'the tool failed');
+  assert.equal(missingAfter(new Error('No space for a copy')).reason, 'the test failed');
 });
 
 test('the course of the CPU time counts the answers between two readings', () => {

@@ -1,7 +1,8 @@
 import { setTimeout } from 'node:timers/promises';
 import type pg from 'pg';
 import { shuffled } from '../tools.ts';
-import type { Client, ShopServer } from './clients.ts';
+import type { Problem } from './answers.ts';
+import { type Client, REQUEST_LIMIT_SECONDS, type ShopServer, ToolFailed } from './clients.ts';
 import { countsOf } from './counts.ts';
 import type { FreshDatabase, MeasuredDatabase } from './database.ts';
 import { type Sent, send } from './load.ts';
@@ -21,19 +22,10 @@ const HIGHEST_SHARE_OF_MAXIMUM = 0.8;
 const HIGHEST_SHARE_OF_FAILED = 0.01;
 const COURSE_EVERY_MS = 5000;
 const POOL_EVERY_MS = 100;
-const SERVER_ENDED = `The server ended during the steps, maybe because it needed more than ${SERVER_MEMORY_GB} GB of memory.`;
+const SERVER_ENDED = `The server ended during this step, maybe because it needed more than ${SERVER_MEMORY_GB} GB of memory.`;
 
 /** Changes when what the whole traffic means changes other than by its requests and shares, which are stored. */
 const WHOLE_TRAFFIC = { name: 'whole traffic', version: 1 };
-
-/** The tool couldn't do its work. Any other error is one of the test. */
-export class ToolFailed extends Error {
-  readonly failed: Failed | undefined;
-  constructor(message: string, failed?: Failed) {
-    super(message);
-    this.failed = failed;
-  }
-}
 
 /** Why there are no figures after this error. */
 export function missingAfter(error: unknown): Missing {
@@ -120,6 +112,7 @@ function describe(
     conditions: {
       ...{ runtime, database, customers, orders: customers * 10, roundTripMs },
       ...{ connections: CONNECTIONS, serverCores: 1, serverMemoryGb: SERVER_MEMORY_GB },
+      requestLimitSeconds: REQUEST_LIMIT_SECONDS,
     },
     ...{ step, load, seconds },
   };
@@ -171,6 +164,7 @@ interface Setting {
 /** Runs one server through all steps. */
 export async function measureSteps(setting: Setting): Promise<Measurement[]> {
   const { client, shop, fresh, database, generator, loadCore, plan, id } = setting;
+  if (!isRunning(shop.pid)) throw new ToolFailed('The server ended before the first step.');
   await fresh.database.query('create extension pg_stat_statements');
   await noteStatements(fresh.database, 'none');
   await fresh.database.query('checkpoint');
@@ -237,9 +231,7 @@ export async function measureSteps(setting: Setting): Promise<Measurement[]> {
       ...(failed && { failed }),
       cpuMs: (last.server - first.server) / answers,
       ...(databaseMs !== undefined && { databaseMs: databaseMs / answers }),
-      ...('perSecond' in load && {
-        sentLate: countsOf(sent.sent.map((at, i) => at - (sent.due[i] ?? 0))),
-      }),
+      ...lateOf(sent, load),
       machine: {
         serverCores: (last.server - first.server) / passed,
         databaseCores: (last.database - first.database) / passed,
@@ -267,20 +259,19 @@ export async function measureSteps(setting: Setting): Promise<Measurement[]> {
 
   const measurements: Measurement[] = [];
   let maximum: number | undefined;
-  let noMaximum: Missing | undefined;
   for (const planned of stepsOf(plan)) {
     const load = loadOf(planned, maximum);
     const [whole, ...within] = describe(planned, load, client, plan, about);
     const skip = (missing: Missing) =>
       measurements.push(...[whole, ...within].map((each) => ({ ...each, missing })));
     if (!isRunning(shop.pid)) {
-      skip({ reason: 'the tool failed', details: SERVER_ENDED });
+      skip({ reason: 'not measured', details: 'The server had ended in an earlier step.' });
       continue;
     }
-    if (noMaximum && planned.step === 'whole traffic') {
+    if (!isKnown(load)) {
       skip({
-        ...noMaximum,
-        details: `The step that finds the maximum failed. ${noMaximum.details}`,
+        reason: 'not measured',
+        details: 'The maximum is not known, so neither is 80% of it.',
       });
       continue;
     }
@@ -290,24 +281,26 @@ export async function measureSteps(setting: Setting): Promise<Measurement[]> {
       continue;
     }
     try {
-      const [figures, sent] = await measure(planned, load as Load);
+      const [figures, sent] = await measure(planned, load);
       if (planned.step === 'whole traffic, maximum' && planned.roundTripMs === 1) {
         maximum = figures.perSecond;
       }
       measurements.push({ ...whole, figures });
       for (const [kind, each] of within.entries()) {
-        measurements.push({ ...each, ...figuresOfKind(sent, kind, figures.perSecond) });
+        measurements.push({ ...each, ...figuresOfKind(sent, kind, load, figures.perSecond) });
       }
     } catch (error) {
       const missing = missingAfter(error);
       console.error(`  ${planned.step}: ${missing.details}`);
-      if (planned.step === 'whole traffic, maximum' && planned.roundTripMs === 1) {
-        noMaximum = missing;
-      }
       skip(missing);
     }
   }
   return measurements;
+}
+
+/** The requests of the shop decide whether a tool failed, and not our question about the connections. */
+function unlessToolFailed(error: unknown): undefined {
+  if (!(error instanceof ToolFailed)) throw error;
 }
 
 /** Asks the server again and again how many of its connections are in use, until it is stopped. */
@@ -317,14 +310,16 @@ function watchPool(shop: ShopServer) {
   let sum = 0;
   const watching = (async () => {
     while (!stopped.signal.aborted) {
-      const { body } = await shop.ask('GET', '/pool');
+      await setTimeout(POOL_EVERY_MS);
+      const reply = await shop.ask('GET', '/pool').catch(unlessToolFailed);
+      if (reply === undefined) continue;
+      const { body } = reply;
       if (body === null) throw new Error('The server does not know the pool of its connections.');
       const { inUse, waiting } = body as { inUse: number; waiting: number };
       counts.asked++;
       sum += inUse;
       if (inUse >= CONNECTIONS) counts.allInUse++;
       if (waiting > 0) counts.waiting++;
-      await setTimeout(POOL_EVERY_MS);
     }
   })();
   // Noticed when it is stopped.
@@ -333,14 +328,18 @@ function watchPool(shop: ShopServer) {
     stop: () => stopped.abort(),
     async counts() {
       await watching;
-      return { ...counts, inUse: sum / counts.asked };
+      return counts.asked > 0 ? { ...counts, inUse: sum / counts.asked } : undefined;
     },
   };
 }
 
+const isKnown = (load: Measurement['load']): load is Load =>
+  'atOnce' in load || load.perSecond !== undefined;
+
 const isAboveLimit = (load: Measurement['load'], maximum = Number.POSITIVE_INFINITY) =>
   !('shareOfMaximum' in load) &&
   'perSecond' in load &&
+  load.perSecond !== undefined &&
   load.perSecond > maximum * HIGHEST_SHARE_OF_MAXIMUM;
 
 const databaseOf = async (database: pg.Client): Promise<string> =>
@@ -348,6 +347,10 @@ const databaseOf = async (database: pg.Client): Promise<string> =>
 
 const responseTimesOf = ({ due, end }: Pick<Sent, 'due' | 'end'>) =>
   countsOf(end.map((at, i) => at - (due[i] ?? 0)));
+
+/** How late the requests were sent, if they were due at a certain moment. */
+const lateOf = ({ due, sent }: Pick<Sent, 'due' | 'sent'>, load: Load) =>
+  'perSecond' in load && { sentLate: countsOf(sent.map((at, i) => at - (due[i] ?? 0))) };
 
 /** From the first request until the last answer. */
 function msUnderWay({ sent, end }: Pick<Sent, 'sent' | 'end'>): number {
@@ -360,6 +363,7 @@ function msUnderWay({ sent, end }: Pick<Sent, 'sent' | 'end'>): number {
 function figuresOfKind(
   sent: Sent,
   kind: number,
+  load: Load,
   allPerSecond: number,
 ): Pick<Measurement, 'figures' | 'missing'> {
   try {
@@ -367,16 +371,19 @@ function figuresOfKind(
     const some = onlyKind(sent, kind);
     const perSecond = (allPerSecond * some.end.length) / sent.end.length;
     return {
-      figures: { perSecond, ...(failed && { failed }), responseTimes: responseTimesOf(some) },
+      figures: {
+        ...{ perSecond, ...(failed && { failed }), ...lateOf(some, load) },
+        responseTimes: responseTimesOf(some),
+      },
     };
   } catch (error) {
     return { missing: missingAfter(error) };
   }
 }
 
-function onlyKind({ kind, due, end }: Sent, wanted: number) {
+function onlyKind({ kind, due, sent, end }: Sent, wanted: number) {
   const isWanted = (_: number, i: number) => kind[i] === wanted;
-  return { due: due.filter(isWanted), end: end.filter(isWanted) };
+  return { due: due.filter(isWanted), sent: sent.filter(isWanted), end: end.filter(isWanted) };
 }
 
 /** The CPU time for each request between two readings, up to the last full interval. */
@@ -405,23 +412,26 @@ export const measuredNothing = (client: Client, plan: Plan, missing: Missing): M
     })),
   );
 
-/** Takes the figures from every request that was answered wrongly, and from the whole traffic. */
-export function withoutWrongAnswers(
+/** Takes the figures from every request that wasn't answered rightly, and from the whole traffic. */
+export function withoutProblems(
   measurements: readonly Measurement[],
-  problems: readonly string[],
+  problems: readonly Problem[],
 ): Measurement[] {
-  const wrong = new Map<string, string>();
-  for (const problem of problems) {
-    const [question = ''] = problem.split('\n');
+  const missing = new Map<string, Missing>();
+  // An answer that didn't come also leaves wrong rows behind, so what failed says more than what is wrong.
+  const failed = problems.filter(({ reason }) => reason === 'the tool failed');
+  const wrong = problems.filter(({ reason }) => reason === 'wrong answers');
+  for (const { question, reason, details } of [...failed, ...wrong]) {
     const found = REQUESTS.filter(({ answers }) => answers.test(question));
     // One that nobody can place may concern them all.
-    const names = (found.length > 0 ? found : REQUESTS).map(({ name }) => name);
-    for (const name of [WHOLE_TRAFFIC.name, ...names]) wrong.set(name, problem);
+    for (const { name } of [WHOLE_TRAFFIC, ...(found.length > 0 ? found : REQUESTS)]) {
+      if (!missing.has(name)) missing.set(name, { reason, details });
+    }
   }
   return measurements.map((each) => {
-    const details = wrong.get(each.task.name);
-    if (details === undefined) return each;
+    const problem = missing.get(each.task.name);
+    if (problem === undefined) return each;
     const { figures: _figures, missing: _missing, ...about } = each;
-    return { ...about, missing: { reason: 'wrong answers', details } };
+    return { ...about, missing: problem };
   });
 }

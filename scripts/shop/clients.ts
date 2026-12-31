@@ -5,6 +5,7 @@ import { startApp } from '../clients.ts';
 import { packagesIn } from '../lockfiles.ts';
 import { run } from '../processes.ts';
 import { pinnedVersion } from '../tools.ts';
+import type { Failed } from './results.ts';
 
 /** `pg`, Prisma 7, or a build of Prisma 8. */
 export interface Tool {
@@ -102,11 +103,26 @@ export interface ShopServer {
   stop(): void;
 }
 
+/**
+ * A server didn't start or answer, or answered wrongly to too many requests. Only who saw that throws
+ * this: every other error says nothing about the tool.
+ */
+export class ToolFailed extends Error {
+  readonly failed: Failed | undefined;
+  constructor(message: string, failed?: Failed) {
+    super(message);
+    this.failed = failed;
+  }
+}
+
 /** What the server may use. Without it, it isn't limited. */
 interface Limits {
   readonly cores: number[];
   readonly memoryGb: number;
 }
+
+/** A request that takes longer has failed, here and under load. */
+export const REQUEST_LIMIT_SECONDS = 10;
 
 export async function startShop(
   { name, command }: Client,
@@ -115,21 +131,28 @@ export async function startShop(
 ): Promise<ShopServer> {
   process.env['SHOP_DATABASE_URL'] = databaseUrl;
   const limited = limits ? [...inGroupOf(limits.memoryGb), ...command] : command;
-  const { url, pid, failure, stop } = await startApp(name, limits?.cores ?? [], limited);
+  const { url, pid, failure, stop } = await startApp(name, limits?.cores ?? [], limited).catch(
+    (error: Error) => {
+      throw new ToolFailed(error.message);
+    },
+  );
   if (pid === undefined) throw failure('has no process');
   return {
     url,
     pid,
     stop,
     async ask(method, path, token) {
-      const response = await fetch(`${url}${path}`, {
-        method,
-        ...(token !== undefined && { headers: { authorization: `Bearer ${token}` } }),
-        signal: AbortSignal.timeout(10_000),
-      }).catch((error) => {
-        throw failure(`did not answer ${method} ${path}: ${error.message}`);
-      });
-      return { status: response.status, body: await response.json() };
+      try {
+        const response = await fetch(`${url}${path}`, {
+          method,
+          ...(token !== undefined && { headers: { authorization: `Bearer ${token}` } }),
+          signal: AbortSignal.timeout(REQUEST_LIMIT_SECONDS * 1000),
+        });
+        return { status: response.status, body: await response.json() };
+      } catch (error) {
+        const why = error instanceof Error ? error.message : String(error);
+        throw new ToolFailed(failure(`did not answer ${method} ${path}: ${why}`).message);
+      }
     },
   };
 }

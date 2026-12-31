@@ -2,7 +2,7 @@ import { setTimeout } from 'node:timers/promises';
 import type pg from 'pg';
 import { type Answers, differences, whereTheyDiffer } from '../check.ts';
 import { connect } from '../database.ts';
-import type { Reply, ShopServer } from './clients.ts';
+import { REQUEST_LIMIT_SECONDS, type ShopServer, ToolFailed } from './clients.ts';
 import type { FreshDatabase } from './database.ts';
 import { tokenOf } from './traffic.ts';
 
@@ -20,6 +20,35 @@ const CART_OF_ANOTHER_CUSTOMER = 25;
 /** The customer changes these two while they are checked out. */
 const CART_WITH_ADDED_PRODUCT = 28;
 const CART_WITH_CHANGED_QUANTITY = 29;
+
+/** Stands where the answer would, so that one bad answer doesn't hide the others. */
+interface Unexpected {
+  readonly unexpected: Problem['reason'];
+  readonly what: string;
+}
+
+const isUnexpected = (value: unknown): value is Unexpected =>
+  typeof value === 'object' && value !== null && 'unexpected' in value;
+
+type Ask = (
+  statuses: number[],
+  ...question: Parameters<ShopServer['ask']>
+) => Promise<{ status?: number; body: unknown }>;
+
+/** Asks a server, and notes it when another status comes than those expected, or no answer. */
+export const askerOf =
+  (shop: ShopServer): Ask =>
+  async (statuses, ...question) => {
+    try {
+      const { status, body } = await shop.ask(...question);
+      if (statuses.includes(status)) return { status, body };
+      const what = `status ${status} instead of ${statuses.join(' or ')}: ${JSON.stringify(body)}`;
+      return { body: { unexpected: 'wrong answers', what } satisfies Unexpected };
+    } catch (error) {
+      if (!(error instanceof ToolFailed)) throw error;
+      return { body: { unexpected: 'the tool failed', what: error.message } satisfies Unexpected };
+    }
+  };
 
 interface StoredOrder {
   readonly id: number;
@@ -78,23 +107,27 @@ async function storedRows(
  * it deletes them last, so the change succeeds at once.
  */
 async function changeDuringCheckout(
-  shop: ShopServer,
+  ask: Ask,
   { url, database, customers }: FreshDatabase,
   cart: number,
   sql: string,
   statuses: number[],
-) {
+): Promise<{ changed: boolean; lines: { quantity: number }[] } | Unexpected> {
   const customer = await connect(url);
-  let isChanged = false;
-  /** Returns when so many wait for a lock, or when the cart is changed. */
+  let isOver = false;
+  const noteEnd = () => {
+    isOver = true;
+  };
+  /** Returns when so many wait for a lock, or when one of the two that should wait has ended. */
   const waiting = async (count: number) => {
-    const deadline = Date.now() + 10_000;
+    // Longer than the server has to answer, so that a server that hangs isn't taken for an error of ours.
+    const deadline = Date.now() + REQUEST_LIMIT_SECONDS * 1500;
     for (;;) {
       const { rows } = await database.query('select from pg_locks where not granted');
-      if (rows.length >= count || isChanged) return;
+      if (rows.length >= count || isOver) return;
       if (Date.now() > deadline)
         throw new Error(
-          `Cart ${cart} could not be changed during its checkout, because nothing waited for the locked products within 10 seconds`,
+          `Cart ${cart} could not be changed during its checkout, because nothing waited for the locked products`,
         );
       await setTimeout(10);
     }
@@ -106,22 +139,16 @@ async function changeDuringCheckout(
        for no key update`,
       [cart],
     );
-    const checkout = shop.ask('POST', `/checkout/${cart}`, tokenOf(cart));
+    const checkout = ask(statuses, 'POST', `/checkout/${cart}`, tokenOf(cart));
+    checkout.then(noteEnd, noteEnd);
     await waiting(1);
     const change = customer.query(sql, [cart]);
-    const noteChange = () => {
-      isChanged = true;
-    };
-    change.then(noteChange, noteChange);
+    change.then(noteEnd, noteEnd);
     await waiting(2);
     await database.query('commit');
-    const { status } = await checkout;
+    const { body } = await checkout;
     const { rowCount } = await change;
-    if (!statuses.includes(status)) {
-      throw new Error(
-        `POST /checkout/${cart}, while the cart changed, was answered with ${status} instead of ${statuses.join(' or ')}`,
-      );
-    }
+    if (isUnexpected(body)) return body;
     const { rows: lines } = await database.query(
       `select "productId", quantity from "CartItem" where "cartId" = $1 union all
        select "productId", quantity from "OrderItem" i join "Order" o on o.id = i."orderId"
@@ -137,19 +164,10 @@ async function changeDuringCheckout(
 /** A client's answers to every request, and the rows that it stored. */
 export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise<Answers> {
   const answers: Answers = {};
-  /** Throws on another status, because wrong ones that all clients agree on would go unnoticed. */
-  const ask = async (expected: number, ...[method, path, token]: Parameters<ShopServer['ask']>) => {
-    const { status, body } = await shop.ask(method, path, token);
-    if (status !== expected) {
-      throw new Error(
-        `${method} ${path} was answered with ${status} instead of ${expected}: ${JSON.stringify(body)}`,
-      );
-    }
-    return body;
-  };
+  const ask = askerOf(shop);
   const read = async (expected: number, path: string, token?: string) => {
     const name = `GET ${path}${token === undefined ? '' : ` with the session token ${token}`}`;
-    answers[name] = await ask(expected, 'GET', path, token);
+    answers[name] = (await ask([expected], 'GET', path, token)).body;
   };
   await Promise.all([
     ...[1, 5, 50, 499].map((id) => read(200, `/products/${id}`)),
@@ -164,28 +182,27 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
 
   const checkOut = (cart: number) => `/checkout/${cart}`;
   const placed = await Promise.all(
-    CARTS.map((cart) => ask(201, 'POST', checkOut(cart), tokenOf(cart))),
+    CARTS.map((cart) => ask([201], 'POST', checkOut(cart), tokenOf(cart))),
   );
-  const twice: Reply[] = await Promise.all(
-    [1, 2].map(() => shop.ask('POST', checkOut(CART_SENT_TWICE), tokenOf(CART_SENT_TWICE))),
+  const twice = await Promise.all(
+    [1, 2].map(() => ask([201, 409], 'POST', checkOut(CART_SENT_TWICE), tokenOf(CART_SENT_TWICE))),
   );
-  answers['two checkouts of one cart at once: their statuses'] = twice
-    .map(({ status }) => status)
-    .sort();
-  answers['a cart that is empty'] = await ask(409, 'POST', checkOut(1), tokenOf(1));
-  answers['a cart of somebody else'] = await ask(
-    409,
-    'POST',
-    checkOut(CART_OF_ANOTHER_CUSTOMER),
-    tokenOf(1),
-  );
+  answers['two checkouts of one cart at once: their statuses'] =
+    twice.map(({ body }) => body).find(isUnexpected) ?? twice.map(({ status }) => status).sort();
+  answers['a cart that is empty'] = (await ask([409], 'POST', checkOut(1), tokenOf(1))).body;
+  answers['a cart of somebody else'] = (
+    await ask([409], 'POST', checkOut(CART_OF_ANOTHER_CUSTOMER), tokenOf(1))
+  ).body;
 
   const { orders, ...rest } = await storedRows(fresh.database, fresh.customers);
   for (const [i, cart] of CARTS.entries()) {
     const stored = orders.find(({ customerId }) => customerId === cart);
-    answers[`POST ${checkOut(cart)}`] = stored
-      ? withoutNewValues(stored, placed[i])
-      : 'stored no order';
+    const answer = placed[i]?.body;
+    answers[`POST ${checkOut(cart)}`] = isUnexpected(answer)
+      ? answer
+      : stored
+        ? withoutNewValues(stored, answer)
+        : 'stored no order';
   }
   answers['stored orders'] = orders.map((order) => ({
     order: withoutNewValues(order),
@@ -196,7 +213,7 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
   // After `storedRows`, which may rightly differ from here on: when a quantity changes during a
   // checkout, one tool orders the old quantity, and another refuses the checkout.
   const added = await changeDuringCheckout(
-    shop,
+    ask,
     fresh,
     CART_WITH_ADDED_PRODUCT,
     'insert into "CartItem" values ($1, 1, 9)',
@@ -204,26 +221,53 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
   );
   answers[
     'a product added to a cart during its checkout: all lines then in the order or the cart'
-  ] = added.lines;
-  const { changed, lines } = await changeDuringCheckout(
-    shop,
+  ] = isUnexpected(added) ? added : added.lines;
+  const changed = await changeDuringCheckout(
+    ask,
     fresh,
     CART_WITH_CHANGED_QUANTITY,
     `update "CartItem" set quantity = 9 where "cartId" = $1
      and "productId" = (select min("productId") from "CartItem" where "cartId" = $1)`,
     [201, 409],
   );
-  if (changed !== (lines[0]?.quantity === 9)) {
-    throw new Error(
-      `The customer set a quantity in cart ${CART_WITH_CHANGED_QUANTITY} to 9 during its checkout, and that was lost. The order and the cart now have ${JSON.stringify(lines)}`,
-    );
-  }
+  const lost = (lines: { quantity: number }[]): Unexpected => ({
+    unexpected: 'wrong answers',
+    what: `lost: the order and the cart have ${JSON.stringify(lines)}`,
+  });
+  answers['a quantity set to 9 in a cart during its checkout'] = isUnexpected(changed)
+    ? changed
+    : changed.changed === (changed.lines[0]?.quantity === 9)
+      ? 'kept'
+      : lost(changed.lines);
   return answers;
 }
 
-export function problemsOf(expected: Answers, actual: Answers): string[] {
-  return differences(expected, actual).map((name) => {
-    const [wanted, got] = whereTheyDiffer(expected[name], actual[name]);
-    return `${name}\n    expected: ${wanted}\n    answered: ${got}`;
+export interface Problem {
+  /** The name of the answer. */
+  readonly question: string;
+  readonly reason: 'wrong answers' | 'the tool failed';
+  readonly details: string;
+}
+
+/** Where a client's answers differ from those that are expected. */
+export function problemsOf(expected: Answers, actual: Answers): Problem[] {
+  return differences(expected, actual).map((question) => {
+    const answer = actual[question];
+    const [wanted, got] = isUnexpected(answer)
+      ? [whereTheyDiffer(expected[question], undefined)[0], answer.what]
+      : whereTheyDiffer(expected[question], answer);
+    return {
+      question,
+      reason: isUnexpected(answer) ? answer.unexpected : 'wrong answers',
+      details: `${question}\n    expected: ${wanted}\n    answered: ${got}`,
+    };
   });
+}
+
+/** Throws if the answers with which all others are compared can't be right, because nothing else would notice. */
+export function requireExpected(answers: Answers): Answers {
+  for (const [question, answer] of Object.entries(answers)) {
+    if (isUnexpected(answer)) throw new Error(`${question}: ${answer.what}`);
+  }
+  return answers;
 }

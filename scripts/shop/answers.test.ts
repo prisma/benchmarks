@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { problemsOf, withoutNewValues } from './answers.ts';
+import { askerOf, problemsOf, requireExpected, withoutNewValues } from './answers.ts';
+import { type ShopServer, ToolFailed } from './clients.ts';
 
 const order = {
   id: 7,
@@ -37,6 +38,33 @@ test('an order that was not placed now keeps its time', () => {
 
 test('a problem names the question, and shows both answers', () => {
   const [problem, ...others] = problemsOf({ a: 1, b: { x: 1 } }, { a: 1, b: { x: 2 } });
-  assert.match(problem ?? '', /^b\n {4}expected: \{"x":1\}\n {4}answered: \{"x":2\}$/);
+  assert.equal(problem?.question, 'b');
+  assert.match(problem?.details ?? '', /^b\n {4}expected: \{"x":1\}\n {4}answered: \{"x":2\}$/);
   assert.deepEqual(others, []);
+});
+
+test('a wrong status and a missing answer are problems of their question, and an error of ours is not', async () => {
+  const askWith = (ask: ShopServer['ask']) => askerOf({ url: '', pid: 0, stop() {}, ask });
+  const answerOf = async (ask: ShopServer['ask']) =>
+    (await askWith(ask)([200], 'GET', '/products/1')).body;
+
+  const answers = {
+    right: await answerOf(async () => ({ status: 200, body: 1 })),
+    refused: await answerOf(async () => ({ status: 500, body: 'no such column' })),
+    silent: await answerOf(() => Promise.reject(new ToolFailed('It did not answer'))),
+  };
+  const problems = problemsOf({ right: 1, refused: 1, silent: 1 }, answers);
+  assert.deepEqual(
+    problems.map(({ question, reason }) => [question, reason]),
+    [
+      ['refused', 'wrong answers'],
+      ['silent', 'the tool failed'],
+    ],
+  );
+  assert.match(problems[0]?.details ?? '', /status 500 instead of 200: "no such column"/);
+  assert.throws(() => requireExpected(answers), /refused: status 500/);
+  await assert.rejects(
+    answerOf(() => Promise.reject(new Error('Ours'))),
+    /Ours/,
+  );
 });

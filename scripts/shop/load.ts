@@ -5,6 +5,7 @@ import { Readable } from 'node:stream';
 import { output, root } from '../builds.ts';
 import { findEngine } from '../container.ts';
 import { run, start } from '../processes.ts';
+import { REQUEST_LIMIT_SECONDS } from './clients.ts';
 import type { Samples } from './pauses.ts';
 import type { Due, Load } from './traffic.ts';
 
@@ -64,10 +65,16 @@ export async function send(
 ): Promise<Sent> {
   const options =
     'atOnce' in load ? ['-at-once', String(load.atOnce), '-seconds', String(seconds)] : [];
+  const limit = ['-limit', String(REQUEST_LIMIT_SECONDS)];
   const timeout = (seconds + 60) * 1000;
-  const program = start('The load generator', cores, [generator, '-url', url, ...options], {
-    timeout,
-  });
+  const program = start(
+    'The load generator',
+    cores,
+    [generator, '-url', url, ...limit, ...options],
+    {
+      timeout,
+    },
+  );
   let problem: Error | undefined;
   const lines = Readable.from(linesOf(traffic));
   lines.on('error', (error) => {

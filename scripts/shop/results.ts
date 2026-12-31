@@ -62,6 +62,8 @@ export interface Measurement {
     readonly connections: number;
     readonly serverCores: number;
     readonly serverMemoryGb: number;
+    /** A request that takes longer has failed. */
+    readonly requestLimitSeconds: number;
   };
   readonly step: Step;
   /** What was sent. With `shareOfMaximum`, the rate follows from the tool's own maximum, if that is known. */
@@ -73,12 +75,16 @@ export interface Measurement {
 }
 
 export interface Missing {
-  /** If the tool failed, that is its result. If the test failed, nobody knows anything about the tool. */
+  /**
+   * `the tool failed` is a result of the tool in this step. `the test failed` says nothing about the
+   * tool, and neither does `not measured`: nothing was sent, because of what happened in an earlier step.
+   */
   readonly reason:
     | 'above 80% of the maximum'
     | 'wrong answers'
     | 'the tool failed'
-    | 'the test failed';
+    | 'the test failed'
+    | 'not measured';
   readonly details: string;
   readonly failed?: Failed;
 }
