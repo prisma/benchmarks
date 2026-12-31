@@ -4,7 +4,7 @@ import { shuffled } from '../tools.ts';
 import type { Problem } from './answers.ts';
 import { type Client, REQUEST_TIMEOUT_SECONDS, type ShopServer, ToolFailed } from './clients.ts';
 import { countsOf } from './counts.ts';
-import type { FreshDatabase, MeasuredDatabase } from './database.ts';
+import type { FreshDatabase, MeasuredDatabase, Size } from './database.ts';
 import { type LoadResult, send } from './load.ts';
 import { measureRoundTrip } from './network.ts';
 import { DELAY_THRESHOLD_MS, pausesOf } from './pauses.ts';
@@ -27,7 +27,7 @@ const POOL_EVERY_MS = 100;
  * Raise the version when the results before and after can't be compared, also when a request gets a new
  * version. Other requests or shares alone don't need it, because those are stored.
  */
-const WHOLE_TRAFFIC = { name: 'whole traffic', version: 1 };
+const WHOLE_TRAFFIC = { name: 'whole traffic', version: 2 };
 
 export function missingAfter(error: unknown): Missing {
   const details = error instanceof Error ? error.message : String(error);
@@ -89,8 +89,7 @@ export function missingForKind(error: unknown, kind: number): Missing {
 
 /** The size of the shop, and how many seconds the steps take. */
 export interface Plan {
-  readonly customers: number;
-  readonly carts: number;
+  readonly size: Size;
   readonly warmUpSeconds: number;
   readonly maximumSeconds: number;
   readonly trafficSeconds: number;
@@ -107,7 +106,7 @@ interface PlannedStep {
 }
 
 export function stepsOf(plan: Plan): PlannedStep[] {
-  const whole = { requests: REQUESTS, roundTripMs: 1 };
+  const whole = { requests: REQUESTS.filter(({ share }) => share > 0), roundTripMs: 1 };
   const alone = () =>
     shuffled(REQUESTS).map((request) => ({ requests: [request], roundTripMs: 1 }));
   const maximum = { load: AS_MANY_AS_POSSIBLE, seconds: plan.maximumSeconds };
@@ -143,7 +142,7 @@ function describe(
   { step, requests, seconds, roundTripMs }: PlannedStep,
   load: Measurement['load'],
   { tool, runtime }: Client,
-  { customers }: Plan,
+  { size: { name: shop, customers, ordersPerCustomer, products, reviewsPerProduct } }: Plan,
   database: string,
 ): [Description, ...Description[]] {
   const { name, version, build, commit, code } = tool;
@@ -151,7 +150,8 @@ function describe(
     way: { role: 'main', code } as const,
     tool: { name, version, ...(build && { build }), ...(commit && { commit }) },
     conditions: {
-      ...{ runtime, database, customers, orders: customers * 10, roundTripMs },
+      ...{ runtime, database, roundTripMs, indexes: 'those of the shop' as const },
+      shop: { name: shop, customers, ordersPerCustomer, products, reviewsPerProduct },
       ...{ connections: CONNECTIONS, serverCores: 1, serverMemoryGb: SERVER_MEMORY_GB },
       requestTimeoutSeconds: REQUEST_TIMEOUT_SECONDS,
     },
@@ -189,6 +189,11 @@ async function trackStatements(database: pg.Client, track: 'top' | 'none'): Prom
   await database.query('select pg_sleep(0.1)');
 }
 
+const usedUpError = (what: string, all: number) =>
+  new Error(
+    `The benchmark ran out of ${what}: all ${all} have been used. Raise their number in scripts/shop/measure.ts.`,
+  );
+
 interface MeasureStepsOptions {
   readonly client: Client;
   readonly shop: ShopServer;
@@ -210,21 +215,26 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
   await fresh.database.query('checkpoint');
   const readServer = cpuReaderOf(shop.pid);
   const readDatabase = cpuReaderOf(database.pid);
+  const { size } = plan;
   let carts = 0;
+  let packed = 0;
   const stock = {
-    customers: plan.customers,
+    size,
     nextCart() {
-      if (carts === plan.carts)
-        throw new Error(
-          `The benchmark ran out of carts: all ${plan.carts} have been checked out. Raise their number in scripts/shop/measure.ts.`,
-        );
+      if (carts === size.cartsToCheckOut) throw usedUpError('carts', size.cartsToCheckOut);
       return ++carts;
+    },
+    useOpenOrder() {
+      if (packed === size.openOrders) throw usedUpError('open orders', size.openOrders);
+      packed++;
     },
   };
 
   /** Sends the traffic of a step, and returns the figures of its first measurement, and all answers. */
   async function measure(planned: PlannedStep, load: Load): Promise<[Figures, LoadResult]> {
     const { step, requests, seconds, roundTripMs } = planned;
+    // Else a tool would leave the more work to its next step, the more orders it has changed in earlier ones.
+    await fresh.database.query('vacuum');
     database.network.setRoundTrip(roundTripMs);
     const withStatements = step === 'alone, little traffic';
     if (withStatements) await trackStatements(fresh.database, 'top');
@@ -485,7 +495,9 @@ export function withoutWrongFigures(
   for (const { answerName, reason, details } of [...failed, ...wrong]) {
     const found = REQUESTS.filter(({ answerNames }) => answerNames.test(answerName));
     // A problem that belongs to no request may concern them all.
-    for (const { name } of [WHOLE_TRAFFIC, ...(found.length > 0 ? found : REQUESTS)]) {
+    const concerned = found.length > 0 ? found : REQUESTS;
+    const whole = concerned.some(({ share }) => share > 0) ? [WHOLE_TRAFFIC] : [];
+    for (const { name } of [...whole, ...concerned]) {
       if (!missing.has(name)) missing.set(name, { reason, details });
     }
   }

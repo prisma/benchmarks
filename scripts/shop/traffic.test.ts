@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { quantile } from '../report.ts';
-import { REQUESTS, type RequestKind, randomOf, trafficOf } from './traffic.ts';
+import { ordersIn, type Size, YOUNG } from './database.ts';
+import { productInOpenCart, REQUESTS, type RequestKind, randomOf, trafficOf } from './traffic.ts';
 
 const requests: RequestKind[] = [3, 1].map((share, i) => ({
   name: `request ${i}`,
@@ -10,7 +11,15 @@ const requests: RequestKind[] = [3, 1].map((share, i) => ({
   answerNames: /./,
   next: () => ({ method: 'GET', path: `/${i}`, status: 200 }),
 }));
-const stock = { customers: 1000, nextCart: () => 1 };
+const size: Size = {
+  ...YOUNG,
+  customers: 1000,
+  largeCategory: 300,
+  openCarts: 5000,
+  cartsToCheckOut: 2000,
+  openOrders: 100,
+};
+const stock = { size, nextCart: () => 1, useOpenOrder() {} };
 const traffic = (seed: string) => [
   ...trafficOf(requests, { perSecond: 100 }, 1000, stock, randomOf(seed)),
 ];
@@ -41,11 +50,54 @@ test('a cart is checked out by its customer, and only once', () => {
     REQUESTS.filter(({ name }) => name === 'checkout'),
     { atOnce: 32 },
     1,
-    { customers: 1000, nextCart: () => ++carts },
+    { ...stock, nextCart: () => ++carts },
     randomOf('a'),
   );
   const [first, second] = [checkouts.next().value, checkouts.next().value];
   assert.equal(first?.request.path, '/checkout/1001');
   assert.equal(first?.request.token, 'session-000000000000000000000001');
   assert.equal(second?.request.path, '/checkout/1002');
+});
+
+test('the shares are percentages, and two requests are only measured alone', () => {
+  assert.equal(
+    REQUESTS.reduce((sum, { share }) => sum + share, 0),
+    100,
+  );
+  assert.deepEqual(
+    REQUESTS.filter(({ share }) => share === 0).map(({ name }) => name),
+    ['all orders', 'order by tracking number'],
+  );
+});
+
+test('requests ask only for what the shop has', () => {
+  for (const random of [() => 0, () => 1 - 2 ** -32]) {
+    const paths = Object.fromEntries(
+      REQUESTS.map(({ name, next }) => [name, next(stock, random).path]),
+    );
+    const idIn = (name: string) => Number(paths[name]?.match(/\d+$/)?.[0]);
+    const between = (name: string, from: number, to: number) =>
+      assert.ok(idIn(name) >= from && idIn(name) <= to, `${name}: ${paths[name]}`);
+    between('product page', 301, 300 + size.products);
+    between('category', 1, 3);
+    between('add to cart', 301, 300 + size.products);
+    between('customers with their latest orders', 1, size.customers - 50);
+    between('customers with what they spent', 1, size.customers - 50);
+    between('all orders', 21, ordersIn(size) + 1);
+    between('order by tracking number', 1, ordersIn(size) - size.openOrders);
+  }
+});
+
+test('one product in ten that is added is already in the cart, from the first request to the last', () => {
+  const adding = REQUESTS.filter(({ name }) => name === 'add to cart');
+  const all = [...trafficOf(adding, { perSecond: 100 }, 200, stock, randomOf('a'))];
+  const shareOf = (some: typeof all) =>
+    some.filter(({ request: { path, token = '' } }) => {
+      const session = Number(token.replace('session-', ''));
+      return path === `/cart/${productInOpenCart(size, session, 1)}`;
+    }).length / some.length;
+  const half = all.length / 2;
+  for (const some of [all.slice(0, half), all.slice(half)]) {
+    assert.ok(Math.abs(shareOf(some) - 0.1) < 0.02, `${shareOf(some)}`);
+  }
 });

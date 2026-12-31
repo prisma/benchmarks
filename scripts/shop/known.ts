@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 import { startApp } from '../clients.ts';
 import { quantile } from '../report.ts';
 import { allowedCores, requireOnlyRun } from '../tools.ts';
-import { CUSTOMER_COUNT } from './answers.ts';
+import { CHECK_SIZE } from './answers.ts';
 import { withMemoryLimit } from './clients.ts';
 import { countsOf, quantileOf } from './counts.ts';
 import { prepareMeasuredDatabase } from './database.ts';
@@ -46,7 +46,7 @@ async function measure(
   try {
     const readCpu = cpuReaderOf(server.pid ?? 0);
     const before = readCpu();
-    const stock = { customers: 1, nextCart: () => 1 };
+    const stock = { size: CHECK_SIZE, nextCart: () => 1, useOpenOrder() {} };
     const traffic = trafficOf([request], load, seconds, stock, randomOf('known'));
     const sent = await send(generator, [loadCore], server.url, traffic, load, seconds);
     assert.equal(sent.failedKinds.length, 0, sent.firstFailure);
@@ -111,8 +111,7 @@ test('a server that does nothing: the load generator can send more than any tool
 });
 
 test('the round trip to the database', async () => {
-  const size = { customers: CUSTOMER_COUNT, carts: CUSTOMER_COUNT };
-  const { withFreshDatabase, network } = await prepareMeasuredDatabase(size, [
+  const { withFreshDatabase, network } = await prepareMeasuredDatabase(CHECK_SIZE, [
     databaseCore,
     secondDatabaseCore,
   ]);

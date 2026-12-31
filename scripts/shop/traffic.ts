@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
+import { ordersIn, type Size } from './database.ts';
 
 /** The rows that requests may use. */
 export interface Stock {
-  readonly customers: number;
+  readonly size: Size;
   /** A cart that hasn't been checked out. Throws when none is left. */
   nextCart(): number;
+  /** Throws when no order is left to pack, so that this isn't taken for a failure of the tool. */
+  useOpenOrder(): void;
 }
 
 export interface PlannedRequest {
@@ -22,52 +25,141 @@ export interface RequestKind {
   readonly name: string;
   /** Counts up when the request comes to mean something else, because results before and after can't be compared. */
   readonly version: number;
-  /** Its part of the whole traffic, in relation to the parts of the others. */
+  /** Its part of the whole traffic in percent. With 0, it is only measured alone. */
   readonly share: number;
   /** The names of the answers in answers.ts that show whether a tool does this request right. */
   readonly answerNames: RegExp;
   next(stock: Stock, random: Random): PlannedRequest;
 }
 
-export const tokenOf = (customer: number) => `session-${String(customer).padStart(24, '0')}`;
+/** Session n belongs to customer n, or if there are more sessions than customers, they take turns. */
+export const tokenOf = (session: number) => `session-${String(session).padStart(24, '0')}`;
+
+/** As in shop/seed.sql. Orders that are still open have none. */
+export const trackingNumberOf = (order: number) => `TRACK-${String(order).padStart(10, '0')}`;
+
+/** What the seed puts on a line of the open cart of a session. All have the first line, and some have five. */
+export const productInOpenCart = (
+  { cartsToCheckOut, products, largeCategory }: Size,
+  session: number,
+  line: number,
+) => largeCategory + 1 + (((cartsToCheckOut + session) * 31 + line * 3) % products);
+
+/** How often a customer adds a product that is already in the cart. A guess: we know no figures from shops. */
+const SHARE_ADDED_AGAIN = 0.1;
 
 const upTo = (most: number, random: Random) => 1 + Math.floor(random() * most);
+const someProduct = ({ size }: Stock, random: Random) =>
+  size.largeCategory + upTo(size.products, random);
+const plannedGet = (path: string, token?: string) =>
+  ({ method: 'GET', path, status: 200, ...(token !== undefined && { token }) }) as const;
+const someToken = ({ size }: Stock, random: Random) => tokenOf(upTo(size.customers, random));
+/** Where a list of 50 customers may begin, so that it is full. */
+const someStart = ({ size }: Stock, random: Random) => upTo(size.customers - 50, random);
 
 /** The requests that are measured, and their shares of the whole traffic. To add or change one, edit only this list. */
 export const REQUESTS: readonly RequestKind[] = [
   {
     name: 'product page',
-    version: 1,
-    share: 25,
+    version: 2,
+    share: 50,
     answerNames: /^GET \/products/,
-    next: ({ customers }, random) => ({
-      method: 'GET',
-      // The seed makes a tenth as many products as customers.
-      path: `/products/${upTo(customers / 10, random)}`,
-      status: 200,
-    }),
+    next: (stock, random) => plannedGet(`/products/${someProduct(stock, random)}`),
   },
   {
-    name: 'customer list',
+    name: 'category',
     version: 1,
-    share: 10,
-    answerNames: /^GET \/customers/,
-    next: ({ customers }, random) => ({
-      method: 'GET',
-      path: `/customers?after=${upTo(customers - 50, random)}`,
-      token: tokenOf(upTo(customers, random)),
-      status: 200,
-    }),
+    share: 30,
+    answerNames: /^GET \/categories/,
+    next: (_, random) => plannedGet(`/categories/${upTo(20, random)}?page=${upTo(3, random)}`),
+  },
+  {
+    name: 'add to cart',
+    version: 1,
+    share: 6,
+    answerNames: /^POST \/cart|^stored lines of carts/,
+    next: (stock, random) => {
+      const { size } = stock;
+      const session = upTo(size.openCarts, random);
+      // On purpose and not by chance: carts fill up during a run, so a faster tool would meet more products that
+      // are already there.
+      const product =
+        random() < SHARE_ADDED_AGAIN
+          ? productInOpenCart(size, session, 1)
+          : someProduct(stock, random);
+      return {
+        method: 'POST',
+        path: `/cart/${product}`,
+        token: tokenOf(session),
+        status: 200,
+      };
+    },
+  },
+  {
+    name: 'my orders',
+    version: 1,
+    share: 6,
+    answerNames: /^GET \/orders/,
+    next: (stock, random) => plannedGet('/orders', someToken(stock, random)),
   },
   {
     name: 'checkout',
-    version: 1,
-    share: 5,
-    answerNames: /checkout|cart|^stored/,
+    version: 2,
+    share: 2,
+    answerNames: /checkout|^a cart|^stored (orders|stock|carts|counts)$/,
     next: (stock) => {
       const cart = stock.nextCart();
-      const customer = 1 + ((cart - 1) % stock.customers);
+      const customer = 1 + ((cart - 1) % stock.size.customers);
       return { method: 'POST', path: `/checkout/${cart}`, token: tokenOf(customer), status: 201 };
+    },
+  },
+  {
+    name: 'customers with their latest orders',
+    version: 2,
+    share: 2,
+    answerNames: /^GET \/customers/,
+    next: (stock, random) =>
+      plannedGet(`/customers?after=${someStart(stock, random)}`, someToken(stock, random)),
+  },
+  {
+    name: 'customers with what they spent',
+    version: 1,
+    share: 2,
+    answerNames: /^GET \/spending/,
+    next: (stock, random) =>
+      plannedGet(`/spending?after=${someStart(stock, random)}`, someToken(stock, random)),
+  },
+  {
+    name: 'next order to pack',
+    version: 1,
+    share: 2,
+    answerNames: /^POST \/packing|^the stored orders with the status 'packing'/,
+    next: (stock, random) => {
+      stock.useOpenOrder();
+      return { method: 'POST', path: '/packing', token: someToken(stock, random), status: 200 };
+    },
+  },
+  {
+    name: 'all orders',
+    version: 1,
+    share: 0,
+    answerNames: /^GET \/all-orders/,
+    next: (stock, random) => {
+      const before = ordersIn(stock.size) + 1 - 20 * upTo(50, random);
+      return plannedGet(`/all-orders?before=${before}`, someToken(stock, random));
+    },
+  },
+  {
+    name: 'order by tracking number',
+    version: 1,
+    share: 0,
+    answerNames: /^GET \/tracking/,
+    next: (stock, random) => {
+      const sent = ordersIn(stock.size) - stock.size.openOrders;
+      return plannedGet(
+        `/tracking/${trackingNumberOf(upTo(sent, random))}`,
+        someToken(stock, random),
+      );
     },
   },
 ];

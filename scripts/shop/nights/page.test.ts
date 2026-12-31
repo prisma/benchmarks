@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { Client } from '../clients.ts';
+import { YOUNG } from '../database.ts';
 import type { Measurement, Missing, Run } from '../results.ts';
 import { writeRun } from '../results.ts';
 import { measurementsWithoutFigures } from '../steps.ts';
@@ -11,8 +12,8 @@ import { readNight } from './night.ts';
 import { isComplete, page, problemsOf, problemToday } from './page.ts';
 
 const plan = {
-  ...{ customers: 5000, carts: 1, warmUpSeconds: 1 },
-  ...{ maximumSeconds: 1, trafficSeconds: 1, aloneSeconds: 1 },
+  size: { ...YOUNG, openCarts: 1, cartsToCheckOut: 1, openOrders: 1 },
+  ...{ warmUpSeconds: 1, maximumSeconds: 1, trafficSeconds: 1, aloneSeconds: 1 },
 };
 const clients: Client[] = ['latest', 'dev'].map((build) => ({
   name: `Prisma ${build} on Node 1`,
