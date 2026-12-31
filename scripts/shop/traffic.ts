@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 
-/** What one run of a client has to draw from. */
+/** The rows that requests may use. */
 export interface Stock {
   readonly customers: number;
   /** A cart that hasn't been checked out. Throws when none is left. */
   nextCart(): number;
 }
 
-export interface Question {
+export interface PlannedRequest {
   readonly method: 'GET' | 'POST';
   readonly path: string;
   readonly token?: string;
@@ -18,29 +18,29 @@ export interface Question {
 /** From 0 up to 1, as `Math.random`. */
 export type Random = () => number;
 
-export interface ShopRequest {
+export interface RequestKind {
   readonly name: string;
   /** Counts up when the request comes to mean something else, because results before and after can't be compared. */
   readonly version: number;
   /** Its part of the whole traffic, in relation to the parts of the others. */
   readonly share: number;
   /** The names of the answers in answers.ts that show whether a tool does this request right. */
-  readonly answers: RegExp;
-  question(stock: Stock, random: Random): Question;
+  readonly answerNames: RegExp;
+  next(stock: Stock, random: Random): PlannedRequest;
 }
 
 export const tokenOf = (customer: number) => `session-${String(customer).padStart(24, '0')}`;
 
 const upTo = (most: number, random: Random) => 1 + Math.floor(random() * most);
 
-/** The requests that are measured, and their shares of the whole traffic. Nothing else depends on which they are. */
-export const REQUESTS: readonly ShopRequest[] = [
+/** The requests that are measured, and their shares of the whole traffic. To add or change one, edit only this list. */
+export const REQUESTS: readonly RequestKind[] = [
   {
     name: 'product page',
     version: 1,
     share: 25,
-    answers: /^GET \/products/,
-    question: ({ customers }, random) => ({
+    answerNames: /^GET \/products/,
+    next: ({ customers }, random) => ({
       method: 'GET',
       // The seed makes a tenth as many products as customers.
       path: `/products/${upTo(customers / 10, random)}`,
@@ -51,8 +51,8 @@ export const REQUESTS: readonly ShopRequest[] = [
     name: 'customer list',
     version: 1,
     share: 10,
-    answers: /^GET \/customers/,
-    question: ({ customers }, random) => ({
+    answerNames: /^GET \/customers/,
+    next: ({ customers }, random) => ({
       method: 'GET',
       path: `/customers?after=${upTo(customers - 50, random)}`,
       token: tokenOf(upTo(customers, random)),
@@ -63,8 +63,8 @@ export const REQUESTS: readonly ShopRequest[] = [
     name: 'checkout',
     version: 1,
     share: 5,
-    answers: /checkout|cart|^stored/,
-    question: (stock) => {
+    answerNames: /checkout|cart|^stored/,
+    next: (stock) => {
       const cart = stock.nextCart();
       const customer = 1 + ((cart - 1) % stock.customers);
       return { method: 'POST', path: `/checkout/${cart}`, token: tokenOf(customer), status: 201 };
@@ -90,22 +90,22 @@ export type Load =
   /** So many are always under way. */
   | { readonly atOnce: number };
 
-export interface Due {
+export interface DueRequest {
   /** In µs from the start. */
   readonly due: number;
   /** Its number in the list of requests. */
   readonly kind: number;
-  readonly question: Question;
+  readonly request: PlannedRequest;
 }
 
 /** Random requests by their shares: those that are due in the given seconds, or without end if some are always under way. */
 export function* trafficOf(
-  requests: readonly ShopRequest[],
+  requests: readonly RequestKind[],
   load: Load,
   seconds: number,
   stock: Stock,
   random: Random,
-): Generator<Due> {
+): Generator<DueRequest> {
   const total = requests.reduce((sum, { share }) => sum + share, 0);
   let due = 0;
   for (;;) {
@@ -121,7 +121,7 @@ export function* trafficOf(
     });
     // Rounding may leave the last position unfound.
     const kind = found < 0 ? requests.length - 1 : found;
-    const request = requests[kind] as ShopRequest;
-    yield { due: Math.round(due), kind, question: request.question(stock, random) };
+    const { next } = requests[kind] as RequestKind;
+    yield { due: Math.round(due), kind, request: next(stock, random) };
   }
 }

@@ -39,9 +39,9 @@ type output struct {
 	Sent []int64 `json:"sent"`
 	End  []int64 `json:"end"`
 	// The kinds of the requests that failed. They have no times above.
-	Failed       []int   `json:"failed"`
+	FailedKinds  []int   `json:"failedKinds"`
 	FirstFailure string  `json:"firstFailure"`
-	CpuMs        float64 `json:"cpuMs"`
+	CpuMs        float64 `json:"generatorCpuMs"`
 }
 
 func check(err error) {
@@ -77,10 +77,10 @@ func main() {
 	url := flag.String("url", "", "the server")
 	atOnce := flag.Int("at-once", 0, "how many requests are always under way, or 0 to send each when it is due")
 	seconds := flag.Float64("seconds", 0, "with -at-once, for how long")
-	limit := flag.Float64("limit", 0, "the seconds after which a request has failed")
+	timeout := flag.Float64("timeout", 0, "the seconds after which a request has failed")
 	flag.Parse()
 
-	// Few, because those that were read and not sent are lost.
+	// Few, because those that are still in here at the end are never sent, and each checkout has used up a cart.
 	requests := make(chan request, 2000)
 	ready := make(chan bool)
 	go func() {
@@ -100,12 +100,12 @@ func main() {
 	}()
 
 	// Closes an idle connection before Node does, after 5 s, or Bun, after 10 s.
-	client := &http.Client{Timeout: time.Duration(*limit * float64(time.Second)), Transport: &http.Transport{
+	client := &http.Client{Timeout: time.Duration(*timeout * float64(time.Second)), Transport: &http.Transport{
 		MaxIdleConnsPerHost: 4096, DisableCompression: true, IdleConnTimeout: 4 * time.Second}}
 	var lock sync.Mutex
 	// The memory is there from the start, because copying a list that grows would hold up the requests.
 	const many = 1 << 21
-	out := output{Failed: []int{}, Kind: make([]int, 0, many), Due: make([]int64, 0, many), Sent: make([]int64, 0, many), End: make([]int64, 0, many)}
+	out := output{FailedKinds: []int{}, Kind: make([]int, 0, many), Due: make([]int64, 0, many), Sent: make([]int64, 0, many), End: make([]int64, 0, many)}
 
 	<-ready
 	start := time.Now()
@@ -121,7 +121,7 @@ func main() {
 		lock.Lock()
 		defer lock.Unlock()
 		if err != nil {
-			if out.Failed = append(out.Failed, r.kind); len(out.Failed) == 1 {
+			if out.FailedKinds = append(out.FailedKinds, r.kind); len(out.FailedKinds) == 1 {
 				out.FirstFailure = fmt.Sprintf("%s %s: %v", r.method, r.path, err)
 			}
 			return false
@@ -151,7 +151,7 @@ func main() {
 			})
 		}
 	} else {
-		// With the one that Go takes on a single core, a request would have to wait until this loop sleeps.
+		// On a single core, Go runs one goroutine at a time. A request would have to wait until this loop sleeps.
 		runtime.GOMAXPROCS(4)
 		runtime.LockOSThread()
 		const setTimerSlack = 29 // PR_SET_TIMERSLACK: the kernel may otherwise wake this thread 50 µs late.

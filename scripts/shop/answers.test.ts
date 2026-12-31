@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { askerOf, problemsOf, requireExpected, withoutNewValues } from './answers.ts';
+import { askerOf, problemsOf, requireNoneUnexpected, withoutNewValues } from './answers.ts';
 import { type ShopServer, ToolFailed } from './clients.ts';
 
 const order = {
@@ -38,7 +38,7 @@ test('an order that was not placed now keeps its time', () => {
 
 test('a problem names the question, and shows both answers', () => {
   const [problem, ...others] = problemsOf({ a: 1, b: { x: 1 } }, { a: 1, b: { x: 2 } });
-  assert.equal(problem?.question, 'b');
+  assert.equal(problem?.answerName, 'b');
   assert.match(problem?.details ?? '', /^b\n {4}expected: \{"x":1\}\n {4}answered: \{"x":2\}$/);
   assert.deepEqual(others, []);
 });
@@ -55,14 +55,14 @@ test('a wrong status and a missing answer are problems of their question, and an
   };
   const problems = problemsOf({ right: 1, refused: 1, silent: 1 }, answers);
   assert.deepEqual(
-    problems.map(({ question, reason }) => [question, reason]),
+    problems.map(({ answerName, reason }) => [answerName, reason]),
     [
       ['refused', 'wrong answers'],
       ['silent', 'the tool failed'],
     ],
   );
   assert.match(problems[0]?.details ?? '', /status 500 instead of 200: "no such column"/);
-  assert.throws(() => requireExpected(answers), /refused: status 500/);
+  assert.throws(() => requireNoneUnexpected(answers), /refused: status 500/);
   await assert.rejects(
     answerOf(() => Promise.reject(new Error('Ours'))),
     /Ours/,

@@ -27,7 +27,7 @@ export const prepareDatabase = (size: Size): Promise<WithFreshDatabase> =>
   fill(startPostgres(), size);
 
 /** How PostgreSQL runs while it is measured. The results name these settings. */
-export const MEASURED_SETTINGS = {
+export const POSTGRES_SETTINGS = {
   shared_buffers: '1GB',
   max_wal_size: '2GB',
   checkpoint_timeout: '1h',
@@ -44,15 +44,15 @@ export interface MeasuredDatabase {
   readonly pid: number;
 }
 
-/** The same, with the files in memory, on the given cores, and on a network that can be delayed. */
+/** Like `prepareDatabase`, but for measuring: with the files in memory, on the given cores, and on a network that can be delayed. */
 export async function prepareMeasuredDatabase(
   size: Size,
   cores: number[],
 ): Promise<MeasuredDatabase> {
-  const settings = Object.entries(MEASURED_SETTINGS).flatMap((each) => ['-c', each.join('=')]);
+  const settings = Object.entries(POSTGRES_SETTINGS).flatMap((each) => ['-c', each.join('=')]);
   const url = new URL(
     startPostgres({
-      options: ['--tmpfs', '/var/lib/postgresql:rw,size=4g', '--entrypoint', 'taskset'],
+      runOptions: ['--tmpfs', '/var/lib/postgresql:rw,size=4g', '--entrypoint', 'taskset'],
       command: ['--cpu-list', cores.join(), 'docker-entrypoint.sh', 'postgres', ...settings],
     }),
   );

@@ -1,14 +1,21 @@
 import { quantile } from '../report.ts';
 import { type Counts, quantileOf, sizeOf } from './counts.ts';
-import { DATABASE_CORES, type Figures, type Measurement, type Run } from './results.ts';
+import { DELAY_THRESHOLD_MS } from './pauses.ts';
+import {
+  DATABASE_CORES,
+  type Figures,
+  type Measurement,
+  type Missing,
+  type Run,
+} from './results.ts';
 
 const toolOf = ({ tool, conditions }: Measurement) =>
   `${tool.name} (${tool.version}), ${conditions.runtime.split(' ')[0]}`;
 
-function loadOf({ load, conditions, step }: Measurement): string {
+function loadLabel({ load, conditions, step }: Measurement): string {
   if ('shareOfMaximum' in load) return `${load.shareOfMaximum * 100}% of its maximum`;
   if ('perSecond' in load) return `${load.perSecond} per second`;
-  return `${step.startsWith('warm-up') ? 'warm-up' : 'maximum'}, ${conditions.roundTripMs} ms`;
+  return `${step.startsWith('warm-up') ? 'warm-up' : 'maximum'}, ${conditions.roundTripMs} ms to the database`;
 }
 
 const digits = (value: number) => (value < 10 ? value.toFixed(2) : value.toFixed(0));
@@ -22,22 +29,32 @@ const medianAndP95Of = (times: Counts) =>
  * What limited the throughput. In this order, because with 32 requests under way some nearly always wait
  * for a connection, also when the server or the database is what is slow.
  */
-export function limitOf(machine: Figures['machine']): string {
+export function bottleneckOf(machine: Figures['machine']): string {
   if (machine === undefined) return 'not known';
-  const { serverCores, databaseCores, connections } = machine;
-  if (serverCores >= 0.95) return 'app';
-  if (databaseCores >= 0.85 * DATABASE_CORES) return 'database';
-  if (connections && connections.allInUse >= 0.9 * connections.asked) return 'connections';
+  const { busyCores, connections } = machine;
+  if (busyCores.server >= 0.95) return 'app';
+  if (busyCores.database >= 0.85 * DATABASE_CORES) return 'database';
+  if (connections && connections.timesAllInUse >= 0.9 * connections.timesAsked)
+    return 'connections';
   return 'not known';
 }
 
 /** From when on, the load generator's own delay is a part of the response time that a reader should know. */
 const LATE_MS = 5;
-const lateOf = ({ sentLate }: Figures) =>
-  sentLate && quantileOf(sentLate, 0.95) > LATE_MS ? ' (sent late)' : '';
+const lateNote = ({ sendDelays }: Figures) =>
+  sendDelays && quantileOf(sendDelays, 0.95) > LATE_MS ? ' (sent late)' : '';
 
-const failedOf = ({ failed }: Figures) =>
-  failed ? ` (${((100 * failed.requests) / failed.of).toFixed(2)}% failed)` : '';
+const failedNote = ({ failedRequests: some }: Figures) =>
+  some ? ` (${((100 * some.failed) / some.sent).toFixed(2)}% failed)` : '';
+
+/** What stands in a table where the figure would be. */
+const NO_FIGURES: Record<Missing['reason'], string> = {
+  'above 80% of the maximum': 'not measured: above 80% of its maximum',
+  'wrong answers': 'wrong answers',
+  'the tool failed': 'the tool failed',
+  'the test failed': 'the benchmark itself failed',
+  'not measured': 'not measured',
+};
 
 /** A row for each task and load, and a column for each tool on each runtime. */
 function table(
@@ -52,15 +69,16 @@ function table(
   const tools = [...new Set(run.measurements.map(toolOf))].sort();
   const rows = Map.groupBy(
     some,
-    (each) => `${each.task.name}, ${each.step.startsWith('alone') ? 'alone, ' : ''}${loadOf(each)}`,
+    (each) =>
+      `${each.task.name}, ${each.step.startsWith('alone') ? 'alone, ' : ''}${loadLabel(each)}`,
   );
   const cells = [...rows].map(([name, each]) => [
     name,
     ...tools.map((tool) => {
       const found = each.find((one) => toolOf(one) === tool);
       if (found?.figures)
-        return `${show(found.figures, found.seconds) ?? ''}${failedOf(found.figures)}${lateOf(found.figures)}`;
-      return found?.missing?.reason ?? '';
+        return `${show(found.figures, found.seconds) ?? ''}${failedNote(found.figures)}${lateNote(found.figures)}`;
+      return found?.missing ? NO_FIGURES[found.missing.reason] : '';
     }),
   ]);
   const lines = [['', ...tools], ['---', ...tools.map(() => '---:')], ...cells];
@@ -68,6 +86,7 @@ function table(
 }
 
 export function tablesOf(run: Run): string {
+  const isLate = run.measurements.some(({ figures }) => figures && lateNote(figures) !== '');
   const isWhole = ({ step, task }: Measurement) => task.shares !== undefined && step !== 'warm-up';
   const isAlone = ({ step }: Measurement) => step.startsWith('alone');
   const isMaximum = ({ step }: Measurement) => step.endsWith('maximum');
@@ -85,16 +104,16 @@ export function tablesOf(run: Run): string {
       'Maximum throughput: answers per second, and what limited it',
       run,
       (each) => isMaximum(each) && (isWhole(each) || isAlone(each)),
-      ({ perSecond, machine }) => `${perSecond.toFixed(0)}, ${limitOf(machine)}`,
+      ({ perSecond, machine }) => `${perSecond.toFixed(0)}, ${bottleneckOf(machine)}`,
     ),
     table(
       'CPU time of the server in ms for each request',
       run,
       (each) => isAlone(each) || (isWhole(each) && isMaximum(each)),
-      ({ cpuMs }) => cpuMs?.toFixed(2),
+      ({ cpuMsPerRequest }) => cpuMsPerRequest?.toFixed(2),
     ),
     table(
-      'Pauses per minute, and their median length in ms',
+      `Pauses per minute, and their median length in ms. A pause is a period in which answers took over ${DELAY_THRESHOLD_MS} ms longer than the median of the same request`,
       run,
       isWhole,
       ({ pauses }, seconds) => {
@@ -104,5 +123,10 @@ export function tablesOf(run: Run): string {
         return `${((lengths.length * 60) / seconds).toFixed(1)}${length}`;
       },
     ),
+    ...(isLate
+      ? [
+          `"Sent late" means that the load generator sent at least 5% of these requests over ${LATE_MS} ms after they were due. The response times include that.`,
+        ]
+      : []),
   ].join('\n\n');
 }

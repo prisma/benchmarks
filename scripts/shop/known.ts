@@ -10,13 +10,13 @@ import { startApp } from '../clients.ts';
 import { quantile } from '../report.ts';
 import { allowedCores, requireOnlyRun } from '../tools.ts';
 import { CUSTOMER_COUNT } from './answers.ts';
-import { inGroupOf } from './clients.ts';
+import { withMemoryLimit } from './clients.ts';
 import { countsOf, quantileOf } from './counts.ts';
 import { prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator, send } from './load.ts';
 import { measureRoundTrip } from './network.ts';
 import { pausesOf } from './pauses.ts';
-import { type Load, randomOf, type ShopRequest, trafficOf } from './traffic.ts';
+import { type Load, type RequestKind, randomOf, trafficOf } from './traffic.ts';
 import { cpuReaderOf } from './usage.ts';
 
 const [serverCore = 0, databaseCore = 1, secondDatabaseCore = 2, loadCore = 3] = allowedCores;
@@ -25,12 +25,12 @@ const generator = await prepareLoadGenerator();
 // The connection to PostgreSQL would keep this process alive.
 after(() => setImmediate(() => process.exit()));
 
-const request: ShopRequest = {
+const request: RequestKind = {
   name: 'known',
   version: 1,
   share: 1,
-  answers: /./,
-  question: () => ({ method: 'GET', path: '/', status: 200 }),
+  answerNames: /./,
+  next: () => ({ method: 'GET', path: '/', status: 200 }),
 };
 
 async function measure(
@@ -41,7 +41,7 @@ async function measure(
   const { delay = 0, cpu = 0, stop = 0, every = 0 } = planted;
   const app = join(import.meta.dirname, 'known-server.ts');
   const values = [delay, cpu, stop, every].map(String);
-  const command = [...inGroupOf(2), process.execPath, app, ...values];
+  const command = [...withMemoryLimit(2), process.execPath, app, ...values];
   const server = await startApp('The known server', [serverCore], command);
   try {
     const readCpu = cpuReaderOf(server.pid ?? 0);
@@ -49,7 +49,7 @@ async function measure(
     const stock = { customers: 1, nextCart: () => 1 };
     const traffic = trafficOf([request], load, seconds, stock, randomOf('known'));
     const sent = await send(generator, [loadCore], server.url, traffic, load, seconds);
-    assert.equal(sent.failed.length, 0, sent.firstFailure);
+    assert.equal(sent.failedKinds.length, 0, sent.firstFailure);
     const times = countsOf(sent.end.map((end, i) => end - (sent.due[i] ?? 0)));
     const late = countsOf(sent.sent.map((at, i) => at - (sent.due[i] ?? 0)));
     return {
@@ -74,14 +74,14 @@ test('a server that takes 20 ms to answer', async () => {
   const { median, perSecond, late } = await measure({ delay: 20 }, { perSecond: 200 }, 10);
   isBetween(median, 20, 22, 'median');
   isBetween(perSecond, 185, 215, 'requests per second');
-  // Of the slowest, a busy machine decides, on which any program wakes up late.
+  // Only the median, because on a busy machine any program sometimes wakes up late.
   isBetween(late, 0, 0.2, 'half of the requests were sent late by at most');
 });
 
 test('a server that stands still for 300 of every 2000 ms', async () => {
   const { median, p95, pauses } = await measure({ stop: 300, every: 2000 }, { perSecond: 200 }, 20);
-  // 15% of the requests come during a stop and wait up to 300 ms. The slowest 5% are a third of them, so
-  // the p95 is two thirds of the stop. A generator that waits would show about 1 ms.
+  // 15% of the requests come during a stop and wait for up to 300 ms, a third of them, 5% of all, for over
+  // 200 ms. So the p95 is 200 ms. A generator that sent nothing while it waits for an answer would show 1 ms.
   isBetween(median, 0, 3, 'median');
   isBetween(p95, 170, 230, 'p95');
   isBetween(pauses.length, 9, 11, 'pauses');

@@ -1,7 +1,7 @@
 import { quantile } from '../report.ts';
 
 /** An answer is delayed if it took this much longer than the median of the same request in the same step. */
-export const DELAYED_BY_MS = 30;
+export const DELAY_THRESHOLD_MS = 30;
 
 /** What the load generator noted: for each answer, the kind of request, and µs from the start of the step. */
 export interface Samples {
@@ -16,7 +16,7 @@ export interface Pause {
   readonly startMs: number;
   /** Until the last delayed answer came. */
   readonly lengthMs: number;
-  readonly answers: number;
+  readonly delayedAnswers: number;
 }
 
 export function pausesOf({ kind, due, end }: Samples): Pause[] {
@@ -31,7 +31,9 @@ export function pausesOf({ kind, due, end }: Samples): Pause[] {
     ]),
   );
   const delayed = all
-    .filter((each) => each.end - each.due > (medians.get(each.kind) ?? 0) + DELAYED_BY_MS * 1000)
+    .filter(
+      (each) => each.end - each.due > (medians.get(each.kind) ?? 0) + DELAY_THRESHOLD_MS * 1000,
+    )
     .sort((a, b) => a.due - b.due);
 
   const pauses: { start: number; end: number; answers: number }[] = [];
@@ -47,6 +49,6 @@ export function pausesOf({ kind, due, end }: Samples): Pause[] {
   return pauses.map((pause) => ({
     startMs: pause.start / 1000,
     lengthMs: (pause.end - pause.start) / 1000,
-    answers: pause.answers,
+    delayedAnswers: pause.answers,
   }));
 }

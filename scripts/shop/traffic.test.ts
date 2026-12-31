@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { quantile } from '../report.ts';
-import { REQUESTS, randomOf, type ShopRequest, trafficOf } from './traffic.ts';
+import { REQUESTS, type RequestKind, randomOf, trafficOf } from './traffic.ts';
 
-const requests: ShopRequest[] = [3, 1].map((share, i) => ({
+const requests: RequestKind[] = [3, 1].map((share, i) => ({
   name: `request ${i}`,
   version: 1,
   share,
-  answers: /./,
-  question: () => ({ method: 'GET', path: `/${i}`, status: 200 }),
+  answerNames: /./,
+  next: () => ({ method: 'GET', path: `/${i}`, status: 200 }),
 }));
 const stock = { customers: 1000, nextCart: () => 1 };
 const traffic = (seed: string) => [
@@ -45,7 +45,7 @@ test('a cart is checked out by its customer, and only once', () => {
     randomOf('a'),
   );
   const [first, second] = [checkouts.next().value, checkouts.next().value];
-  assert.equal(first?.question.path, '/checkout/1001');
-  assert.equal(first?.question.token, 'session-000000000000000000000001');
-  assert.equal(second?.question.path, '/checkout/1002');
+  assert.equal(first?.request.path, '/checkout/1001');
+  assert.equal(first?.request.token, 'session-000000000000000000000001');
+  assert.equal(second?.request.path, '/checkout/1002');
 });

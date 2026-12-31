@@ -5,9 +5,9 @@ import { Readable } from 'node:stream';
 import { output, root } from '../builds.ts';
 import { findEngine } from '../container.ts';
 import { run, start } from '../processes.ts';
-import { REQUEST_LIMIT_SECONDS } from './clients.ts';
+import { REQUEST_TIMEOUT_SECONDS } from './clients.ts';
 import type { Samples } from './pauses.ts';
-import type { Due, Load } from './traffic.ts';
+import type { DueRequest, Load } from './traffic.ts';
 
 const GO =
   'docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa';
@@ -30,21 +30,21 @@ export async function prepareLoadGenerator(): Promise<string> {
   return path;
 }
 
-export interface Sent extends Samples {
+export interface LoadResult extends Samples {
   /** Unix time in ms. */
   readonly start: number;
   readonly sent: number[];
   /** The kind of each request that failed. */
-  readonly failed: number[];
+  readonly failedKinds: number[];
   readonly firstFailure: string;
-  readonly cpuMs: number;
+  readonly generatorCpuMs: number;
 }
 
-function* linesOf(traffic: Iterable<Due>): Generator<string> {
+function* linesOf(traffic: Iterable<DueRequest>): Generator<string> {
   let lines = '';
   let count = 0;
-  for (const { due, kind, question } of traffic) {
-    const { status, method, path, token = '' } = question;
+  for (const { due, kind, request } of traffic) {
+    const { status, method, path, token = '' } = request;
     lines += `${[due, kind, status, method, path, token].join('\t')}\n`;
     if (++count % 100 === 0) {
       yield lines;
@@ -54,23 +54,22 @@ function* linesOf(traffic: Iterable<Due>): Generator<string> {
   yield lines;
 }
 
-/** Sends the traffic to a server, and returns when each answer came. */
 export async function send(
   generator: string,
   cores: number[],
   url: string,
-  traffic: Iterable<Due>,
+  traffic: Iterable<DueRequest>,
   load: Load,
   seconds: number,
-): Promise<Sent> {
+): Promise<LoadResult> {
   const options =
     'atOnce' in load ? ['-at-once', String(load.atOnce), '-seconds', String(seconds)] : [];
-  const limit = ['-limit', String(REQUEST_LIMIT_SECONDS)];
+  const requestTimeout = ['-timeout', String(REQUEST_TIMEOUT_SECONDS)];
   const timeout = (seconds + 60) * 1000;
   const program = start(
     'The load generator',
     cores,
-    [generator, '-url', url, ...limit, ...options],
+    [generator, '-url', url, ...requestTimeout, ...options],
     {
       timeout,
     },
@@ -81,7 +80,7 @@ export async function send(
     problem = error;
     program.stop();
   });
-  // With a number of requests always under way, the generator ends before the traffic does.
+  // No failure: if some requests are always under way, the traffic is endless, and the generator ends before it.
   program.stdin.on('error', () => lines.destroy());
   lines.pipe(program.stdin);
   const chunks: Buffer[] = [];

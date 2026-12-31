@@ -4,19 +4,19 @@ import type { Counts } from './counts.ts';
 import type { Pause } from './pauses.ts';
 import type { Load } from './traffic.ts';
 
-/** Counts up when the form changes so that `readRun` can't read older files any more. */
-const FORM = 1;
+/** The version of the file's format. Raise it when `readRun` can no longer read older files. */
+const FORMAT = 1;
 
 /** The cores that PostgreSQL has to itself. */
 export const DATABASE_CORES = 2;
 
 /** One run, as it is stored in a file: what holds for all of it, and what was measured. */
 export interface Run {
-  readonly form: typeof FORM;
+  readonly format: typeof FORMAT;
   readonly id: string;
   readonly start: string;
-  /** The commit of this repository. */
-  readonly benchmark: string;
+  /** Of this repository. */
+  readonly benchmarkCommit: string;
   readonly machine: {
     readonly processor: string;
     readonly cores: number;
@@ -25,7 +25,7 @@ export interface Run {
   };
   readonly databaseSettings: Readonly<Record<string, string>>;
   /** The names of tools and runtimes, in the random order in which they were measured. */
-  readonly order: string[];
+  readonly clientOrder: string[];
   /** All packages of each tool, by its name and version. */
   readonly packages: Record<string, string[]>;
   readonly measurements: Measurement[];
@@ -63,7 +63,7 @@ export interface Measurement {
     readonly serverCores: number;
     readonly serverMemoryGb: number;
     /** A request that takes longer has failed. */
-    readonly requestLimitSeconds: number;
+    readonly requestTimeoutSeconds: number;
   };
   readonly step: Step;
   /** What was sent. With `shareOfMaximum`, the rate follows from the tool's own maximum, if that is known. */
@@ -86,15 +86,15 @@ export interface Missing {
     | 'the test failed'
     | 'not measured';
   readonly details: string;
-  readonly failed?: Failed;
+  readonly failedRequests?: FailedRequests;
 }
 
-export interface Failed {
-  readonly requests: number;
-  /** Of so many that were sent. */
-  readonly of: number;
-  /** What happened to the first of the step. */
-  readonly why: string;
+export interface FailedRequests {
+  readonly failed: number;
+  /** All that were sent, those that failed included. */
+  readonly sent: number;
+  /** The error of the first request that failed in this step, whatever kind of request it was. */
+  readonly firstFailure: string;
 }
 
 /** Each step has only the figures that it can measure. */
@@ -102,61 +102,68 @@ export interface Figures {
   /** Answers per second. At the maximum, this is the throughput. */
   readonly perSecond: number;
   /** Requests that failed, if any did. They don't count in the other figures. */
-  readonly failed?: Failed;
+  readonly failedRequests?: FailedRequests;
   /** The times from when a request was due until its answer was complete. */
   readonly responseTimes?: Counts;
-  /** How long after they were due the requests were sent. */
-  readonly sentLate?: Counts;
-  readonly pauses?: { readonly delayedByMs: number; readonly each: Pause[] };
+  /** How long after they were due the load generator sent the requests. The response times include it. */
+  readonly sendDelays?: Counts;
+  readonly pauses?: { readonly delayThresholdMs: number; readonly each: Pause[] };
   /** CPU time of the server for each request, garbage collection included. */
-  readonly cpuMs?: number;
-  /** The same in the course of the step: until each second. */
-  readonly cpuCourse?: { readonly second: number; readonly cpuMs: number }[];
-  /** The time for each request that PostgreSQL reports for planning and running its statements. */
-  readonly databaseMs?: number;
+  readonly cpuMsPerRequest?: number;
+  /** The same for each interval of the step. `second` is when the interval ended. */
+  readonly cpuOverTime?: { readonly second: number; readonly cpuMsPerRequest: number }[];
+  /** The time that PostgreSQL reports for planning and running its statements. */
+  readonly databaseMsPerRequest?: number;
   readonly highestMemoryMb?: number;
   readonly machine?: {
-    /** How many cores were busy on average with the server, PostgreSQL, and what sends the requests. */
-    readonly serverCores: number;
-    readonly databaseCores: number;
-    readonly senderCores: number;
+    /** How many cores were busy on average. The load generator counts together with what feeds it. */
+    readonly busyCores: {
+      readonly server: number;
+      readonly database: number;
+      readonly loadGenerator: number;
+    };
     /**
      * How many cores on average the host of a virtual machine took away while it had work for them. It may
      * explain a bad night later. Nothing is decided by it.
      */
     readonly stolenCores: number;
     /**
-     * At the maximum: how often the server was asked for the state of its connections, how many were in use
-     * on average, how often all were, and how often a call waited for one. With little traffic, asking
-     * would add too much to what is measured.
+     * What the server said about its connections to the database, each time it was asked. It is asked only
+     * at the maximum, because with little traffic the asking would add too much to what is measured.
      */
     readonly connections?: {
-      readonly inUse: number;
-      readonly asked: number;
-      readonly allInUse: number;
-      readonly waiting: number;
+      readonly timesAsked: number;
+      readonly averageInUse: number;
+      readonly timesAllInUse: number;
+      /** How often at least one call waited for a connection. */
+      readonly timesWaitedFor: number;
     };
     /** The time of the smallest query, before and after the step. */
-    readonly roundTripMs: [before: number, after: number];
+    readonly measuredRoundTripMs: [before: number, after: number];
   };
 }
 
-export function writeRun(file: string, run: Omit<Run, 'form'>): void {
+export function writeRun(file: string, run: Omit<Run, 'format'>): void {
   mkdirSync(dirname(file), { recursive: true });
   const { measurements, ...about } = run;
   const lines = measurements.map((each) => JSON.stringify(each)).join(',\n');
-  const head = JSON.stringify({ form: FORM, ...about }, null, 2).slice(0, -2);
+  const head = JSON.stringify({ format: FORMAT, ...about }, null, 2).slice(0, -2);
   writeFileSync(file, `${head},\n  "measurements": [\n${lines}\n]}\n`);
 }
 
 export function readRun(file: string): Run {
   const run: Run = JSON.parse(readFileSync(file, 'utf8'));
-  if (run.form !== FORM) {
-    throw new Error(`${file} has the form ${run.form}, and this command reads form ${FORM}.`);
+  if (run.format === undefined) throw new Error(`${file} is not a results file of the shop.`);
+  if (run.format !== FORMAT) {
+    throw new Error(
+      `${file} has format ${run.format}, and this version of the benchmark reads format ${FORMAT}. The commit ${run.benchmarkCommit} wrote it and can show it.`,
+    );
   }
   for (const { figures, missing, step, task } of run.measurements) {
     if ((figures === undefined) === (missing === undefined)) {
-      throw new Error(`${file}: ${task.name}, ${step}, needs either figures or a reason for none.`);
+      throw new Error(
+        `${file} is not valid: "${task.name}" in the step "${step}" must have either figures or a reason why they are missing.`,
+      );
     }
   }
   return run;

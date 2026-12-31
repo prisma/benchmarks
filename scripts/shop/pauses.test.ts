@@ -30,8 +30,8 @@ test('two stops are two pauses, with their start, their length and the answers t
       ]),
     ),
     [
-      { startMs: 2000, lengthMs: 150, answers: 14 },
-      { startMs: 5000, lengthMs: 350, answers: 54 },
+      { startMs: 2000, lengthMs: 150, delayedAnswers: 14 },
+      { startMs: 5000, lengthMs: 350, delayedAnswers: 54 },
     ],
   );
 });

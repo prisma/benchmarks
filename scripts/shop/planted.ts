@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { requireNode, requireOnlyRun } from '../tools.ts';
-import { answersOf, CUSTOMER_COUNT, problemsOf, requireExpected } from './answers.ts';
+import { answersOf, CUSTOMER_COUNT, problemsOf, requireNoneUnexpected } from './answers.ts';
 import { type Client, prepareClients, startShop } from './clients.ts';
 import { prepareDatabase } from './database.ts';
 
@@ -59,14 +59,14 @@ const answersWith = (client: Client, sql: string) =>
 
 const [reference] = clients;
 assert(reference);
-const expected = requireExpected(await answersWith(reference, ''));
+const expected = requireNoneUnexpected(await answersWith(reference, ''));
 
 for (const client of clients) {
   for (const { what, sql, expectedProblems } of PLANTED) {
     test(`${what} of ${client.name} is refused`, async () => {
       const problems = problemsOf(expected, await answersWith(client, sql));
       assert.deepEqual(
-        problems.map(({ question }) => question),
+        problems.map(({ answerName }) => answerName),
         expectedProblems,
       );
     });
