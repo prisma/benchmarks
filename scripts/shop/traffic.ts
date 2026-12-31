@@ -32,17 +32,18 @@ export interface RequestKind {
   next(stock: Stock, random: Random): PlannedRequest;
 }
 
-export const tokenOf = (customer: number) => `session-${String(customer).padStart(24, '0')}`;
+/** Session n belongs to customer n, or if there are more sessions than customers, they take turns. */
+export const tokenOf = (session: number) => `session-${String(session).padStart(24, '0')}`;
 
 /** As in shop/seed.sql. Orders that are still open have none. */
 export const trackingNumberOf = (order: number) => `TRACK-${String(order).padStart(10, '0')}`;
 
-/**
- * One of five products that a customer's own cart has already, or may have: the seed puts the first ones into
- * it. So the carts don't grow without end, and not more with a tool that answers more requests.
- */
-export const productToAdd = ({ carts, products }: Size, customer: number, line: number) =>
-  1 + (((carts + customer) * 31 + line * 3) % products);
+/** What the seed puts on a line of the open cart of a session. All have the first line, and some have five. */
+export const productOnLine = ({ carts, products }: Size, session: number, line: number) =>
+  1 + (((carts + session) * 31 + line * 3) % products);
+
+/** How often a customer adds a product that is already in the cart. A guess: we know no figures from shops. */
+const SHARE_ADDED_AGAIN = 0.1;
 
 const upTo = (most: number, random: Random) => 1 + Math.floor(random() * most);
 const get = (path: string, token?: string) =>
@@ -73,11 +74,16 @@ export const REQUESTS: readonly RequestKind[] = [
     share: 6,
     answerNames: /^POST \/cart|^stored lines of carts/,
     next: ({ size }, random) => {
-      const customer = upTo(size.customers, random);
+      const session = upTo(size.openCarts, random);
+      // Always as many as the share says, however many requests a tool has answered before.
+      const product =
+        random() < SHARE_ADDED_AGAIN
+          ? productOnLine(size, session, 1)
+          : upTo(size.products, random);
       return {
         method: 'POST',
-        path: `/cart/${productToAdd(size, customer, upTo(5, random))}`,
-        token: tokenOf(customer),
+        path: `/cart/${product}`,
+        token: tokenOf(session),
         status: 200,
       };
     },

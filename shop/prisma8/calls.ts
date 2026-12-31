@@ -85,14 +85,24 @@ export const calls: Calls = {
       const cart = await Cart.where({ id: cartId, customerId })
         // In this order, because two checkouts that change the same products in different orders
         // would wait for each other.
-        .include('items', (items) => items.orderBy((i) => i.productId.asc()).include('product'))
+        .include('items', (items) =>
+          items
+            .orderBy((i) => i.productId.asc())
+            .include('product', (product) => product.select('priceCents')),
+        )
         .first();
       if (cart === null || cart.items.length === 0) throw new CheckoutRefused();
 
-      const { totalCents, items } = newOrderOf(cart.items);
+      // The types allow for a missing product, because the callback of an `include` could filter it out.
+      // This one only selects a column, and the foreign key makes sure that the product exists.
+      const lines = cart.items.map(({ product, ...line }) => {
+        if (product === null) throw new Error(`There is no product ${line.productId}`);
+        return { ...line, product };
+      });
+      const { totalCents, items } = newOrderOf(lines);
       const order = await Order.create({ customerId, totalCents, items: (i) => i.create(items) });
       for (const { productId, quantity } of items) {
-        await Product.where({ id: productId }).updateFirst((p, { fns }) => ({
+        await Product.where({ id: productId }).updateAndCount((p, { fns }) => ({
           stock: fns.subtract(p.stock, quantity),
         }));
       }

@@ -4,10 +4,13 @@ import { type Answers, differences, whereTheyDiffer } from '../check.ts';
 import { connect } from '../database.ts';
 import { REQUEST_TIMEOUT_SECONDS, type ShopServer, ToolFailed } from './clients.ts';
 import { type FreshDatabase, ordersIn, type Size, YOUNG } from './database.ts';
-import { productToAdd, tokenOf, trackingNumberOf } from './traffic.ts';
+import { productOnLine, tokenOf, trackingNumberOf } from './traffic.ts';
 
 /** The smallest shop in which every request below finds what it asks for. */
-export const CHECKED: Size = { ...YOUNG, carts: YOUNG.customers, openOrders: 1000 };
+export const CHECKED: Size = {
+  ...YOUNG,
+  ...{ openCarts: YOUNG.customers, carts: YOUNG.customers, openOrders: 1000 },
+};
 
 /**
  * Carts of all sizes, 1 to 5 items. In the smallest shop, carts 1 and 1001 hold the same products, because
@@ -182,22 +185,22 @@ async function answersToAdding(ask: Ask, fresh: FreshDatabase): Promise<Answers>
     (await ask([status], 'POST', `/cart/${product}`, tokenOf(customer))).body;
   for (const customer of ADDING) {
     for (const line of [1, 5]) {
-      const product = productToAdd(size, customer, line);
+      const product = productOnLine(size, customer, line);
       answers[`POST /cart/${product} for customer ${customer}`] = await add(customer, product);
     }
   }
   answers['POST /cart/999999, which does not exist'] = await add(1, 999_999, 404);
   // Which of them sees which quantity is chance.
-  const product = productToAdd(size, ADDING_AT_ONCE, 5);
+  const product = productOnLine(size, ADDING_AT_ONCE, 5);
   const atOnce = await Promise.all(Array.from({ length: 10 }, () => add(ADDING_AT_ONCE, product)));
   answers[`POST /cart/${product} ten times at once`] = atOnce.find(isUnexpected) ?? 'all answered';
   answers['POST /cart while the cart is emptied'] = await answerToAddingDuringCheckout(ask, fresh);
   const { rows } = await database.query(
     `select
       (select json_agg(i order by "cartId", "productId") from "CartItem" i
-       where "cartId" = any(select "cartId" from "Session" where "customerId" = any($1))) carts,
+       where "cartId" = any(select "cartId" from "Session" where token = any($1))) carts,
       (select count(*) from "CartItem") lines, (select sum(quantity) from "CartItem") quantity`,
-    [[...ADDING, ADDING_AT_ONCE, ADDING_DURING_CHECKOUT]],
+    [[...ADDING, ADDING_AT_ONCE, ADDING_DURING_CHECKOUT].map(tokenOf)],
   );
   answers['stored lines of carts to which products were added, and how many there are in all'] =
     rows[0];
@@ -210,17 +213,16 @@ async function answersToAdding(ask: Ask, fresh: FreshDatabase): Promise<Answers>
  */
 async function answerToAddingDuringCheckout(ask: Ask, { database, size }: FreshDatabase) {
   const customer = ADDING_DURING_CHECKOUT;
-  const lines =
-    '"CartItem" where "cartId" = (select "cartId" from "Session" where "customerId" = $1)';
+  const lines = '"CartItem" where "cartId" = (select "cartId" from "Session" where token = $1)';
   let isOver = false;
   await database.query('begin');
-  await database.query(`select from ${lines} for update`, [customer]);
-  const path = `/cart/${productToAdd(size, customer, 1)}`;
+  await database.query(`select from ${lines} for update`, [tokenOf(customer)]);
+  const path = `/cart/${productOnLine(size, customer, 1)}`;
   const added = ask([200], 'POST', path, tokenOf(customer)).finally(() => {
     isOver = true;
   });
   await waitForLocks(database, 1, () => isOver);
-  await database.query(`delete from ${lines}`, [customer]);
+  await database.query(`delete from ${lines}`, [tokenOf(customer)]);
   await database.query('commit');
   return (await added).body;
 }

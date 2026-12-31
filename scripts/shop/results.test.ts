@@ -29,7 +29,7 @@ const client: Client = {
   command: [],
 };
 const plan = {
-  size: { ...YOUNG, carts: 1, openOrders: 1 },
+  size: { ...YOUNG, openCarts: YOUNG.customers, carts: 1, openOrders: 1 },
   ...{ warmUpSeconds: 1, maximumSeconds: 1, trafficSeconds: 1, aloneSeconds: 1 },
 };
 /** As if every step had been measured. */

@@ -31,11 +31,11 @@ const PLANS = {
   full: {
     ...{ warmUpSeconds: 240, maximumSeconds: 12, trafficSeconds: 60, aloneSeconds: 30 },
     // More than `pg` uses up in a full run.
-    size: { ...GROWN, carts: 250_000, openOrders: 150_000 },
+    size: { ...GROWN, openCarts: 200_000, carts: 150_000, openOrders: 150_000 },
   },
   short: {
     ...{ warmUpSeconds: 10, maximumSeconds: 2, trafficSeconds: 5, aloneSeconds: 3 },
-    size: { ...YOUNG, carts: 50_000, openOrders: 25_000 },
+    size: { ...YOUNG, openCarts: 50_000, carts: 50_000, openOrders: 25_000 },
   },
 };
 

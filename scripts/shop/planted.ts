@@ -9,10 +9,10 @@ import { requireNode, requireOnlyRun } from '../tools.ts';
 import { answersOf, CHECKED, problemsOf, requireNoneUnexpected } from './answers.ts';
 import { type Client, prepareClients, startShop } from './clients.ts';
 import { ordersIn, prepareDatabase } from './database.ts';
-import { productToAdd, tokenOf, trackingNumberOf } from './traffic.ts';
+import { productOnLine, tokenOf, trackingNumberOf } from './traffic.ts';
 
 const CUSTOMER = 3;
-const [firstAdded, secondAdded] = [1, 5].map((line) => productToAdd(CHECKED, CUSTOMER, line));
+const [firstAdded, secondAdded] = [1, 5].map((line) => productOnLine(CHECKED, CUSTOMER, line));
 const lastSent = ordersIn(CHECKED) - CHECKED.openOrders;
 
 /** A trigger that runs for the rows that `when` names. */

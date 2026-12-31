@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import type { ShopServer } from './clients.ts';
 import type { FreshDatabase } from './database.ts';
-import { type PlannedRequest, productToAdd, REQUESTS, randomOf, tokenOf } from './traffic.ts';
+import { type PlannedRequest, productOnLine, REQUESTS, randomOf, tokenOf } from './traffic.ts';
 
 async function countOf(database: pg.Client, shop: ShopServer, request: PlannedRequest) {
   const { method, path, token, status } = request;
@@ -35,7 +35,7 @@ export async function queriesOf(
   };
   // Customers whom the check of the answers leaves alone. Carts 31 to 35 have 1 to 5 items.
   const add = (customer: number, line: number) =>
-    post(`/cart/${productToAdd(size, customer, line)}`, customer, 200);
+    post(`/cart/${productOnLine(size, customer, line)}`, customer, 200);
   const checkOut = (customer: number) => post(`/checkout/${customer}`, customer, 201);
   const several: Record<string, Record<string, PlannedRequest>> = {
     'add to cart': { 'not yet in it': add(31, 5), 'already in it': add(31, 1) },

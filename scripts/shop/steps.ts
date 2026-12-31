@@ -27,7 +27,7 @@ const POOL_EVERY_MS = 100;
  * Raise the version when the results before and after can't be compared, also when a request gets a new
  * version. Other requests or shares alone don't need it, because those are stored.
  */
-const WHOLE_TRAFFIC = { name: 'whole traffic', version: 1 };
+const WHOLE_TRAFFIC = { name: 'whole traffic', version: 2 };
 
 export function missingAfter(error: unknown): Missing {
   const details = error instanceof Error ? error.message : String(error);

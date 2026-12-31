@@ -23,6 +23,8 @@ export interface Size {
   readonly reviewsEach: number;
   /** Customers with 1,000 orders each, whom no request of the traffic asks for. */
   readonly longHistories: number;
+  /** Carts that customers are filling, each with a session of its own. At least one for each customer. */
+  readonly openCarts: number;
   /** What a run uses up: carts to check out, and orders to pack. */
   readonly carts: number;
   readonly openOrders: number;
@@ -41,6 +43,9 @@ export const GROWN = {
 /** The number of orders, which is also the id of the latest one. */
 export const ordersIn = ({ customers, ordersEach, longHistories }: Size) =>
   customers * ordersEach + longHistories * 1000;
+
+/** For all of seed.sql together. Each statement in it has the usual limit. */
+const SEED_TIMEOUT_MS = 10 * 60_000;
 
 /** Calls `use` with a fresh copy of the shop, so that every client finds the same rows and the same next ids. */
 export type WithFreshDatabase = <T>(use: (fresh: FreshDatabase) => Promise<T>) => Promise<T>;
@@ -107,12 +112,13 @@ async function fill(url: string, size: Size): Promise<WithFreshDatabase> {
   const settings = {
     ...{ customers: size.customers, orders_each: size.ordersEach, products: size.products },
     ...{ reviews_each: size.reviewsEach, long_histories: size.longHistories },
-    ...{ carts: size.carts, open_orders: size.openOrders },
+    ...{ carts: size.carts, open_carts: size.openCarts, open_orders: size.openOrders },
   };
   for (const [name, value] of Object.entries(settings)) {
     await seeded.query(`set shop.${name} = ${value}`);
   }
-  await seeded.query(sql('seed.sql'));
+  const seed = { text: sql('seed.sql'), query_timeout: SEED_TIMEOUT_MS };
+  await seeded.query(seed);
   await seeded.query('vacuum analyze');
   await seeded.end();
 

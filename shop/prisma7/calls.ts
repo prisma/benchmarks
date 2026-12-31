@@ -95,7 +95,12 @@ export const calls: Calls = {
         where: { id: cartId, customerId },
         // In this order, because two checkouts that change the same products in different orders
         // would wait for each other.
-        include: { items: { orderBy: { productId: 'asc' }, include: { product: true } } },
+        include: {
+          items: {
+            orderBy: { productId: 'asc' },
+            include: { product: { select: { priceCents: true } } },
+          },
+        },
       });
       if (cart === null || cart.items.length === 0) throw new CheckoutRefused();
 

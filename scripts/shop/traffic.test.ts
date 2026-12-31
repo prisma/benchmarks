@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { quantile } from '../report.ts';
 import { ordersIn, type Size, YOUNG } from './database.ts';
-import { REQUESTS, type RequestKind, randomOf, trafficOf } from './traffic.ts';
+import { productOnLine, REQUESTS, type RequestKind, randomOf, trafficOf } from './traffic.ts';
 
 const requests: RequestKind[] = [3, 1].map((share, i) => ({
   name: `request ${i}`,
@@ -11,7 +11,7 @@ const requests: RequestKind[] = [3, 1].map((share, i) => ({
   answerNames: /./,
   next: () => ({ method: 'GET', path: `/${i}`, status: 200 }),
 }));
-const size: Size = { ...YOUNG, customers: 1000, carts: 2000, openOrders: 100 };
+const size: Size = { ...YOUNG, customers: 1000, openCarts: 5000, carts: 2000, openOrders: 100 };
 const stock = { size, nextCart: () => 1, packOrder() {} };
 const traffic = (seed: string) => [
   ...trafficOf(requests, { perSecond: 100 }, 1000, stock, randomOf(seed)),
@@ -78,5 +78,19 @@ test('requests ask only for what the shop has', () => {
     between('customers with what they spent', 1, size.customers - 50);
     between('all orders', 21, ordersIn(size) + 1);
     between('order by tracking number', 1, ordersIn(size) - size.openOrders);
+  }
+});
+
+test('one product in ten that is added is already in the cart, from the first request to the last', () => {
+  const adding = REQUESTS.filter(({ name }) => name === 'add to cart');
+  const all = [...trafficOf(adding, { perSecond: 100 }, 200, stock, randomOf('a'))];
+  const shareOf = (some: typeof all) =>
+    some.filter(({ request: { path, token = '' } }) => {
+      const session = Number(token.replace('session-', ''));
+      return path === `/cart/${productOnLine(size, session, 1)}`;
+    }).length / some.length;
+  const half = all.length / 2;
+  for (const some of [all.slice(0, half), all.slice(half)]) {
+    assert.ok(Math.abs(shareOf(some) - 0.1) < 0.02, `${shareOf(some)}`);
   }
 });
