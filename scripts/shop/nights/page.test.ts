@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import type { Client } from '../clients.ts';
 import type { Measurement, Missing, Run } from '../results.ts';
+import { writeRun } from '../results.ts';
 import { measurementsWithoutFigures } from '../steps.ts';
-import { page, problemsOf, problemToday } from './page.ts';
+import { readNight } from './night.ts';
+import { isComplete, page, problemsOf, problemToday } from './page.ts';
 
 const plan = {
   ...{ customers: 5000, carts: 1, warmUpSeconds: 1 },
@@ -61,9 +66,54 @@ test('a build that could not be installed is named, and what it wrote notifies n
 test('the page shows the last night, and links to all', () => {
   const older = night(good.measurements, '2026-12-31T21:00:00.000Z');
   const text = page([
-    { file: 'new.json', run: good },
-    { file: 'old.json', run: older },
+    { file: '2027-01-01-new.json', run: good },
+    { file: '2026-12-31-old.json', run: older },
+    { file: '2026-12-30-older.json' },
   ]);
   assert.match(text, /not to be cited/);
-  assert.match(text, /2027-01-01 \| complete \| \[data\]\(results\/new\.json\)[\s\S]*2026-12-31/);
+  assert.match(text, /2026-12-30 \| in an older format/);
+  assert.match(
+    text,
+    /2027-01-01 \| complete \| \[data\]\(results\/2027-01-01-new\.json\)[\s\S]*2026-12-31 \| complete/,
+  );
+});
+
+test('two builds count as two, also if their versions are the same or not known', () => {
+  const same = clients.map((client) => ({
+    ...client,
+    tool: { ...client.tool, version: 'unknown' },
+  }));
+  assert.ok(isComplete(night(same.flatMap(measured))));
+});
+
+test('a file with a link, a mention or a table where a version should stand is refused', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'nights-'));
+  const file = join(folder, 'night.json');
+  const read = (run: Run) => {
+    writeRun(file, run);
+    return readNight(file);
+  };
+  try {
+    const intel = { ...good.machine, processor: 'Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz' };
+    assert.equal(read({ ...good, machine: intel }).measurements.length, good.measurements.length);
+    for (const text of [
+      '1 @somebody',
+      '[a](b)',
+      'https://a.b',
+      'www.a.b',
+      'a | b',
+      '#12',
+      '1\n2',
+      '`',
+    ]) {
+      const [first, ...others] = good.measurements;
+      assert(first);
+      const planted = { ...first, tool: { ...first.tool, version: text } };
+      assert.throws(() => read(night([planted, ...others])), /tool\.version has characters/, text);
+      assert.throws(() => read({ ...good, machine: { ...good.machine, system: text } }), /system/);
+    }
+    assert.throws(() => read({ ...good, start: 'soon' }));
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
 });

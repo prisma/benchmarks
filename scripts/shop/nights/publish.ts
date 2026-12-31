@@ -19,8 +19,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Call, tell } from '../../nightly/issues.ts';
 import { main } from '../../tools.ts';
-import { readRun } from '../results.ts';
-import { hoursSince, isComplete, page, problemToday } from './page.ts';
+import { readNight } from './night.ts';
+import { hoursSince, isComplete, type Night, page, problemToday } from './page.ts';
 
 const REPOSITORY = 'prisma/benchmarks';
 const REMOTE = process.env['NIGHTS_REMOTE'] ?? `git@github.com:${REPOSITORY}`;
@@ -54,21 +54,24 @@ const github: Call = async (method, path, sent) => {
   return answer === '' ? undefined : JSON.parse(answer);
 };
 
-/** Copies the results that the branch doesn't have yet, and returns what went wrong. */
-function fetchNew(machine: string[], results: string): string[] {
-  const remote = '/root/benchmarks/.builds/shop-results';
+/** What went wrong today, in our own words. The log has the errors themselves. */
+const problems: string[] = [];
+
+function attempt<T>(problem: string, action: () => T): T | undefined {
+  try {
+    return action();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    problems.push(problem);
+    return undefined;
+  }
+}
+
+/** Copies the results that the branch doesn't have yet. */
+function fetchNew(machine: string[], results: string): void {
+  const remote = '/root/shop-nights/benchmarks/.builds/shop-results';
   const onMachine = (command: string) =>
     output(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=30', ...machine, command]);
-  const problems: string[] = [];
-  const attempt = <T>(what: string, action: () => T): T | undefined => {
-    try {
-      return action();
-    } catch (error) {
-      console.error(error instanceof Error ? error.message : error);
-      problems.push(what);
-      return undefined;
-    }
-  };
   const names = attempt('The machine that measures could not be reached.', () =>
     onMachine(`ls ${remote}`),
   );
@@ -77,12 +80,11 @@ function fetchNew(machine: string[], results: string): string[] {
     if (!/^\d{4}-\d\d-\d\dT[\dZ-]+\.json$/.test(name) || existsSync(file)) continue;
     const isKept = attempt(`${name} could not be read.`, () => {
       writeFileSync(file, onMachine(`cat ${remote}/${name}`));
-      const run = readRun(file);
+      const run = readNight(file);
       return isComplete(run) || hoursSince(run, new Date()) > STILL_RUNNING_HOURS;
     });
     if (!isKept) rmSync(file, { force: true });
   }
-  return problems;
 }
 
 /** Nothing published may say where we measure. */
@@ -92,10 +94,71 @@ function requireNoAddress(folder: string, machine: string[]): void {
   for (const name of readdirSync(folder, { recursive: true, encoding: 'utf8' })) {
     if (name.startsWith('.git') || !/\.(json|md)$/.test(name)) continue;
     const text = readFileSync(join(folder, name), 'utf8');
-    if (secrets.some((each) => text.includes(each))) {
+    const privateAddress = /\b(10|100)(\.\d{1,3}){3}\b/;
+    if (secrets.some((each) => text.includes(each)) || privateAddress.test(text)) {
       throw new Error(`${name} names the machine, so nothing was published.`);
     }
   }
+}
+
+/** Brings the branch up to date, and returns its nights, the newest first. */
+function publish(folder: string, machine: string[]): Night[] {
+  const git = (...args: string[]) => output(['git', ...args], folder);
+  git('init', '--quiet', '--initial-branch', BRANCH);
+  git('remote', 'add', 'origin', REMOTE);
+  if (git('ls-remote', '--heads', 'origin', BRANCH) !== '') {
+    git('fetch', '--quiet', '--depth', '1', 'origin', BRANCH);
+    git('reset', '--quiet', '--hard', 'FETCH_HEAD');
+  }
+  const results = join(folder, 'results');
+  mkdirSync(results, { recursive: true });
+  const published = new Set(readdirSync(results));
+  fetchNew(machine, results);
+
+  const nights = readdirSync(results)
+    .toSorted()
+    .toReversed()
+    .map((file): Night => {
+      try {
+        return { file, run: readNight(join(results, file)) };
+      } catch (error) {
+        // An older format. A new file that can't be read is not among them.
+        if (published.has(file)) return { file };
+        throw error;
+      }
+    });
+  attempt('The new results could not be published.', () => {
+    if (nights.length === 0) return;
+    writeFileSync(join(folder, 'README.md'), page(nights));
+    requireNoAddress(folder, machine);
+    git('add', '--all');
+    if (git('status', '--porcelain') === '') return;
+    const day = nights[0]?.file.slice(0, 10);
+    git('commit', '--quiet', '--signoff', '--message', `Add the results of the night of ${day}`);
+    git('push', '--quiet', 'origin', `HEAD:refs/heads/${BRANCH}`);
+    console.log(`Published ${day}`);
+  });
+  return nights;
+}
+
+/** Keeps one issue open while something is wrong, with a comment for each change, because only that is noticed. */
+async function tellProblems(): Promise<void> {
+  const text = problems.join('\n\n');
+  const open = (await github('GET', `issues?state=open&labels=${LABEL}`)) as { body?: string }[];
+  const isNew = !open[0]?.body?.startsWith(text);
+  await tell(github, {
+    label: LABEL,
+    problem:
+      problems.length === 0
+        ? undefined
+        : {
+            title: 'The nights of the shop need a look',
+            body: `${text}\n\n[All nights](https://github.com/${REPOSITORY}/tree/${BRANCH}). This issue closes by itself when a night has come in without problems.\n`,
+          },
+    news: isNew ? `This is new:\n\n${text}` : undefined,
+    over: 'A night has come in without problems.',
+    assignee: process.env['NIGHTLY_ASSIGNEE'],
+  });
 }
 
 await main(async () => {
@@ -103,47 +166,15 @@ await main(async () => {
   if (machine.length === 0) throw new Error('NIGHTS_MACHINE is not set.');
   const folder = mkdtempSync(join(tmpdir(), 'shop-nights-'));
   try {
-    const git = (...args: string[]) => output(['git', ...args], folder);
-    git('init', '--quiet', '--initial-branch', BRANCH);
-    git('remote', 'add', 'origin', REMOTE);
-    if (git('ls-remote', '--heads', 'origin', BRANCH) !== '') {
-      git('fetch', '--quiet', '--depth', '1', 'origin', BRANCH);
-      git('reset', '--quiet', '--hard', 'FETCH_HEAD');
-    }
-    const results = join(folder, 'results');
-    mkdirSync(results, { recursive: true });
-    const problems = fetchNew(machine, results);
-
-    const nights = readdirSync(results)
-      .toSorted()
-      .toReversed()
-      .map((file) => ({ file, run: readRun(join(results, file)) }));
-    if (nights.length > 0) writeFileSync(join(folder, 'README.md'), page(nights));
-    requireNoAddress(folder, machine);
-    git('add', '--all');
-    if (git('status', '--porcelain') !== '') {
-      const day = nights[0]?.run.start.slice(0, 10);
-      git('commit', '--quiet', '--signoff', '--message', `Add the results of the night of ${day}`);
-      git('push', '--quiet', 'origin', `HEAD:refs/heads/${BRANCH}`);
-      console.log(`Published ${day}`);
-    }
-
-    const today = problemToday(nights[0]?.run, new Date());
+    const nights = attempt('The branch with the nights could not be opened.', () =>
+      publish(folder, machine),
+    );
+    const last = nights?.find(({ run }) => run !== undefined)?.run;
+    const today = nights && problemToday(last, new Date());
     if (today) problems.unshift(today);
-    for (const problem of problems) console.error(problem);
-    await tell(github, {
-      label: LABEL,
-      problem:
-        problems.length === 0
-          ? undefined
-          : {
-              title: 'The nights of the shop need a look',
-              body: `${problems.join('\n\n')}\n\n[All nights](https://github.com/${REPOSITORY}/tree/${BRANCH}). This issue closes by itself when a night has come in without problems.\n`,
-            },
-      over: 'A night has come in without problems.',
-      assignee: process.env['NIGHTLY_ASSIGNEE'],
-    });
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+  await tellProblems();
+  if (problems.length > 0) throw new Error(problems.join('\n\n'));
 });

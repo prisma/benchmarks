@@ -7,10 +7,11 @@ import {
   type Measurement,
   type Missing,
   type Run,
+  toolNameOf,
 } from './results.ts';
 
 const toolOf = ({ tool, conditions }: Measurement) =>
-  `${tool.name} (${tool.version}), ${conditions.runtime.split(' ')[0]}`;
+  `${toolNameOf(tool)}, ${conditions.runtime.split(' ')[0]}`;
 
 function loadLabel({ load, conditions, step }: Measurement): string {
   if ('shareOfMaximum' in load) return `${load.shareOfMaximum * 100}% of its maximum`;

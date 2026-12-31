@@ -1,4 +1,4 @@
-import type { Measurement, Run } from '../results.ts';
+import { type Measurement, type Run, toolNameOf } from '../results.ts';
 import { tablesOf } from '../tables.ts';
 
 /** A night begins every day, so after this long one is missing. */
@@ -8,7 +8,7 @@ export const hoursSince = ({ start }: Run, now: Date) =>
   (now.getTime() - Date.parse(start)) / 3_600_000;
 
 const clientOf = ({ tool, conditions }: Measurement) =>
-  `${tool.name} ${tool.version} on ${conditions.runtime}`;
+  `${toolNameOf(tool)} on ${conditions.runtime}`;
 
 const byClientOf = ({ measurements }: Run) => Map.groupBy(measurements, clientOf);
 
@@ -54,13 +54,19 @@ export function problemToday(last: Run | undefined, now: Date): string | undefin
   return `The night that began on ${last.start.slice(0, 10)} has problems:\n\n${problems.map((each) => `- ${each}`).join('\n')}`;
 }
 
+export interface Night {
+  /** Its name begins with the date. */
+  readonly file: string;
+  /** Missing if this version of the benchmark can't read it, because it has an older format. */
+  readonly run?: Run;
+}
+
 /** The page of the branch. The newest night comes first. */
-export function page(nights: readonly { readonly file: string; readonly run: Run }[]): string {
-  const [last] = nights;
-  if (last === undefined) throw new Error('There is no night to show');
+export function page(nights: readonly Night[]): string {
+  const last = nights.find(({ run }) => run !== undefined)?.run;
   const list = nights.map(({ file, run }) => {
-    const state = problemsOf(run).join('; ') || 'complete';
-    return `| ${run.start.slice(0, 10)} | ${state.replaceAll('|', '/')} | [data](results/${file}) |`;
+    const state = run ? problemsOf(run).join('; ') || 'complete' : 'in an older format';
+    return `| ${file.slice(0, 10)} | ${state.replaceAll('|', '/')} | [data](results/${file}) |`;
   });
   return `# Trial nights of the shop
 
@@ -70,7 +76,7 @@ How it is measured stands in [the README](https://github.com/prisma/benchmarks/b
 
 ## The last night
 
-${tablesOf(last.run)}
+${last ? tablesOf(last) : 'No night can be shown.'}
 
 ## All nights
 

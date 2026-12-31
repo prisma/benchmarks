@@ -8,7 +8,7 @@ import { answersOf, problemsOf, requireNoneUnexpected } from './answers.ts';
 import { type Client, prepareClients, type ShopServer, startShop, withLimits } from './clients.ts';
 import { POSTGRES_SETTINGS, prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
-import { type Measurement, type Missing, readRun, writeRun } from './results.ts';
+import { type Measurement, type Missing, readRun, toolNameOf, writeRun } from './results.ts';
 import {
   measurementsWithoutFigures,
   measureSteps,
@@ -59,7 +59,11 @@ await main(async () => {
   requireNode();
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { short: { type: 'boolean', default: false } },
+    options: {
+      short: { type: 'boolean', default: false },
+      // Measures the others if a build can't be installed. By hand, a mistyped version should stop it at once.
+      'keep-going': { type: 'boolean', default: false },
+    },
   });
   const plan = values.short ? PLANS.short : PLANS.full;
   const [serverCore, databaseCore, secondDatabaseCore, loadCore] = allowedCores;
@@ -82,7 +86,7 @@ await main(async () => {
 
   const generator = await prepareLoadGenerator();
   const clients = await prepareClients(positionals.length > 0 ? positionals : ['latest'], {
-    keepGoing: true,
+    keepGoing: values['keep-going'],
   });
   const [reference] = clients;
   if (reference === undefined) throw new Error('There is nothing to measure.');
@@ -107,9 +111,7 @@ await main(async () => {
     },
     databaseSettings: POSTGRES_SETTINGS,
     clientOrder: order.map(({ name }) => name),
-    packages: Object.fromEntries(
-      clients.map(({ tool }) => [`${tool.name} ${tool.version}`, tool.packages]),
-    ),
+    packages: Object.fromEntries(clients.map(({ tool }) => [toolNameOf(tool), tool.packages])),
   };
 
   const serve = (client: Client, url: string) =>
@@ -165,7 +167,7 @@ await main(async () => {
   const withFigures = new Set(
     measurements
       .filter(({ figures }) => figures)
-      .map(({ tool, conditions }) => `${tool.name} ${tool.version} ${conditions.runtime}`),
+      .map(({ tool, conditions }) => `${toolNameOf(tool)} ${conditions.runtime}`),
   );
   const refused = measurements.filter(
     ({ missing }) => missing?.reason === 'wrong answers' || missing?.reason === 'the test failed',

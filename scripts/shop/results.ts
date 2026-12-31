@@ -31,6 +31,10 @@ export interface Run {
   readonly measurements: Measurement[];
 }
 
+/** Two builds may have the same version, or none that is known, so the name says which build it was. */
+export const toolNameOf = ({ name, version, build }: Measurement['tool']): string =>
+  `${name} ${version}${build !== undefined && build !== version ? ` (${build})` : ''}`;
+
 export type Step =
   | 'warm-up'
   | 'alone, little traffic'

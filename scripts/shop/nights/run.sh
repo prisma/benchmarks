@@ -9,4 +9,4 @@ find "$logs" -name '*.log' -mtime +7 -delete
 exec > "$logs/$(date --utc +%F-%H%M).log" 2>&1
 
 pnpm install --frozen-lockfile
-pnpm shop:measure latest dev
+pnpm shop:measure --keep-going latest dev

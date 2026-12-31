@@ -12,7 +12,7 @@ import { startApp } from '../clients.ts';
 import { packagesIn } from '../lockfiles.ts';
 import { run } from '../processes.ts';
 import { pinnedVersion } from '../tools.ts';
-import type { FailedRequests } from './results.ts';
+import { type FailedRequests, toolNameOf } from './results.ts';
 
 /** `pg`, Prisma 7, or a build of Prisma 8. */
 export interface Tool {
@@ -104,7 +104,7 @@ export async function prepareClients(
   ];
   return tools.flatMap(({ tool, app, notInstalled }) =>
     runtimes.map((runtime) => ({
-      name: `${tool.name.replace(/ \d+$/, '')} ${tool.version} on ${runtime.name}`,
+      name: `${toolNameOf(tool)} on ${runtime.name}`,
       tool,
       runtime: runtime.name,
       command: [runtime.program, app],

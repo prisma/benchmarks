@@ -6,7 +6,8 @@
 set -euo pipefail
 
 branch=performance-site
-folder=/root/benchmarks
+# Nothing else uses this folder, because every night resets it.
+folder=/root/shop-nights/benchmarks
 pnpm=10.27.0
 pnpm_sha256=0bbea51c4fe9dc0b5b94f147a2b7441fba3a75fe54f03a317149d738408e0496
 
