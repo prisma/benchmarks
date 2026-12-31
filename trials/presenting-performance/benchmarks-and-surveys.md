@@ -73,7 +73,7 @@ The opposite: the Artificial Analysis page of an [older model](https://artificia
 - rustc's [dashboard](https://perf.rust-lang.org/dashboard.html) shows years of releases in small charts. People [cite it](https://news.ycombinator.com/item?id=50477150) as proof that the compiler got faster.
 - DuckDB draws the same data twice: in seconds, and relative to the newest version, so that you can read off how much faster it is than when you last tried it.
 - State of JS draws dozens of tools as wandering lines in one chart, and one reader called this kind of chart ["particularly hard to read"](https://news.ycombinator.com/item?id=34335343). I agree.
-- **Silence looks like the present.** [speed.yjit.org](https://speed.yjit.org) shows results "as of 2026-09-20", over three months old, without a word about it. We promise fresh results, so the page has to say itself when they aren't.
+- **Silence looks like the present.** [speed.yjit.org](https://speed.yjit.org), which now leads to speed.ruby-lang.org, shows results "as of 2026-09-20", over three months old, without a word about it. Newer ones are on [RubyBench](https://rubybench.github.io/).
 - RTINGS writes on each review when it was updated, when retested and by which version of its method, and publishes [what changed in the method](https://www.rtings.com/monitor/tests/changelogs/2-1). We need the same as soon as we change a test.
 
 ### 8. Method: a line at the result, the rest one click away

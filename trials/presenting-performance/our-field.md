@@ -24,7 +24,7 @@ Two join them best, and both are worth studying:
 | A posted link shows this result | The picture for sharing is made from that very run, with its date |
 | Easy to cite | A box "Cite this page" with URL, BibTeX and APA |
 | Agents are readers | Each page also as Markdown (add `.md`) with the same filters, an [`llms.txt`](https://benchmarks.vlt.io/llms.txt) that explains how to read the results, a JSON interface, an MCP server, and a prompt to copy |
-| Bad results as openly as good | vlt is 5th of 10 in the average of all package manager tests, and 10th of 11 among task runners. There the heading says "`npm`, the baseline, is fastest" |
+| Bad results as openly as good | vlt is 5th of 10 in the average of all package manager tests, and 10th in the table of 14 task runners, one of which isn't ranked. There the heading says "`npm`, the baseline, is fastest" |
 | Say who is speaking | On every page: "Disclosure. vlt publishes this benchmark, and vlt is one of the tools it measures" |
 
 **Its weaknesses are warnings:**
@@ -33,7 +33,7 @@ Two join them best, and both are worth studying:
 - **It opens on a result and never says what the site is for.** The address without a path leads to the average for registries, where vlt wins. The explanation is on a separate page.
 - **The shared picture lacks the conditions:** no machine, no versions.
 - **It gives no advice,** and the pages are long.
-- **Openness doesn't prevent mistakes.** Its own team [reported](https://github.com/vltpkg/benchmarks/issues/210) that one test project was adapted for vlt only, while others paid for hundreds of failing lookups. The issue is closed. I didn't check from when the published results are free of it.
+- **Openness doesn't prevent mistakes.** Its own team [reported](https://github.com/vltpkg/benchmarks/issues/210) that one test project was adapted for vlt only. Without that, pnpm made hundreds of lookups that failed, and npm, Yarn and Bun each downloaded a package that they had locally. The issue is closed. I didn't check from when the published results are free of it.
 
 ### 3. Vendors are attacked over unequal setups and left-out cases, seldom over slow results
 
@@ -43,7 +43,7 @@ Two join them best, and both are worth studying:
 | pnpm, 2026 | pnpm compared itself with Bun and Yarn. [Mistakes](https://socket.dev/blog/pnpm-12) with warm and cold caches made the ranking unreliable. pnpm took both off its page, and says that it can't claim to be fastest |
 | Vercel against Cloudflare, 2025 | An independent developer ran [six tests](https://github.com/t3dotgg/cf-vs-vercel-bench). Vercel's [article](https://vercel.com/blog/fluid-compute-benchmark-results) has a table of five. The missing one is the one in which Cloudflare won (23 s against 36 s), and I found no mention of it |
 | The answer to it | Cloudflare [explained](https://blog.cloudflare.com/unpacking-cloudflare-workers-cpu-performance-benchmarks/) which part was its fault, which was the test's, what it repaired, and which gap remains. It thanked the critic. This is the best reply to a bad result that I found |
-| Drizzle against Prisma, 2024 | Most of the gap came from [two search queries](https://github.com/drizzle-team/drizzle-benchmarks/pull/5). See [Drizzle](#drizzle) |
+| Drizzle against Prisma, 2024 | A founder of Prisma [reported](https://github.com/drizzle-team/drizzle-benchmarks/pull/5) that almost the entire gap came from two search queries, which used a preview feature of Prisma. Drizzle's team replied that nothing in the setup was accidental, and took both queries out in August. In October, it still reported a peak of about 2,200 to 2,400 requests per second for Prisma and 8,500 to 8,700 for Drizzle, on a machine that ran server and database together. See [Drizzle](#drizzle) |
 
 ### 4. Old results pose as new ones, even on respected sites
 
@@ -71,7 +71,7 @@ EF Core and Electric say instead that you must measure for yourself. That is tru
 | Site | Its words | What they do |
 | --- | --- | --- |
 | fast-ruby | "Which fast-ruby advice holds on your Ruby?" "Every benchmark names the idiom it claims is fastest. We run each one on every Ruby […] and check whether the claim still wins on that Ruby." | The visitor's question, then how it is answered. **The best one** |
-| pnpm | "How fast is pnpm, really? We install two real projects with npm, two generations of pnpm, and three pnpm configurations" | A question, then what is done. Two sentences, no claim |
+| pnpm | "How fast is pnpm, really? We install two real projects with npm, two generations of pnpm, and three pnpm configurations — and install Node.js itself against fnm and nvm." | A question, then what is done. No claim |
 | vlt, page "About" | "Install and run times for JavaScript tools, measured nightly on identical runners and published in full, failures included." | What, how often, and why to trust it |
 | Neon | "An open-source project tracking real-world latency experiences on Neon Postgres." | What it is |
 | Database-like ops benchmark | "We also include the syntax being timed alongside the timing. This way you can immediately see whether you are doing these tasks or not, and if the timing differences matter to you or not. A 10x difference may be irrelevant if that's just 1s vs 0.1s on your data size." | How to read it for your own case |
@@ -111,7 +111,7 @@ EF Core and Electric say instead that you must measure for yourself. That is tru
 
 | Tool | What there is | Worth knowing |
 | --- | --- | --- |
-| Rails, Active Record | [Querying guide](https://guides.rubyonrails.org/active_record_querying.html) with N+1; [tuning guide](https://guides.rubyonrails.org/tuning_performance_for_deployment.html). No official benchmark site for Rails that I found | [Ruby's own benchmarks](https://rubybench.github.io/) include `activerecord` and `railsbench`, but compare Ruby versions. **Correction to the first report:** `speed.yjit.org` now leads to speed.ruby-lang.org and stopped on 20 September; RubyBench is dated today. Its chart stayed empty in my browser |
+| Rails, Active Record | [Querying guide](https://guides.rubyonrails.org/active_record_querying.html) with N+1; [tuning guide](https://guides.rubyonrails.org/tuning_performance_for_deployment.html). No official benchmark site for Rails that I found | [Ruby's own benchmarks](https://rubybench.github.io/) include `activerecord` and `railsbench`, but compare Ruby versions. `speed.yjit.org` now leads to speed.ruby-lang.org and stopped on 20 September; RubyBench is dated today. Its chart stayed empty in my browser |
 | Django | [Benchmark grid](https://django.github.io/django-asv/), current to 30 December; two guides | Dozens of small curves named like `query_prefetch_related`. For Django's makers only. The [guide](https://docs.djangoproject.com/en/6.1/topics/db/optimization/) is the best-written one without numbers: "Profile first", then work at the right level. The [other](https://docs.djangoproject.com/en/6.1/topics/performance/) ranks the same count as fast, slower and slower still, in words. No link between grid and guides |
 | EF Core (.NET) | [Guide in six pages](https://learn.microsoft.com/en-us/ef/core/performance/) | See finding 1. Ordered by task: diagnose, query, update, model. Shows the SQL of both ways. [Second measured case](https://learn.microsoft.com/en-us/ef/core/performance/modeling-for-performance): ways to store inheritance |
 | Dapper (.NET) | [Table in the readme](https://github.com/DapperLib/Dapper) | Many tools down to the microsecond, on versions of 2023. Independent of vendors: [RawDataAccessBencher](https://github.com/FransBouma/RawDataAccessBencher), whose author sells one of the tools tested |
@@ -141,7 +141,7 @@ They mostly show one kind of result: the same work before and after, on projects
 
 ### Frameworks and runtimes
 
-- **Next.js.** New since the first report's subject: [an article](https://nextjs.org/blog/how-nextjs-makes-your-apps-safer-faster-and-better-with-every-release) of 10 December on how each release is measured. It runs the *old* version twice to learn the noise, and compares weekly with the last stable release to catch slow drift. It publishes setbacks that were caught, with numbers. It chose what matters to people running apps, and not to makers. Useful for how we measure, and as a model article for Jonas's work.
+- **Next.js.** [An article](https://nextjs.org/blog/how-nextjs-makes-your-apps-safer-faster-and-better-with-every-release) of 10 December on how each release is measured. It runs the *old* version twice to learn the noise, and compares weekly with the last stable release to catch slow drift. It publishes setbacks that were caught, with numbers. It chose what matters to people running apps, and not to makers. Useful for how we measure, and as a model for articles by those who work on Prisma ORM.
 - **[Fastify](https://fastify.dev/benchmarks/)**. Clean bars, versions, date, "illustrative comparison". The request returns "hello world". [Hono](https://hono.dev/docs/concepts/benchmarks) shows screenshots of a terminal and old versions.
 - **[FastAPI](https://fastapi.tiangolo.com/benchmarks/)**. Explains with which tools a comparison is fair, layer by layer: a framework can't be faster than what it runs on. **That is the best explanation for `pg` beside Prisma.** No numbers of its own; it points to TechEmpower.
 - **[Deno](https://deno.com/benchmarks)**. Many charts for its makers; each can be downloaded as picture or CSV, and each point leads to its change in the code.
