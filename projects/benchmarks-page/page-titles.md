@@ -12,8 +12,8 @@ The sentence comes first, as one would answer a colleague who asks what is on th
 | b3 | Nora 1 | How long a newly started server takes until it sends its first response, and until it reaches its normal speed | Server startup with Prisma: first response and warm-up |
 | b4 | Nora 3 | How much time and CPU time Prisma adds to a query, compared with the same query sent through `pg` | Overhead of Prisma compared with the pg driver |
 | f1 | Nora 3 | If one creates a record with related records in one call, Prisma sends a query for each of them. How long that takes | Nested create: query speed with one query per record |
-| f2 | Nora 3 | Many lookups by id that are made at the same time become one query in Prisma 7, and one each in Prisma 8. How long that takes | Parallel lookups by id: query speed without batching in Prisma 8 |
-| f3 | Nora 3 | Prisma has no call that creates or updates many records at once. How long it takes one by one | Upsert of many records: query speed without a bulk call |
+| f2 | Nora 3 | Concurrent lookups by id become one query in Prisma 7, and one each in Prisma 8. How long that takes | Concurrent lookups by id: query speed without batching in Prisma 8 |
+| f3 | Nora 3 | Prisma has no call that creates or updates many records at once. How long it takes one by one | Bulk upsert: query speed without a call for it |
 | b5 | Nora 1 | Speed of reading a product with its pictures and latest reviews | One record with several relations: query speed |
 | b6 | Nora 1 | Speed of reading 20 products of a category and their total number | Pagination with total count: query speed |
 | b7 | Nora 1 | Speed of finding products by a word in the name and a price range | Text search with a price filter: query speed |
@@ -33,13 +33,13 @@ The sentence comes first, as one would answer a colleague who asks what is on th
 | p3 | Nora 2 | What a filter or a sort order costs without an index, and how to add one | Adding indexes for filters and sorting |
 | p4 | Nora 2 | Why later pages of a list get slow with an offset, and how to use a cursor | Cursor pagination instead of offset pagination |
 | p5 | Nora 2 | What it costs to create records in a loop, and how to create them in one query | Bulk create instead of create calls in a loop |
-| p6 | Nora 2 | Why other requests wait or fail when a transaction waits for another service, and how to avoid it | Transactions that hold database connections too long |
-| p7 | Nora 2 | What to write as long as Prisma is slow at nested creates, parallel lookups by id and upserts of many records | Workarounds for slow nested creates, parallel lookups and upserts |
+| p6 | Nora 2 | Why other requests wait or fail when a transaction waits for another service, and how to avoid it | Long-running transactions that block other requests |
+| p7 | Nora 2 | What to write as long as Prisma is slow at nested creates, concurrent lookups by id and bulk upserts | Workarounds for slow nested creates, concurrent lookups and bulk upserts |
 | **Section: Upgrading** | Daniel 4, 5 | What changes in performance when an app moves from Prisma 7 to Prisma 8. The steps of the upgrade are in the documentation | Performance when upgrading from Prisma 7 to Prisma 8 |
 | u1 | Daniel 4 | How many requests per second the test app handles, and how long they take, on Prisma 7 and on Prisma 8 | Throughput under load: Prisma 7 compared with Prisma 8 |
 | u2 | Daniel 4 | How long each kind of query in the test app takes, on Prisma 7 and on Prisma 8 | Which queries are faster in Prisma 8 than in Prisma 7, and which are slower |
 | u3 | Daniel 5 | What one can write in one Prisma 8 query, and needs several calls or raw SQL for in Prisma 7: counts and sums of related records, and row locks. The code and the speed of both | Sums of related records and row locks: new in Prisma 8 |
-| u4 | Daniel 4 | Two things that Prisma 7 does by itself and Prisma 8 doesn't: it combines parallel lookups by id, and it ends a transaction after 5 seconds. And what to do about it | Batching and transaction timeout: what Prisma 8 no longer does |
+| u4 | Daniel 4 | Two things that Prisma 7 does by itself and Prisma 8 doesn't: it batches concurrent lookups by id, and it ends a transaction after 5 seconds. And what to do about it | Batching and transaction timeout: what Prisma 8 no longer does |
 | **Section: Progress** | everybody 6 | How the performance of Prisma 8 has changed since its first release | Performance of each Prisma 8 release |
 | g1 | everybody 6 | How many requests per second the test app handles and how long they take, for each release of Prisma 8 | Throughput and response time of each Prisma 8 release |
 | g2 | everybody 6 | How long each kind of query in the test app takes, for each release of Prisma 8 | Query speed in each Prisma 8 release |

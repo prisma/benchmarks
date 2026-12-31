@@ -8,7 +8,7 @@ Ten questions: those of Nora, Daniel and Priya, in the order in which each would
 
 | | Question | What the answer contains | What she does next |
 | --- | --- | --- | --- |
-| **1** | Will my app be fast enough on Prisma 8? | For a task like hers: the code, roughly how long it takes, how that changes with more data and when many requests come at once, and how much memory Prisma needs. Whether her database is among those measured | Builds on Prisma 8, or takes something else |
+| **1** | Will my app be fast enough on Prisma 8? | For a task like hers: the code, roughly how long it takes, how that changes with more data and when many requests come at once, and how much memory the whole app needs. Whether her database is among those measured | Builds on Prisma 8, or takes something else |
 | **2** | What would make it slow, and what do I write instead? | Each slow way beside the better one: the code of both, and how many times slower it is, on few and on many records. Whether the app, its database schema or Prisma causes it. If Prisma has no better call, the SQL | Writes the query, or changes it |
 | **3** | Isn't Prisma slow? | How much of a request's time is Prisma's, beside the same request with `pg` | Accepts it, or uses SQL for this request |
 
@@ -16,7 +16,7 @@ Ten questions: those of Nora, Daniel and Priya, in the order in which each would
 
 | | Question | What the answer contains | What he does next |
 | --- | --- | --- | --- |
-| **4** | Which of my requests get faster on Prisma 8, and which get slower? | Both versions for every request under the same conditions, the slower ones as easy to see as the faster ones. Time, alone and when many requests come at once, and memory | Moves, waits, or tries the one request that worries him |
+| **4** | Which of my requests get faster on Prisma 8, and which get slower? | Both versions for every request under the same conditions, the slower ones as easy to see as the faster ones. Response time and maximum throughput. For the whole app, also memory | Moves, waits, or tries the one request that worries him |
 | **5** | What can I write in Prisma 8 that Prisma 7 has no call for, and is it faster? | The code of both for the same task, and how many times faster or slower it is | Weighs it against rewriting his queries |
 
 ## Anybody who uses Prisma, or may use it: where is it going?
@@ -30,7 +30,7 @@ Ten questions: those of Nora, Daniel and Priya, in the order in which each would
 | | Question | What the answer contains | What she does next |
 | --- | --- | --- | --- |
 | **7** | Is this comparison fair? | For one result: the code and SQL of each tool, versions, data, server, load, and what limited it | Cites it, or proposes a correction |
-| **8** | Why does another test say the opposite? | Results for the conditions that change the outcome: the load, plain or prepared queries, Node or Bun, the number of rows and, for part of the tests, the distance to the database. And those that we don't vary: the number of connections, the processor, encryption | Explains the difference |
+| **8** | Why does another test say the opposite? | Results for the conditions that change the outcome: the load, plain or prepared queries, Node or Bun, the number of rows and, for part of the tests, the distance to the database. And those that we don't vary: the number of connections and the processor. What encryption and a disk change is measured once | Explains the difference |
 | **9** | Can I repeat it? | One command, how long it takes, and how close her results should be to ours | Repeats it, and compares |
 
 ## Marta: what can I prove this with?
@@ -59,7 +59,7 @@ He finds what to repair in the answers to 2 and 3, where Prisma is the cause, an
 
 ## What we don't measure
 
-People report these causes, too, and an answer to 2 has to name them, so that nobody looks for them in our results: the settings of a host, a new connection for each request on serverless hosts, text search, very large writes, and slow type checking.
+People report these causes, too, and an answer to 2 has to name them, so that nobody looks for them in our results: the settings of a host, a new connection for each request on serverless hosts, full-text search, very large writes, and slow type checking.
 
 ## Which of them have been asked
 

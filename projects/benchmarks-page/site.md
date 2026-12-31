@@ -15,7 +15,7 @@ Each section is there for somebody who wants something. In brackets: the [questi
   - Starting a new server
   - What a single call costs
 - Where is Prisma itself slow? (3)
-  - Nested create: import a customer with 20 orders · parallel lookups by id: the customer of each order · upsert of many records: load a supplier's price list
+  - Nested create: import a customer with 20 orders · concurrent lookups by id: the customer of each order · bulk upsert: load a supplier's price list
 - How fast is the part that my app needs? (1, 3)
   - Reading: open a product page · list the products of a category · search for products · list my orders · list customers with their latest orders · list customers with what they spent · list all orders · find an order by its tracking number
   - Writing: add to cart · check out · take the next order to pack · add 100 new products
@@ -24,7 +24,7 @@ Each section is there for somebody who wants something. In brackets: the [questi
 - My app is slow. What is it? (2)
   - If your app is slow: from the symptom to the cause
 - How do I write it so that it stays fast? (2)
-  - Load related records without a loop (N+1) · put a limit on every list · add an index · page with a cursor · create many records in one call · keep slow work out of transactions
+  - Load related records without a loop (N+1) · put a limit on every list · add an index · page with a cursor · create many records in one call · avoid long-running transactions
   - What to write where Prisma itself is slow
 
 **Upgrading from Prisma 7** · *for Daniel, who keeps an app running, and has to say beforehand what an upgrade will change*
@@ -70,12 +70,12 @@ The sections overlap, and link to each other. Listing customers with their lates
 
 ### Benchmarks
 
-The section page shows everything in one chart, also the tasks where Prisma itself is slow. Behind it is a page for each: with little and with much data, alone and under load, and beside Prisma 7 and plain SQL. Its title names what is measured, in the term that developers use. The line below it gives the example from the shop, which is easy to picture. The table has both.
+The section page shows everything in one chart, also the tasks where Prisma itself is slow. Behind it is a page for each: with little and with much data, and beside Prisma 7 and plain SQL. The nine tasks of the shop's traffic are also shown under load, "List all orders" and "Find an order by its tracking number" with the most that a server can handle of them alone, and the others with little traffic only. A tool that fails under load is shown as failing, and with how many requests. Its title names what is measured, in the term that developers use. The line below it gives the example from the shop, which is easy to picture. The table has both.
 
 | | Page | What the code does |
 | --- | --- | --- |
 | **The whole shop** | The whole shop under load | all requests together, as more people use it: response time, requests per second, pauses |
-| | Memory | with little traffic, under load, over an hour, and when exporting 100,000 rows |
+| | Memory | of the server, for all tasks together: with little traffic, under load, over an hour, and when exporting 100,000 rows |
 | | Starting a new server | the first answer, and the time until normal speed |
 | | What a single call costs | twelve kinds of call without a web server, from reading one row to 5,000 |
 | **Reading** | Open a product page | one record with several relations |
@@ -91,21 +91,21 @@ The section page shows everything in one chart, also the tasks where Prisma itse
 | | Take the next order to pack | the next free row of a queue, with a row lock |
 | | Add 100 new products | a bulk create |
 | **Where Prisma itself is slow** | Import a customer with 20 orders | nested create: 43 queries for 20 orders of one item each, where five are enough |
-| | Look up the customer of each of 50 orders at the same time | one query for each. Prisma 7 batches them |
-| | Load a supplier's price list | upsert of many records: there is no single call for it yet |
+| | Look up the customer of each of 50 orders at the same time | concurrent lookups: one query for each. Prisma 7 batches them |
+| | Load a supplier's price list | bulk upsert: there is no single call for it yet. One SQL statement that is sent through Prisma is faster |
 
 The tasks are those of the [spec](spec.md).
 
 ### Best practices
 
-The code is for Prisma 8. Each page shows the slow way and the fast one: the code and the time of both, and why. If the fast way is SQL, or if the harm is done to other requests, as by a transaction that waits, it shows that. Where Prisma 7 behaves differently, the page says so.
+The code is for Prisma 8. Each page shows the slow way and the fast one: the code and the time of both, and why. If the fast way is SQL, or if the harm is done to other requests, as by a long-running transaction, it shows that. Where Prisma 7 behaves differently, the page says so.
 
 - Load related records in one call, with a limit, and not in a loop (N+1)
 - Put a limit on every list
 - Add an index for what you filter and sort by
 - Page through long lists with a cursor
 - Create many records in one call
-- Keep slow work out of transactions
+- Avoid long-running transactions, such as one that waits for a payment service
 - What to write where Prisma itself is slow, until that changes
 
 **If your app is slow** comes first, because these people are in the greatest hurry: a list of symptoms, such as "timed out fetching a connection" or "fast at first, slow with real data", each with the pages that may explain it. It also names causes that we don't measure, such as connections from serverless functions.
@@ -116,8 +116,8 @@ One page, in this order:
 
 1. **The whole shop on both versions,** with little traffic and at its limit.
 2. **Every request on both versions,** sorted by how much changes, in both directions. Prisma 7's option `relationJoins` stands beside its default, also where it is faster than Prisma 8. The clearest gain is the latest orders of customers who have many: by default, Prisma 7 reads them all.
-3. **What you can now write in one call:** totals and averages of related records, and taking the next free row.
-4. **What Prisma 7 did that Prisma 8 doesn't:** it batches lookups that are made at the same time, and ends a transaction after 5 seconds. When all connections are taken, a new transaction fails after 2 seconds in Prisma 7, and after 20 in Prisma 8.
+3. **What you can now write in one call:** the number and the sum of related records, and taking the next free row.
+4. **What Prisma 7 did that Prisma 8 doesn't:** it batches concurrent lookups, and ends a transaction after 5 seconds. When all connections are taken, a new transaction fails after 2 seconds in Prisma 7, and after 20 in Prisma 8.
 
 It says at the top that queries have to be rewritten, and links to the upgrade guide in the documentation.
 
