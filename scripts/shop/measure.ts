@@ -1,3 +1,4 @@
+import { connect } from 'node:net';
 import { cpus, release, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -5,7 +6,14 @@ import { commitAt, output, root } from '../builds.ts';
 import { run as runProgram } from '../processes.ts';
 import { allowedCores, main, onCores, requireNode, requireOnlyRun, shuffled } from '../tools.ts';
 import { answersOf, problemsOf, requireNoneUnexpected } from './answers.ts';
-import { type Client, prepareClients, type ShopServer, startShop, withLimits } from './clients.ts';
+import {
+  type Client,
+  prepareClients,
+  readPreparedClients,
+  type ShopServer,
+  startShop,
+  withMemoryLimit,
+} from './clients.ts';
 import { POSTGRES_SETTINGS, prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
 import { type Measurement, type Missing, readRun, toolNameOf, writeRun } from './results.ts';
@@ -33,26 +41,22 @@ const PLANS = {
   },
 };
 
-async function requireLimits(): Promise<void> {
-  await runProgram([...withLimits(SERVER_MEMORY_GB), 'true'], root).catch((error: Error) => {
+async function requireMemoryLimit(): Promise<void> {
+  await runProgram([...withMemoryLimit(SERVER_MEMORY_GB), 'true'], root).catch((error: Error) => {
     throw new Error(
       `The measurement limits the memory of the servers with systemd, and that doesn't work here: ${error.message}`,
     );
   });
 }
 
-/** Root can keep the servers from the internet, so it has to work then. */
+/** In a night, the tools are installed before the internet is cut off, and must not reach it afterwards. */
 async function requireNoInternet(): Promise<void> {
-  if (process.getuid?.() !== 0) return;
-  const connect = `require('node:net').connect(443, '1.1.1.1')
-    .on('connect', () => process.exit(1)).on('error', () => process.exit())
-    .setTimeout(3000, () => process.exit())`;
-  const command = [...withLimits(SERVER_MEMORY_GB), process.execPath, '-e', connect];
-  await runProgram(command, root).catch(() => {
-    throw new Error(
-      'The servers would reach the internet, although systemd was told to prevent it.',
-    );
+  const isReached = await new Promise((resolve) => {
+    const socket = connect({ host: '1.1.1.1', port: 443, timeout: 3000 });
+    socket.once('connect', () => resolve(true));
+    for (const event of ['error', 'timeout']) socket.once(event, () => resolve(false));
   });
+  if (isReached) throw new Error('The measured tools would reach the internet.');
 }
 
 await main(async () => {
@@ -61,8 +65,8 @@ await main(async () => {
     allowPositionals: true,
     options: {
       short: { type: 'boolean', default: false },
-      // Measures the others if a build can't be installed. By hand, a mistyped version should stop it at once.
-      'keep-going': { type: 'boolean', default: false },
+      // What nights/prepare.ts installed.
+      prepared: { type: 'boolean', default: false },
     },
   });
   const plan = values.short ? PLANS.short : PLANS.full;
@@ -78,16 +82,16 @@ await main(async () => {
     );
   }
   await requireOnlyRun();
-  await requireLimits();
-  await requireNoInternet();
+  await requireMemoryLimit();
+  if (values.prepared) await requireNoInternet();
   // This process sends the load generator its requests, so it stays away from the other cores.
   const [pin, pinArgs] = onCores([loadCore], []);
   await runProgram([pin, '--all-tasks', '--pid', ...pinArgs.slice(1), String(process.pid)], root);
 
   const generator = await prepareLoadGenerator();
-  const clients = await prepareClients(positionals.length > 0 ? positionals : ['latest'], {
-    keepGoing: values['keep-going'],
-  });
+  const clients = values.prepared
+    ? readPreparedClients()
+    : await prepareClients(positionals.length > 0 ? positionals : ['latest']);
   const [reference] = clients;
   if (reference === undefined) throw new Error('There is nothing to measure.');
   console.error(`Filling the shop with ${plan.customers} customers and ${plan.carts} carts`);
@@ -118,7 +122,7 @@ await main(async () => {
     startShop(client, url, { cores: [serverCore], memoryGb: SERVER_MEMORY_GB }).catch(
       async (error) => {
         // If this fails, too, the tool isn't to blame.
-        await requireLimits();
+        await requireMemoryLimit();
         throw error;
       },
     );
@@ -147,12 +151,12 @@ await main(async () => {
     console.error(`${i + 1} of ${order.length}: ${client.name}, about ${minutes} min`);
     let shop: ShopServer | undefined;
     try {
-      if (client.notInstalled) throw client.notInstalled;
+      if (client.notInstalled) throw new Error('It is not installed.');
       shop = await withFreshDatabase(({ url }) => serve(client, url));
       measurements.push(...(await measure(client, shop)));
     } catch (error) {
       const missing: Missing = client.notInstalled
-        ? { reason: 'not installed', details: client.notInstalled.message }
+        ? { reason: 'not installed', details: client.notInstalled }
         : missingAfter(error);
       console.error(`  ${missing.details}`);
       measurements.push(...measurementsWithoutFigures(client, plan, database.version, missing));

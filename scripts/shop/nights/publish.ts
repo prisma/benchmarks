@@ -69,9 +69,12 @@ function attempt<T>(problem: string, action: () => T): T | undefined {
 
 /** Copies the results that the branch doesn't have yet. */
 function fetchNew(machine: string[], results: string): void {
-  const remote = '/root/shop-nights/benchmarks/.builds/shop-results';
+  const remote = 'benchmarks/.builds/shop-results';
   const onMachine = (command: string) =>
-    output(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=30', ...machine, command]);
+    output([
+      ...['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=30', '-o', 'ForwardAgent=no'],
+      ...[...machine, command],
+    ]);
   const names = attempt('The machine that measures could not be reached.', () =>
     onMachine(`ls ${remote}`),
   );

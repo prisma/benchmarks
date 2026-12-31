@@ -20,6 +20,14 @@ export function findEngine(alternative = ''): string {
   return program;
 }
 
+/** Downloads the image of PostgreSQL, for a run that will have no internet. */
+export function pullPostgres(): void {
+  const { status, stderr } = spawnSync(findEngine(), ['pull', '--quiet', IMAGE], {
+    encoding: 'utf8',
+  });
+  if (status !== 0) throw new Error(`Could not download PostgreSQL: ${stderr}`);
+}
+
 interface PostgresOptions {
   readonly alternative?: string;
   /** For `docker run`. */

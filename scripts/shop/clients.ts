@@ -1,8 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   type Apps,
   type FailedBuild,
+  output,
   packagesOf,
   prepareBuilds,
   readManifest,
@@ -35,7 +36,7 @@ export interface Client {
   readonly runtime: string;
   readonly command: string[];
   /** Why it can't be started: its build could not be installed. */
-  readonly notInstalled?: Error;
+  readonly notInstalled?: string;
 }
 
 const SHOP_APPS: Apps = {
@@ -63,7 +64,7 @@ export async function prepareClients(
     SHOP_APPS,
     keepGoing ? (each) => failed.push(each) : undefined,
   );
-  const tools: { tool: Tool; app: string; notInstalled?: Error }[] = [
+  const tools: { tool: Tool; app: string; notInstalled?: string }[] = [
     {
       tool: { name: 'pg', version: dependencies.pg, code: 'shop/pg/calls.ts', packages },
       app: join(root, 'shop/pg/app.ts'),
@@ -94,7 +95,7 @@ export async function prepareClients(
         packages: [],
       },
       app: '',
-      notInstalled: error,
+      notInstalled: error.message,
     })),
   ];
   const runtimes = [
@@ -113,17 +114,20 @@ export async function prepareClients(
   );
 }
 
+const PREPARED = join(output, 'shop-clients.json');
+
+export const writePreparedClients = (clients: Client[]): void =>
+  writeFileSync(PREPARED, JSON.stringify(clients));
+
+export const readPreparedClients = (): Client[] => JSON.parse(readFileSync(PREPARED, 'utf8'));
+
 /**
  * Runs a command in a control group of its own. Both runtimes adapt their garbage collection to its
- * memory, and Linux counts the CPU time of all that runs in it. The command keeps its process id. It
- * reaches no other machine than `host`, if root starts it. Linux doesn't let others set that.
+ * memory, and Linux counts the CPU time of all that runs in it. The command keeps its process id.
  */
-export const withLimits = (memoryGb: number, host = '127.0.0.1'): string[] => [
+export const withMemoryLimit = (memoryGb: number): string[] => [
   ...['systemd-run', '--user', '--scope', '--quiet', '--collect'],
   ...['--property', `MemoryMax=${memoryGb}G`, '--property', 'MemorySwapMax=0'],
-  ...['IPAddressDeny=any', 'IPAddressAllow=localhost', `IPAddressAllow=${host}`].flatMap(
-    (address) => ['--property', address],
-  ),
 ];
 
 export interface Reply {
@@ -169,9 +173,7 @@ export async function startShop(
   limits?: Limits,
 ): Promise<ShopServer> {
   process.env['SHOP_DATABASE_URL'] = databaseUrl;
-  const limited = limits
-    ? [...withLimits(limits.memoryGb, new URL(databaseUrl).hostname), ...command]
-    : command;
+  const limited = limits ? [...withMemoryLimit(limits.memoryGb), ...command] : command;
   const { url, pid, ended, failure, stop } = await startApp(
     name,
     limits?.cores ?? [],

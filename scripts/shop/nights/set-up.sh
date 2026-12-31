@@ -1,20 +1,25 @@
 #!/usr/bin/env bash
 # Sets up an Ubuntu machine that measures the shop every night. Run it there as root:
 #   ssh root@<machine> bash -s < scripts/shop/nights/set-up.sh
-# It can be run again, for example to change the time. The machine needs no key or token: it only reads this
-# public repository and package registries. Another machine fetches the results (publish.ts).
+# It can be run again, for example to change the time.
+#
+# The machine runs the newest builds of many packages, so nothing of them runs as root. All of a night belongs
+# to the user `nights`, who has no sudo and no Docker, and so can't change the firewall. The machine needs no
+# key or token: it only reads this public repository and package registries. Another machine fetches the
+# results (publish.ts).
 set -euo pipefail
 
 branch=performance-site
+user=nights
+home=/home/$user
 # Nothing else uses this folder, because every night resets it.
-folder=/root/shop-nights/benchmarks
+folder=$home/benchmarks
 pnpm=10.27.0
 pnpm_sha256=0bbea51c4fe9dc0b5b94f147a2b7441fba3a75fe54f03a317149d738408e0496
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -yq docker.io git curl iproute2
-systemctl enable --now docker
+apt-get install -yq podman passt uidmap dbus-user-session git curl iproute2
 
 # Delays the network of the database.
 echo sch_netem > /etc/modules-load.d/shop-nights.conf
@@ -25,28 +30,66 @@ echo "$pnpm_sha256  /usr/local/bin/pnpm.new" | sha256sum --check --quiet
 chmod +x /usr/local/bin/pnpm.new
 mv /usr/local/bin/pnpm.new /usr/local/bin/pnpm
 
-[[ -d $folder ]] || git clone --quiet --branch "$branch" https://github.com/prisma/benchmarks "$folder"
+id "$user" > /dev/null 2>&1 || useradd --create-home --shell /bin/bash "$user"
+uid=$(id -u "$user")
+for group in sudo docker; do
+  if id -nG "$user" | grep -qw "$group"; then echo "$user is in the group $group" >&2; exit 1; fi
+done
+# Systemd's session of this user, which otherwise exists only while they are logged in.
+loginctl enable-linger "$user"
 
-# The servers run in systemd's session of root, which otherwise exists only while somebody is logged in.
-loginctl enable-linger root
+# Whoever may log in as root may fetch the results as this user, so that nobody follows this user's links as
+# root. For the same reason, the keys aren't in their home folder.
+install -m 644 /root/.ssh/authorized_keys "/etc/ssh/authorized_keys_$user"
+printf 'Match User %s\n  AuthorizedKeysFile /etc/ssh/authorized_keys_%s\n' "$user" "$user" > /etc/ssh/sshd_config.d/shop-nights.conf
+sshd -t
+systemctl reload ssh
+
+runuser -u "$user" -- env HOME="$home" bash -c "
+  set -e
+  mkdir -p ~/.config/containers
+  # Connects to PostgreSQL with less work than Podman's older default.
+  printf '[containers]\nnetns = \"pasta\"\n' > ~/.config/containers/containers.conf
+  [[ -d $folder ]] || git clone --quiet --branch $branch https://github.com/prisma/benchmarks $folder
+"
 
 # Nothing else may run beside the measurement, and updates are made by hand.
 systemctl disable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service || true
 
-cat > /etc/systemd/system/shop-night.service <<UNIT
+service="Type=oneshot
+User=$user
+Environment=HOME=$home XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus
+WorkingDirectory=$folder"
+cat > /etc/systemd/system/shop-prepare.service <<UNIT
 [Unit]
-Description=Measures the shop
-After=docker.service network-online.target
+Description=Installs what the shop is measured with
+After=network-online.target user@$uid.service
 Wants=network-online.target
 
 [Service]
-Type=oneshot
-Environment=HOME=/root XDG_RUNTIME_DIR=/run/user/0
-WorkingDirectory=$folder
-# The code of tonight brings the script of tonight.
+$service
 ExecStartPre=/usr/bin/git fetch --quiet origin $branch
+# The code of tonight brings the scripts of tonight.
 ExecStartPre=/usr/bin/git reset --quiet --hard FETCH_HEAD
-ExecStart=$folder/scripts/shop/nights/run.sh
+ExecStart=$folder/scripts/shop/nights/run.sh prepare
+TimeoutStartSec=2h
+UNIT
+# This service cuts the internet off for itself. The servers and PostgreSQL run in the session of the user,
+# for which root has to do it (+).
+offline="IPAddressDeny=any IPAddressAllow=127.0.0.1"
+cat > /etc/systemd/system/shop-night.service <<UNIT
+[Unit]
+Description=Measures the shop
+Requires=shop-prepare.service
+After=shop-prepare.service
+
+[Service]
+$service
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1
+ExecStartPre=+/usr/bin/systemctl set-property --runtime user-$uid.slice $offline
+ExecStart=$folder/scripts/shop/nights/run.sh measure
+ExecStopPost=+/usr/bin/systemctl set-property --runtime user-$uid.slice IPAddressDeny= IPAddressAllow=
 TimeoutStartSec=12h
 UNIT
 cat > /etc/systemd/system/shop-night.timer <<UNIT
