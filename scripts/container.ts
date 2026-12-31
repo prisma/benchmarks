@@ -11,14 +11,15 @@ const succeeds = (program: string, ...args: string[]) =>
 /**
  * Starts PostgreSQL in a container on a free local port, and returns its address. The container ends
  * with this command. If the command was killed, the next one removes the container: only one runs at
- * a time, so one that exists has been left behind.
+ * a time, so one that exists has been left behind. `alternative` tells whoever has neither Docker nor
+ * Podman what else they can do.
  */
-export function startPostgres(): string {
+export function startPostgres(alternative = ''): string {
   // `info` also fails where Docker is installed and not running.
   const program = ['docker', 'podman'].find((each) => succeeds(each, 'info'));
   if (program === undefined) {
     throw new Error(
-      'The benchmark starts PostgreSQL with Docker or Podman, and neither is running here. Start one of them, or set SHOP_DATABASE_URL to an empty PostgreSQL database of your own.',
+      `The benchmark starts PostgreSQL with Docker or Podman, and neither is running here. Start one of them${alternative}.`,
     );
   }
   const remove = () => spawnSync(program, ['rm', '--force', '--volumes', NAME]);

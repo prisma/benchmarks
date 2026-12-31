@@ -177,7 +177,7 @@ The command starts one web server after the other, for every tool on both runtim
 | `GET /customers?after=<id>` | checks the session, and reads 50 customers, each with the latest 3 orders |
 | `POST /checkout/<cart id>` | checks the session. Then, in one transaction, creates an order from a cart with 1 to 5 items, reduces the stock, and empties the cart |
 
-- **`shop/schema.sql` and `shop/seed.sql`** make the tables and fill them. All tools use the same tables, so whoever changes one also changes `prisma7/schema.prisma` and `prisma8/contract.prisma`. The rows follow from the number of customers: the check uses 5,000 with 50,000 orders, and 50,000 customers get 500,000 orders.
+- **`shop/schema.sql` and `shop/seed.sql`** make the tables and fill them. All tools use the same tables, so whoever changes one also changes `prisma7/schema.prisma` and `prisma8/contract.prisma`. The number of customers sets the size: the check uses 5,000 with 50,000 orders, and 50,000 customers get 500,000 orders. The number of carts is set apart, because every checkout uses one up.
 - **`shop/<tool>/calls.ts`** has the database calls of a tool. To add a request, add its call to `Calls` in `shop/server.ts`, write it for each tool, give it a route there, and ask for it in `scripts/shop/answers.ts`.
 - **Write each call as a user of the tool would,** and as its documentation teaches. For `pg`, write good SQL by hand, in one statement where that works, because `pg` shows how fast the work can be without an ORM.
-- **`pnpm shop:test-check`** shows that the check works: it plants a wrong answer and a wrong stored row for each tool, and expects that they are found. Run it when you change the check.
+- **`pnpm shop:test-check`** shows that the check works: it plants a wrong answer, a wrong stored row and a failure for each tool, and expects that they are found. Run it when you change the check.

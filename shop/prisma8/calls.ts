@@ -1,7 +1,7 @@
 import { and, or } from '@prisma/orm-postgres/orm-client';
 import postgres from '@prisma/orm-postgres/runtime';
 import { contractFromJson } from '@prisma/orm-postgres/static';
-import { type Calls, CartConflict, databaseUrl, orderOf } from '../server.ts';
+import { type Calls, CheckoutRefused, databaseUrl, newOrderOf } from '../server.ts';
 import type { Contract } from './contract.d.ts';
 import contractJson from './contract.json' with { type: 'json' };
 
@@ -28,9 +28,9 @@ export const calls: Calls = {
         // would wait for each other.
         .include('items', (items) => items.orderBy((i) => i.productId.asc()).include('product'))
         .first();
-      if (cart === null || cart.items.length === 0) throw new CartConflict();
+      if (cart === null || cart.items.length === 0) throw new CheckoutRefused();
 
-      const { totalCents, items } = orderOf(cart.items);
+      const { totalCents, items } = newOrderOf(cart.items);
       const order = await Order.create({ customerId, totalCents, items: (i) => i.create(items) });
       for (const { productId, quantity } of items) {
         await Product.where({ id: productId }).updateFirst((p, { fns }) => ({
@@ -49,7 +49,7 @@ export const calls: Calls = {
           ),
         )
         .deleteAndCount();
-      if (count < items.length) throw new CartConflict();
+      if (count < items.length) throw new CheckoutRefused();
       return order;
     }),
 };

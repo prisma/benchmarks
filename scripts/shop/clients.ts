@@ -10,11 +10,11 @@ export interface Client {
   readonly command: string[];
 }
 
-const SHOP: Apps = {
+const SHOP_APPS: Apps = {
   folder: 'shop',
-  others: /^(pg|prisma7|.*\.sql$)/,
+  exclude: /^(pg|prisma7|.*\.sql$)/,
   config: 'prisma8/prisma.config.ts',
-  installed: 'shop',
+  buildsFolder: 'shop',
 };
 
 /** `pg`, Prisma 7 and the named builds of Prisma 8, each on Node and on Bun. */
@@ -27,7 +27,7 @@ export async function prepareClients(builds: string[]): Promise<Client[]> {
       name: `Prisma ${dependencies['@prisma/client']}`,
       app: join(root, 'shop/prisma7/app.ts'),
     },
-    ...(await prepareBuilds(builds, SHOP)).map(({ version, folder }) => ({
+    ...(await prepareBuilds(builds, SHOP_APPS)).map(({ version, folder }) => ({
       name: `Prisma ${version}`,
       app: join(folder, 'shop/prisma8/app.ts'),
     })),
@@ -50,12 +50,15 @@ export interface Reply {
   readonly body: unknown;
 }
 
-export interface Shop {
+export interface ShopServer {
   ask(method: 'GET' | 'POST', path: string, token?: string): Promise<Reply>;
   stop(): void;
 }
 
-export async function startShop({ name, command }: Client, databaseUrl: string): Promise<Shop> {
+export async function startShop(
+  { name, command }: Client,
+  databaseUrl: string,
+): Promise<ShopServer> {
   process.env['SHOP_DATABASE_URL'] = databaseUrl;
   const { url, failure, stop } = await startApp(name, [], command);
   return {

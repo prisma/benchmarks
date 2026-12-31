@@ -29,8 +29,9 @@ jobs:
       # Fails when a client answers wrongly. Its numbers are not judged.
       - name: Run the benchmark briefly
         run: pnpm compare latest dev --rounds 1 --requests customer,checkout
-      # Fails when a tool answers wrongly on Node or on Bun, and when the check misses a planted error.
+      # Fails when pg, Prisma 7 or Prisma 8 answers the shop's requests wrongly, on Node or on Bun.
       - run: pnpm shop:check
+      # Fails when that check misses a planted error.
       - run: pnpm shop:test-check
       # After these runs, because it also checks the apps against the builds that they installed.
       - run: pnpm typecheck

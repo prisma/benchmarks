@@ -8,12 +8,12 @@ export interface Calls {
   session(token: string): PromiseLike<{ customerId: number; expiresAt: Date } | null>;
   /** 50 customers after an id, each with the latest 3 orders. */
   customerList(after: number): PromiseLike<object[]>;
-  /** Turns a customer's cart into an order, and returns the order. Throws `CartConflict`. */
+  /** Turns a customer's cart into an order, and returns the order. Throws `CheckoutRefused`. */
   checkout(customerId: number, cartId: number): PromiseLike<object>;
 }
 
 /** The customer has no such cart, or it is empty, or it has changed since the checkout read it. */
-export class CartConflict extends Error {}
+export class CheckoutRefused extends Error {}
 
 interface Line {
   productId: number;
@@ -21,7 +21,7 @@ interface Line {
   product: { priceCents: number };
 }
 
-export function orderOf(cart: readonly Line[]) {
+export function newOrderOf(cart: readonly Line[]) {
   const items = cart.map(({ productId, quantity, product: { priceCents } }) => ({
     productId,
     quantity,
@@ -31,13 +31,13 @@ export function orderOf(cart: readonly Line[]) {
   return { totalCents, items };
 }
 
-interface Request {
+interface ShopRequest {
   readonly method: string | undefined;
   readonly url: string | undefined;
   readonly authorization: string | null | undefined;
 }
 
-async function customerOf(calls: Calls, { authorization }: Request) {
+async function customerIdOf(calls: Calls, { authorization }: ShopRequest) {
   const token = authorization?.replace('Bearer ', '');
   const session = token ? await calls.session(token) : null;
   return session !== null && session.expiresAt > new Date() ? session.customerId : undefined;
@@ -45,7 +45,7 @@ async function customerOf(calls: Calls, { authorization }: Request) {
 
 type Answer = readonly [status: number, body: unknown];
 
-async function route(calls: Calls, request: Request): Promise<Answer> {
+async function route(calls: Calls, request: ShopRequest): Promise<Answer> {
   const { pathname, searchParams } = new URL(request.url ?? '/', 'http://localhost');
   const [, kind, id] = pathname.split('/');
   const page = `${request.method} ${kind}`;
@@ -55,7 +55,7 @@ async function route(calls: Calls, request: Request): Promise<Answer> {
     return product === null ? [404, 'No such product'] : [200, product];
   }
 
-  const customerId = await customerOf(calls, request);
+  const customerId = await customerIdOf(calls, request);
   if (customerId === undefined) return [401, 'Not logged in'];
 
   if (page === 'GET customers') {
@@ -65,11 +65,11 @@ async function route(calls: Calls, request: Request): Promise<Answer> {
   return [404, 'No such page'];
 }
 
-async function answer(calls: Calls, request: Request): Promise<Answer> {
+async function answer(calls: Calls, request: ShopRequest): Promise<Answer> {
   try {
     return await route(calls, request);
   } catch (error) {
-    if (error instanceof CartConflict) return [409, 'This cart is empty or has changed'];
+    if (error instanceof CheckoutRefused) return [409, 'This cart is empty or has changed'];
     console.error(error);
     return [500, String(error)];
   }
@@ -92,11 +92,9 @@ function serveOnNode(calls: Calls): void {
 
 /** The part of Bun's API that this uses. Bun's own types would declare its globals for Node's code, too. */
 interface Bun {
-  serve(options: {
+  serve(options: { port: number; hostname: string; fetch(request: Request): Promise<Response> }): {
     port: number;
-    hostname: string;
-    fetch(request: globalThis.Request): Promise<Response>;
-  }): { port: number };
+  };
 }
 
 function serveOnBun(calls: Calls, bun: Bun): void {

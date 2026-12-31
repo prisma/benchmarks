@@ -27,18 +27,18 @@ export interface Apps {
   /** Their folder in this repository, and in each build. */
   readonly folder: string;
   /** What in this folder isn't for Prisma 8. */
-  readonly others: RegExp;
+  readonly exclude: RegExp;
   /** The Prisma config in this folder. */
   readonly config: string;
   /** The folder in `.builds` for the builds. */
-  readonly installed: string;
+  readonly buildsFolder: string;
 }
 
-const TEN_REQUESTS: Apps = {
+const TEN_REQUEST_APPS: Apps = {
   folder: 'apps',
-  others: /^(pg|prisma7)/,
+  exclude: /^(pg|prisma7)/,
   config: 'shop.config.ts',
-  installed: 'installed',
+  buildsFolder: 'installed',
 };
 
 /** Where a build comes from: its version and commit, and what to install for each package. */
@@ -63,8 +63,8 @@ const isPath = (name: string) => name.includes('/');
  * registry. Every run installs all its builds again, so that they get their other packages at the
  * same moment, and differ only where they ask for something else.
  */
-export async function prepareBuilds(names: string[], apps = TEN_REQUESTS): Promise<Build[]> {
-  const installed = join(output, apps.installed);
+export async function prepareBuilds(names: string[], apps = TEN_REQUEST_APPS): Promise<Build[]> {
+  const installed = join(output, apps.buildsFolder);
   const sources: Source[] = [];
   for (const [i, name] of names.entries()) {
     sources.push(await findSource(name, join(output, 'checkouts', String(i + 1))));
@@ -196,7 +196,7 @@ async function addApps(folder: string, apps: Apps): Promise<void> {
   const source = join(root, apps.folder);
   cpSync(source, join(folder, apps.folder), {
     recursive: true,
-    filter: (path) => !apps.others.test(relative(source, path)),
+    filter: (path) => !apps.exclude.test(relative(source, path)),
   });
   const emit = "import { runOrmBin } from '@prisma/orm-toolchain/cli'; await runOrmBin();";
   writeFileSync(join(folder, 'prisma.mjs'), emit);

@@ -1,8 +1,8 @@
--- Fills the tables for as many customers as the setting shop.customers says, a multiple of 100. Each
--- has a session and a cart, and there are ten times as many orders and a tenth as many products. The
--- same number always gives the same rows.
+-- Fills the tables with as many customers as the setting shop.customers says, a multiple of 100, and as
+-- many carts as shop.carts says. Each customer has a session, and there are ten times as many orders
+-- and a tenth as many products. The same numbers always give the same rows.
 create temp table size as
-select customers, customers / 10 as products
+select customers, customers / 10 as products, current_setting('shop.carts')::int as carts
 from (select current_setting('shop.customers')::int as customers) setting;
 
 insert into "Customer" (id, email, name, phone, city, country, "createdAt")
@@ -25,17 +25,18 @@ select id, 'SKU-' || lpad(id::text, 8, '0'), 'Product ' || id,
   id % 50 > 0, timestamptz '2025-01-01Z' + id * interval '1 hour 1 millisecond'
 from size, generate_series(1, products) id;
 
--- The product on a line of a cart or an order. No two lines of the same one have the same product.
-create function pg_temp.product_of(owner integer, line integer) returns integer stable language sql
-return 1 + (owner * 31 + line * 3) % (select products from size);
+-- The product on a line of a cart or an order. The lines of one cart, or of one order, all have
+-- different products.
+create function pg_temp.product_of(cart_or_order integer, line integer) returns integer stable language sql
+return 1 + (cart_or_order * 31 + line * 3) % (select products from size);
 
 insert into "Cart" (id, "customerId", "createdAt")
-select id, id, timestamptz '2025-12-31Z' + id * interval '1 second'
-from size, generate_series(1, customers) id;
+select id, 1 + (id - 1) % customers, timestamptz '2025-12-31Z' + id * interval '1 second'
+from size, generate_series(1, carts) id;
 -- Carts have 1 to 5 items in turn.
 insert into "CartItem" ("cartId", "productId", quantity)
 select cart, pg_temp.product_of(cart, line), 1 + (cart + line) % 3
-from size, generate_series(1, customers) cart, generate_series(1, 1 + (cart - 1) % 5) line;
+from size, generate_series(1, carts) cart, generate_series(1, 1 + (cart - 1) % 5) line;
 
 -- Some customers order more than others: of each ten in a row, the first has no orders and the last 35.
 -- The orders of all of them come in a mixed sequence, as over time.
@@ -60,6 +61,6 @@ select * from line order by "orderId", "productId";
 select setval(pg_get_serial_sequence('"Customer"', 'id'), customers),
   setval(pg_get_serial_sequence('"Session"', 'id'), customers + 1),
   setval(pg_get_serial_sequence('"Product"', 'id'), products),
-  setval(pg_get_serial_sequence('"Cart"', 'id'), customers),
+  setval(pg_get_serial_sequence('"Cart"', 'id'), carts),
   setval(pg_get_serial_sequence('"Order"', 'id'), customers * 10)
 from size;

@@ -23,7 +23,7 @@ create table "Product" (
   name text not null,
   description text not null,
   "priceCents" integer not null,
-  -- So a checkout fails, whichever tool sends it, when it would sell more than there is.
+  -- The check makes a checkout fail when it would sell more than there is, whichever tool sends it.
   stock integer not null check (stock >= 0),
   "weightGrams" integer,
   attributes jsonb not null,

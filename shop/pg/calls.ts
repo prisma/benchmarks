@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { type Calls, CartConflict, databaseUrl } from '../server.ts';
+import { type Calls, CheckoutRefused, databaseUrl } from '../server.ts';
 
 const pool = new pg.Pool({ connectionString: databaseUrl, max: 10 });
 
@@ -54,7 +54,7 @@ export const calls: Calls = {
   },
   async checkout(customerId, cartId) {
     const { rows } = await pool.query(CHECKOUT, [cartId, customerId]);
-    if (rows.length === 0) throw new CartConflict();
+    if (rows.length === 0) throw new CheckoutRefused();
     return rows[0];
   },
 };

@@ -1,5 +1,5 @@
 import { PrismaPg } from '@prisma/adapter-pg';
-import { type Calls, CartConflict, databaseUrl, orderOf } from '../server.ts';
+import { type Calls, CheckoutRefused, databaseUrl, newOrderOf } from '../server.ts';
 import { PrismaClient } from './client/client.ts';
 
 const prisma = new PrismaClient({
@@ -27,9 +27,9 @@ export const calls: Calls = {
         // would wait for each other.
         include: { items: { orderBy: { productId: 'asc' }, include: { product: true } } },
       });
-      if (cart === null || cart.items.length === 0) throw new CartConflict();
+      if (cart === null || cart.items.length === 0) throw new CheckoutRefused();
 
-      const { totalCents, items } = orderOf(cart.items);
+      const { totalCents, items } = newOrderOf(cart.items);
       const order = await tx.order.create({
         data: { customerId, totalCents, items: { create: items } },
       });
@@ -45,7 +45,7 @@ export const calls: Calls = {
       const { count } = await tx.cartItem.deleteMany({
         where: { cartId, OR: items.map(({ productId, quantity }) => ({ productId, quantity })) },
       });
-      if (count < items.length) throw new CartConflict();
+      if (count < items.length) throw new CheckoutRefused();
       return order;
     }),
 };

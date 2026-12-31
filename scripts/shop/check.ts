@@ -1,24 +1,27 @@
 import type { Answers } from '../check.ts';
 import { main, requireNode, requireOnlyRun } from '../tools.ts';
-import { answersOf, CUSTOMERS, problemsOf } from './answers.ts';
+import { answersOf, CUSTOMER_COUNT, problemsOf } from './answers.ts';
 import { prepareClients, startShop } from './clients.ts';
-import { openShop } from './database.ts';
+import { prepareDatabase } from './database.ts';
 
 await main(async () => {
   requireNode();
   await requireOnlyRun();
   const names = process.argv.slice(2);
   const clients = await prepareClients(names.length > 0 ? names : ['latest']);
-  const withCopy = await openShop(CUSTOMERS);
+  const withFreshDatabase = await prepareDatabase({
+    customers: CUSTOMER_COUNT,
+    carts: CUSTOMER_COUNT,
+  });
 
   let expected: Answers | undefined;
   let failed = 0;
   for (const client of clients) {
     let failure: Error | undefined;
-    const problems = await withCopy(async (copy) => {
-      const shop = await startShop(client, copy.url);
+    const problems = await withFreshDatabase(async (fresh) => {
+      const shop = await startShop(client, fresh.url);
       try {
-        const answers = await answersOf(shop, copy);
+        const answers = await answersOf(shop, fresh);
         expected ??= answers;
         return problemsOf(expected, answers);
       } finally {
