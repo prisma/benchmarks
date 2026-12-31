@@ -130,7 +130,7 @@ The rule is to use what users have by default. These are all the choices that to
 | Setting | We use | Users have | Effect, and how we know |
 |---|---|---|---|
 | V8's memory reducer (`--memory-reducer`), which throws away optimised code when a server is quiet | on | on | See "One server at a time" |
-| Connection pool | 10 | 10, in all three tools | With 10, `pg` carried 2, 4, 7 and 8% less than with 30 in four side trials, and Prisma 8 no clear difference. Shop requests send more queries, so the pool may hold `pg` back more. Each limit says whether the connections set it, and `pg` is then marked "at least" |
+| Connection pool | 10 | 10, in all three tools | With 10 and 32 requests under way, `pg` carried 3 to 7% less than with 30 in four side trials, and Prisma 8 showed no clear difference. Shop requests send more queries, so the pool may hold `pg` back more. Each limit says whether the connections set it, and `pg` is then marked "at least" |
 | Cores for Node | 1 of the virtual machine's 4 | often 1, such as Vercel's default | With two, in one run, Prisma 8 had 52 answers over 30 ms instead of 186. The results say that there is one core |
 | Memory for the web server | 2 GB | 2 GB is Vercel's default for one core | Node adapts its garbage collection to it, so another size gives other pauses |
 | PostgreSQL's files | in memory | on a disk | Commits don't wait for a disk. This shortens writes for all tools alike, so it makes Prisma's part of the time look larger, not smaller. Measured once, before the nightly run |
@@ -267,7 +267,7 @@ A small daily workflow on GitHub looks at the date of the newest results, and op
 
 ## Where the tests run
 
-**On an ordinary virtual machine on one of Prisma's shared servers,** without cores of its own. So neighbours make the lines move more. Comparisons between the tools can be relied on, milliseconds are approximate. Its processor is an AMD EPYC 9254.
+**On an ordinary virtual machine that shares its processor with other programs,** without cores of its own. So these make the lines move more. Comparisons between the tools can be relied on, milliseconds are approximate. Its processor is an AMD EPYC 9254.
 
 | It needs | For what |
 |---|---|
@@ -292,17 +292,11 @@ A small daily workflow on GitHub looks at the date of the newest results, and op
 | Installing, seeding, checking | 25 min |
 | **All** | **about 8 h 40 min** |
 
-It starts at 21:00 UTC and is done by about 05:40.
-
 **Nothing else runs in the virtual machine beside the tests,** and updates of the system are made by hand, one at a time. The chart marks each. Each result names the processor, kernel, runtime, PostgreSQL and settings.
 
-**Security.** The machine runs the newest builds and many packages by others:
+**No code from outsiders runs on the machine.** Anybody can open a pull request in this public repository, so its checks run on GitHub, and of this repository, the machine runs only what has been merged. The tools are measured without access to the internet.
 
-- **No code from outsiders.** It isn't a GitHub runner, because `prisma/benchmarks` is public, and a pull request could then run code on it. The machine fetches `main` itself, once a night. CI for pull requests stays on GitHub.
-- **No secrets where packages run.** Installing and measuring happen in containers without keys, and measuring without internet. A separate user, who runs none of the packages, checks the results and publishes them, with a key that can write only to `prisma/benchmarks`. `main` has to be protected there.
-- **No way to Prisma's internal systems.** Only maintainers of this benchmark can log in.
-
-**If the machine fails,** there is no second one, and results stop until it is replaced. A script in the repository sets up a new machine. The chart marks the change. Published results stay.
+**If the machine has to be replaced,** a script in the repository sets up a new one, and the chart marks the change. Published results stay.
 
 ## Bun
 

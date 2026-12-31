@@ -67,7 +67,7 @@ These side trials ran once each, so their sizes are rough.
 - **A generator that waits for slow answers:** with a `pg` server that stops 300 ms every 5 s, it showed a p95 of 5.5 ms. The truth was 64 ms.
 - **Too much load:** all failed requests of the full runs came from a step at 100% of capacity, where the queue only grows. No table above uses it.
 - **A proxy for the delay** added 0.2 to 0.3 ms too much, and takes CPU time from PostgreSQL's cores. Use `netem`.
-- **Ten connections** held `pg` back by 2 to 7% at full load. For Prisma I saw no clear effect.
+- **Ten connections** instead of 30 held `pg` back by 3 to 7% at full load with 32 requests at once, in four side trials. For Prisma 8 I saw no clear effect there (from 1% more to 3% less). With 64 at once, `pg` carried 2 to 7% less, and Prisma 8 5 to 7%.
 - **Cold servers:** at 200/s, Prisma 8's p50 was 3.8 ms in the first 2 s and 2.4 ms after a minute.
 - **The memory reducer** raised Prisma 8's p50 by about 10% at 10/s and 100/s. We switch it off, but users have it on.
 - **One client after the other:** traffic drifted by up to 8% between rounds. Turns cancel that.
@@ -81,4 +81,4 @@ These side trials ran once each, so their sizes are rough.
 - **One day only:** processors will change from night to night, so a course over time needs a fixed reference version in every run, as today.
 - **The mix:** a fifth of the requests read 500 rows, which few apps do.
 
-`code/` has the programs of this trial, which was thrown away afterwards and doesn't run by itself. `main1.txt` (runs 1 to 6), `long.txt` (L1 to L3) and `slo.txt` have the full results as `main.mjs` and similar scripts printed them. The time of every single response, 128 MB, isn't in the repository.
+`code/` has the programs of this trial, which was thrown away afterwards and doesn't run by itself. `main1.txt` (runs 1 to 6), `long.txt` (L1 to L3) and `slo.txt` have the full results as `main.mjs`, `long.mjs` and a similar script printed them. The two scripts are here to show how the figures were worked out. They don't run by themselves, because the time of every single response, 128 MB, and the file `brief.mjs` that reads it aren't in the repository.

@@ -131,7 +131,7 @@ Every result is published, with its date, versions, conditions, code and SQL. Th
 
 One command repeats the test of the shop on Node in about an hour. It needs Linux, four CPU cores, and Docker or Podman. Options add Bun and the other tests.
 
-Ours run every night on an ordinary virtual machine on one of Prisma's shared servers. Each tool runs once a night, one after the other, in a new random order. Only memory is measured for all at the same time.
+Ours run every night on an ordinary virtual machine that shares its processor with other programs. Each tool runs once a night, one after the other, in a new random order. Only memory is measured for all at the same time.
 
 ## 7. What isn't measured
 

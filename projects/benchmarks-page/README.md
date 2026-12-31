@@ -14,4 +14,6 @@ Each question has one document. If two disagree, the one that stands higher in t
 
 Two texts are in work: [page-titles.md](page-titles.md), what each page says and its title, and [front-page.md](front-page.md), the text of the front page.
 
+The site and its tests are built on the branch `performance-site` until they work, and then come to `main`.
+
 The research behind them is in [`trials/`](../../trials).
