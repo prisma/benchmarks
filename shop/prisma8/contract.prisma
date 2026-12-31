@@ -1,0 +1,90 @@
+// use prisma-8
+
+capabilities {
+  +postgres16
+  +postgresDriver
+}
+
+model Customer {
+  id        Int       @id @default(autoincrement())
+  email     String    @unique
+  name      String
+  phone     String?
+  city      String
+  country   String
+  createdAt DateTime  @default(now())
+  sessions  Session[]
+  carts     Cart[]
+  orders    Order[]
+}
+
+model Session {
+  id         Int      @id @default(autoincrement())
+  token      String   @unique
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  expiresAt  DateTime
+
+  @@index([customerId])
+}
+
+model Product {
+  id          Int         @id @default(autoincrement())
+  sku         String      @unique
+  name        String
+  description String
+  priceCents  Int
+  stock       Int
+  weightGrams Int?
+  attributes  Json(storage: jsonb)
+  published   Boolean     @default(true)
+  createdAt   DateTime    @default(now())
+  cartItems   CartItem[]
+  orderItems  OrderItem[]
+}
+
+model Cart {
+  id         Int        @id @default(autoincrement())
+  customerId Int
+  customer   Customer   @relation(fields: [customerId], references: [id])
+  createdAt  DateTime   @default(now())
+  items      CartItem[]
+
+  @@index([customerId])
+}
+
+model CartItem {
+  cartId    Int
+  cart      Cart    @relation(fields: [cartId], references: [id])
+  productId Int
+  product   Product @relation(fields: [productId], references: [id])
+  quantity  Int
+
+  @@id([cartId, productId])
+  @@index([productId])
+}
+
+model Order {
+  id         Int         @id @default(autoincrement())
+  customerId Int
+  customer   Customer    @relation(fields: [customerId], references: [id])
+  status     String      @default("open")
+  totalCents Int
+  placedAt   DateTime    @default(now())
+  items      OrderItem[]
+
+  @@index([customerId, id])
+}
+
+model OrderItem {
+  id         Int     @id @default(autoincrement())
+  orderId    Int
+  order      Order   @relation(fields: [orderId], references: [id])
+  productId  Int
+  product    Product @relation(fields: [productId], references: [id])
+  quantity   Int
+  priceCents Int
+
+  @@index([orderId])
+  @@index([productId])
+}

@@ -1,4 +1,5 @@
 .builds/
 apps/prisma7-client/
+shop/prisma7/client/
 node_modules/
 wip/

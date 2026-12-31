@@ -49,10 +49,17 @@ export function requireCores(): void {
  */
 export const SERVER_FLAGS = ['--no-memory-reducer'];
 
+export function pinnedVersion(runtime: 'node' | 'bun'): string {
+  const manifest = readFileSync(join(import.meta.dirname, '../package.json'), 'utf8');
+  const runtimes: { name: string; version: string }[] = JSON.parse(manifest).devEngines.runtime;
+  const version = runtimes.find(({ name }) => name === runtime)?.version;
+  if (version === undefined) throw new Error(`package.json names no version of ${runtime}`);
+  return version;
+}
+
 /** Each version of Node may cost something else, so all numbers are from one. */
 export function requireNode(running: string = process.versions.node): void {
-  const manifest = readFileSync(join(import.meta.dirname, '../package.json'), 'utf8');
-  const { version } = JSON.parse(manifest).devEngines.runtime;
+  const version = pinnedVersion('node');
   if (running !== version) {
     throw new Error(
       `The benchmark measures with Node ${version}, and this is ${running}. Start it with pnpm 10, which downloads that version: pnpm compare`,

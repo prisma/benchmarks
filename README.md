@@ -158,4 +158,26 @@ New issues are assigned to the login in the repository's variable `NIGHTLY_ASSIG
 - **Each build is installed as you would install it,** from the npm registry, in a folder of its own. The report names the commit of prisma/orm that it was made from, and lists the packages by others of which the builds got different versions.
 - The versions of Prisma 7, `pg` and Node are in `package.json`. The samples of every round, and the versions of all packages that ran, are kept in `.builds/results`. `pnpm show <file>` prints the report of such a file again.
 
-To work on the benchmark itself, run `pnpm lint`, `pnpm test` and `pnpm typecheck`. The last one needs what a `pnpm compare` generates and installs, so run that first. `pnpm compare latest --rounds 1 --requests customer` is enough. On a system for which Prisma 7 has no engines, such as NixOS, set `PRISMA_SCHEMA_ENGINE_BINARY` to the path of any program: Prisma 7 looks for that engine, but doesn't run it here.
+To work on the benchmark itself, run `pnpm lint`, `pnpm test` and `pnpm typecheck`. The last one needs what `pnpm compare` and `pnpm shop:check` generate and install, so run both first. Of the former, `pnpm compare latest --rounds 1 --requests customer` is enough. On a system for which Prisma 7 has no engines, such as NixOS, set `PRISMA_SCHEMA_ENGINE_BINARY` to the path of any program: Prisma 7 looks for that engine, but doesn't run it here.
+
+## The shop: a second benchmark, being built
+
+The benchmark above measures the CPU time of single calls. We are building another one, which will show whether an app is fast enough on Prisma 8: an online shop under load, on `pg`, Prisma 7 and Prisma 8, each on Node and on Bun. So far, it has three requests and **measures nothing yet**. It only checks that all tools do the same work:
+
+```bash
+pnpm shop:check              # with the last release of Prisma 8
+pnpm shop:check latest dev   # or with any builds that pnpm compare takes
+```
+
+The command starts one web server after the other, for every tool on both runtimes. Each gets a fresh copy of the same database. Its answers, and the rows that it stored, have to equal those of `pg` on Node. Otherwise the command shows what differs, and fails. It takes less than a minute, and needs Docker or Podman. Node and Bun come with `pnpm install`, in the versions that `package.json` names. On Node, the servers use `node:http`, and on Bun `Bun.serve`. All else is the same code.
+
+| Request | What it does |
+|---|---|
+| `GET /products/<id>` | reads a product |
+| `GET /customers?after=<id>` | checks the session, and reads 50 customers, each with the latest 3 orders |
+| `POST /checkout/<cart id>` | checks the session. Then, in one transaction, creates an order from a cart with 1 to 5 items, reduces the stock, and empties the cart |
+
+- **`shop/schema.sql` and `shop/seed.sql`** make the tables and fill them. All tools use the same tables, so whoever changes one also changes `prisma7/schema.prisma` and `prisma8/contract.prisma`. The number of customers sets the size: the check uses 5,000 with 50,000 orders, and 50,000 customers get 500,000 orders. The number of carts is set apart, because every checkout uses one up.
+- **`shop/<tool>/calls.ts`** has the database calls of a tool. To add a request, add its call to `Calls` in `shop/server.ts`, write it for each tool, give it a route there, and ask for it in `scripts/shop/answers.ts`.
+- **Write each call as a user of the tool would,** and as its documentation teaches. For `pg`, write good SQL by hand, in one statement where that works, because `pg` shows how fast the work can be without an ORM.
+- **`pnpm shop:test-check`** shows that the check works: it plants a wrong answer, a wrong stored row and a failure for each tool, and expects that they are found. Run it when you change the check.

@@ -12,9 +12,10 @@ export interface Program {
   stop(): void;
 }
 
-/** Switches off what Prisma 7, Prisma 8 and turbo, which builds a checkout, report to their makers. */
+/** Switches off what Prisma 7, Prisma 8, Bun and turbo, which builds a checkout, report to their makers. */
 export const NO_TELEMETRY = {
   CHECKPOINT_DISABLE: '1',
+  DO_NOT_TRACK: '1',
   PRISMA_DISABLE_TELEMETRY: '1',
   PRISMA_HIDE_UPDATE_MESSAGE: '1',
   TURBO_TELEMETRY_DISABLED: '1',

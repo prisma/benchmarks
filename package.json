@@ -9,19 +9,28 @@
     "keep": "node scripts/keep.ts",
     "show": "node scripts/show.ts",
     "nightly": "node scripts/nightly/nightly.ts",
+    "shop:check": "node scripts/shop/check.ts",
+    "shop:test-check": "node --test scripts/shop/planted.ts",
     "lint": "biome check . --error-on-warnings",
     "test": "node --test \"scripts/**/*.test.ts\"",
-    "typecheck": "tsc && for build in .builds/installed/*/tsconfig.json; do [ ! -e \"$build\" ] || tsc --project \"$build\" || exit 1; done"
+    "typecheck": "tsc && for build in .builds/installed/*/tsconfig.json .builds/shop/*/tsconfig.json; do [ ! -e \"$build\" ] || tsc --project \"$build\" || exit 1; done"
   },
   "engines": {
     "pnpm": ">=10"
   },
   "devEngines": {
-    "runtime": {
-      "name": "node",
-      "version": "24.24.0",
-      "onFail": "download"
-    }
+    "runtime": [
+      {
+        "name": "node",
+        "version": "24.24.0",
+        "onFail": "download"
+      },
+      {
+        "name": "bun",
+        "version": "1.5.0",
+        "onFail": "download"
+      }
+    ]
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",

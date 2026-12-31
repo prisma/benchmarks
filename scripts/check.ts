@@ -41,7 +41,7 @@ export function differences(expected: Answers, actual: Answers): string[] {
 }
 
 /** The text of both answers from just before the first difference. */
-function whereTheyDiffer(expected: unknown, actual: unknown): [string, string] {
+export function whereTheyDiffer(expected: unknown, actual: unknown): [string, string] {
   const a = JSON.stringify(normalized(expected)) ?? 'nothing';
   const b = JSON.stringify(normalized(actual)) ?? 'nothing';
   const first = Array.from(a).findIndex((character, i) => character !== b[i]);
