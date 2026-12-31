@@ -121,7 +121,7 @@ await main(async () => {
   const minutes = Math.ceil(stepsOf(plan).reduce((sum, { seconds }) => sum + seconds, 0) / 60);
   const measurements: Measurement[] = [];
   for (const [i, client] of order.entries()) {
-    console.error(`${i + 1} of ${order.length}: ${client.name}, about ${minutes} minutes`);
+    console.error(`${i + 1} of ${order.length}: ${client.name}, about ${minutes} min`);
     let shop: ShopServer | undefined;
     try {
       shop = await withFreshDatabase(({ url }) => serve(client, url));
