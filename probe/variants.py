@@ -34,4 +34,10 @@ if 'sync' in v:
 }
 var StatementRows = class''')
 if 'same' in v: ed('return this.#rows.readAll((row) => map(first(row)), onCloseError);', 'return this.#rows.readAll(map === sameRow ? first : (row) => map(first(row)), onCloseError);')
+if 'own' in v:
+    ed('const isPromise = isThenable(given);', 'const isPromise = isGivenPromise(given);'); ed('return isThenable(given) ? Promise', 'return isGivenPromise(given) ? Promise')
+    ed('var FirstReadRows = class', '''function isGivenPromise(given) {
+	return typeof given === "object" && given !== null && "then" in given && typeof given.then === "function";
+}
+var FirstReadRows = class''')
 open(f, 'w').write(s)
