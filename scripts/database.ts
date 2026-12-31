@@ -26,7 +26,10 @@ export interface Database {
 export async function openDatabase(): Promise<Database> {
   const own = process.env['SHOP_DATABASE_URL'];
   const url =
-    own || startPostgres(', or set SHOP_DATABASE_URL to an empty PostgreSQL database of your own');
+    own ||
+    startPostgres({
+      alternative: ', or set SHOP_DATABASE_URL to an empty PostgreSQL database of your own',
+    });
   process.env['SHOP_DATABASE_URL'] = url;
   const client = own ? await connect(url) : await connectWhenReady(url);
   const { rows } = await client.query(

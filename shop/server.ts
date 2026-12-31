@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { poolState } from './pool.ts';
 
 export const databaseUrl = process.env['SHOP_DATABASE_URL'] ?? '';
 
@@ -54,6 +55,8 @@ async function route(calls: Calls, request: ShopRequest): Promise<Answer> {
     const product = await calls.product(Number(id));
     return product === null ? [404, 'No such product'] : [200, product];
   }
+
+  if (page === 'GET pool') return [200, poolState()];
 
   const customerId = await customerIdOf(calls, request);
   if (customerId === undefined) return [401, 'Not logged in'];
@@ -114,6 +117,7 @@ function serveOnBun(calls: Calls, bun: Bun): void {
  * Serves the shop on a free port, which it prints, with the web server that each runtime has:
  *   GET /products/<id>, GET /customers?after=<id> and POST /checkout/<cart id>.
  * All but the first need a session, as `authorization: Bearer <token>`.
+ * GET /pool isn't part of the shop: it tells the measurement how busy the connections are.
  */
 export function serve(calls: Calls): void {
   // The command that started this app holds its stdin open, so the app ends with it.

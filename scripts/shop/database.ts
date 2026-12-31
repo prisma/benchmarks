@@ -2,22 +2,74 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type pg from 'pg';
 import { root } from '../builds.ts';
-import { startPostgres } from '../container.ts';
+import { inspectPostgres, startPostgres } from '../container.ts';
 import { connect, connectWhenReady } from '../database.ts';
+import { type Network, networkOf } from './network.ts';
 
 const sql = (file: string) => readFileSync(join(root, 'shop', file), 'utf8');
 
 export interface FreshDatabase {
   readonly url: string;
   readonly database: pg.Client;
+  readonly customers: number;
 }
 
-/**
- * Starts PostgreSQL, fills the shop with this many customers and carts, and returns a function that calls `use`
- * with a fresh copy of it, so that every client finds the same rows and the same next ids.
- */
-export async function prepareDatabase({ customers, carts }: { customers: number; carts: number }) {
-  const url = startPostgres();
+interface Size {
+  readonly customers: number;
+  readonly carts: number;
+}
+
+/** Calls `use` with a fresh copy of the shop, so that every client finds the same rows and the same next ids. */
+export type WithFreshDatabase = <T>(use: (fresh: FreshDatabase) => Promise<T>) => Promise<T>;
+
+/** Starts PostgreSQL, and fills the shop with this many customers and carts. */
+export const prepareDatabase = (size: Size): Promise<WithFreshDatabase> =>
+  fill(startPostgres(), size);
+
+/** How PostgreSQL runs while it is measured. The results name these settings. */
+export const POSTGRES_SETTINGS = {
+  shared_buffers: '1GB',
+  max_wal_size: '2GB',
+  checkpoint_timeout: '1h',
+  // Every client gets fresh rows, so there is little to clean up.
+  autovacuum: 'off',
+  // Notes the time of each statement, but only in the step that asks for it (see steps.ts).
+  shared_preload_libraries: 'pg_stat_statements',
+  'pg_stat_statements.track_planning': 'on',
+};
+
+export interface MeasuredDatabase {
+  readonly withFreshDatabase: WithFreshDatabase;
+  readonly network: Network;
+  readonly pid: number;
+  /** Such as `PostgreSQL 18.7`. */
+  readonly version: string;
+}
+
+/** Like `prepareDatabase`, but for measuring: with the files in memory, on the given cores, and on a network that can be delayed. */
+export async function prepareMeasuredDatabase(
+  size: Size,
+  cores: number[],
+): Promise<MeasuredDatabase> {
+  const settings = Object.entries(POSTGRES_SETTINGS).flatMap((each) => ['-c', each.join('=')]);
+  const url = new URL(
+    startPostgres({
+      runOptions: ['--tmpfs', '/var/lib/postgresql:rw,size=4g', '--entrypoint', 'taskset'],
+      command: ['--cpu-list', cores.join(), 'docker-entrypoint.sh', 'postgres', ...settings],
+    }),
+  );
+  const pid = Number(inspectPostgres('{{.State.Pid}}'));
+  const network = networkOf(pid);
+  if (network.address !== undefined) url.host = network.address;
+  const withFreshDatabase = await fill(url.href, size);
+  const version = await withFreshDatabase(async ({ database }) => {
+    const { rows } = await database.query('show server_version');
+    return `PostgreSQL ${rows[0].server_version.split(' ')[0]}`;
+  });
+  return { withFreshDatabase, network, pid, version };
+}
+
+async function fill(url: string, { customers, carts }: Size): Promise<WithFreshDatabase> {
   const admin = await connectWhenReady(url);
   const urlOf = (name: string) => Object.assign(new URL(url), { pathname: name }).href;
 
@@ -29,14 +81,12 @@ export async function prepareDatabase({ customers, carts }: { customers: number;
   await seeded.query('vacuum analyze');
   await seeded.end();
 
-  return async function withFreshDatabase<T>(
-    use: (fresh: FreshDatabase) => Promise<T>,
-  ): Promise<T> {
+  return async (use) => {
     await admin.query('drop database if exists shop with (force)');
     await admin.query('create database shop template seeded');
     const database = await connect(urlOf('shop'));
     try {
-      return await use({ url: urlOf('shop'), database });
+      return await use({ url: urlOf('shop'), database, customers });
     } finally {
       await database.end();
     }

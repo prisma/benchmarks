@@ -1,6 +1,6 @@
 import type { Answers } from '../check.ts';
 import { main, requireNode, requireOnlyRun } from '../tools.ts';
-import { answersOf, CUSTOMER_COUNT, problemsOf } from './answers.ts';
+import { answersOf, CUSTOMER_COUNT, problemsOf, requireNoneUnexpected } from './answers.ts';
 import { prepareClients, startShop } from './clients.ts';
 import { prepareDatabase } from './database.ts';
 
@@ -22,8 +22,8 @@ await main(async () => {
       const shop = await startShop(client, fresh.url);
       try {
         const answers = await answersOf(shop, fresh);
-        expected ??= answers;
-        return problemsOf(expected, answers);
+        expected ??= requireNoneUnexpected(answers);
+        return problemsOf(expected, answers).map(({ details }) => details);
       } finally {
         shop.stop();
       }

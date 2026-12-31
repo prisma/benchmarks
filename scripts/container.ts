@@ -8,13 +8,8 @@ const NAME = 'prisma-benchmarks-postgres';
 const succeeds = (program: string, ...args: string[]) =>
   spawnSync(program, args, { timeout: 30_000 }).status === 0;
 
-/**
- * Starts PostgreSQL in a container on a free local port, and returns its address. The container ends
- * with this command. If the command was killed, the next one removes the container: only one runs at
- * a time, so one that exists has been left behind. `alternative` tells whoever has neither Docker nor
- * Podman what else they can do.
- */
-export function startPostgres(alternative = ''): string {
+/** `alternative` tells whoever has neither Docker nor Podman what else they can do. */
+export function findEngine(alternative = ''): string {
   // `info` also fails where Docker is installed and not running.
   const program = ['docker', 'podman'].find((each) => succeeds(each, 'info'));
   if (program === undefined) {
@@ -22,6 +17,28 @@ export function startPostgres(alternative = ''): string {
       `The benchmark starts PostgreSQL with Docker or Podman, and neither is running here. Start one of them${alternative}.`,
     );
   }
+  return program;
+}
+
+interface PostgresOptions {
+  readonly alternative?: string;
+  /** For `docker run`. */
+  readonly runOptions?: string[];
+  /** What the container runs instead of its usual command. */
+  readonly command?: string[];
+}
+
+/**
+ * Starts PostgreSQL in a container on a free local port, and returns its address. The container ends
+ * with this command. If the command was killed, the next one removes the container: only one runs at
+ * a time, so one that exists has been left behind.
+ */
+export function startPostgres({
+  alternative = '',
+  runOptions = [],
+  command = [],
+}: PostgresOptions = {}): string {
+  const program = findEngine(alternative);
   const remove = () => spawnSync(program, ['rm', '--force', '--volumes', NAME]);
   remove();
   stopAllAtExit();
@@ -31,7 +48,8 @@ export function startPostgres(alternative = ''): string {
     program,
     [
       ...['run', '--detach', '--rm', '--name', NAME, '--publish', '127.0.0.1::5432'],
-      ...['--env', 'POSTGRES_HOST_AUTH_METHOD=trust', IMAGE],
+      ...['--env', 'POSTGRES_HOST_AUTH_METHOD=trust', ...runOptions, IMAGE],
+      ...command,
     ],
     { encoding: 'utf8' },
   );
@@ -41,4 +59,15 @@ export function startPostgres(alternative = ''): string {
   const { stdout } = spawnSync(program, ['port', NAME, '5432/tcp'], { encoding: 'utf8' });
   const [address = ''] = stdout.trim().split('\n');
   return `postgresql://postgres@${address}/postgres`;
+}
+
+/** What Docker or Podman say about the container that `startPostgres` started, in the given format. */
+export function inspectPostgres(format: string): string {
+  const { stdout, stderr, status } = spawnSync(
+    findEngine(),
+    ['inspect', '--format', format, NAME],
+    { encoding: 'utf8' },
+  );
+  if (status !== 0) throw new Error(`Could not inspect the container of PostgreSQL: ${stderr}`);
+  return stdout.trim();
 }

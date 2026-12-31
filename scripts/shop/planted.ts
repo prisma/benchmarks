@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { requireNode, requireOnlyRun } from '../tools.ts';
-import { answersOf, CUSTOMER_COUNT, problemsOf } from './answers.ts';
+import { answersOf, CUSTOMER_COUNT, problemsOf, requireNoneUnexpected } from './answers.ts';
 import { type Client, prepareClients, startShop } from './clients.ts';
 import { prepareDatabase } from './database.ts';
 
@@ -31,7 +31,7 @@ const PLANTED = [
           create trigger planted after update on "Product" for each row
             when (new.id = 372) execute function fail()`,
     expectedProblems: [
-      'POST /checkout/28, while the cart changed, was answered with 500 instead of 201',
+      'a product added to a cart during its checkout: all lines then in the order or the cart',
     ],
   },
 ];
@@ -59,17 +59,14 @@ const answersWith = (client: Client, sql: string) =>
 
 const [reference] = clients;
 assert(reference);
-const expected = await answersWith(reference, '');
+const expected = requireNoneUnexpected(await answersWith(reference, ''));
 
 for (const client of clients) {
   for (const { what, sql, expectedProblems } of PLANTED) {
     test(`${what} of ${client.name} is refused`, async () => {
-      const problems = await answersWith(client, sql).then(
-        (answers) => problemsOf(expected, answers),
-        (error) => [error.message],
-      );
+      const problems = problemsOf(expected, await answersWith(client, sql));
       assert.deepEqual(
-        problems.map((problem) => problem.split('\n')[0]),
+        problems.map(({ answerName }) => answerName),
         expectedProblems,
       );
     });
