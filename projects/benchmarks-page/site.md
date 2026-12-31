@@ -1,10 +1,12 @@
 # Outline of the site
 
-*What stands where on the site. Each section gets a detailed design of its own. The titles of the pages are still being written. The figures are real, but only examples: they come from several rough trials with Prisma 8.0.1, under different conditions, and will be replaced. "…" marks what hasn't been measured. It follows from the [brief](brief.md), the [people](people.md) and their [questions](questions.md).*
+A front page leads to five sections: Benchmarks, Best practices, Upgrading from Prisma 7, Progress, and How we measure. Each is made for people in one situation, and answers their questions.
+
+*It follows from the [brief](brief.md), the [people](people.md) and their [questions](questions.md). The figures are only examples from rough trials with Prisma 8.0.1. The titles of the pages are still being written, and each section gets a detailed design of its own.*
 
 ## 1. Contents of the site
 
-Each section is there for somebody who wants something. In brackets: the [questions](questions.md) that a page answers.
+The numbers in brackets are the [questions](questions.md) that a page answers.
 
 **Welcome to Prisma Performance** · *what the site is, how the shop performs, and a card for each of the five sections*
 
@@ -29,7 +31,7 @@ Each section is there for somebody who wants something. In brackets: the [questi
 
 **Upgrading from Prisma 7** · *for Daniel, who keeps an app running, and has to say beforehand what an upgrade will change*
 - What gets faster, and what gets slower? (4)
-  - The whole shop on both versions · every request on both versions
+  - The whole shop on both versions · every task on both versions
 - What do I get for rewriting my queries? (5)
   - What you can now write in one call
 - What do I have to watch out for? (4)
@@ -37,11 +39,11 @@ Each section is there for somebody who wants something. In brackets: the [questi
 
 **Progress** · *for whoever uses Prisma or may use it, and wants to know whether to update, to wait, or to build on it*
 - Is Prisma getting faster? (6)
-  - The whole shop, from release to release · every request over time · the build that isn't released yet
+  - The whole shop, from release to release · every task over time · the build that isn't released yet
 
 **How we measure** · *for Priya, whom others ask for advice, and who won't pass on a claim that falls apart*
 - Is this comparison fair? (7)
-  - What we test, and how · what we don't measure
+  - What we test, and how · what carries over to your own app · what we don't measure
 - Why does another test say the opposite? (8)
   - Why another benchmark may find the opposite
 - Can I repeat it? (9)
@@ -60,9 +62,11 @@ Each section is there for somebody who wants something. In brackets: the [questi
 From top to bottom:
 
 1. **What the site is,** in a few sentences.
-2. **How the shop performs:** two small charts, the response time with little traffic and the most requests per second, for Prisma 8, Prisma 7 and plain SQL. The sentence above them says what they show and why: with little traffic, a request takes slightly longer on Prisma 8 than on Prisma 7. At its limit, a server answers about half as many, because each takes more processor time. The version, the date and the conditions stand below.
+2. **How the shop performs:** two small charts, the median response time with little traffic and the maximum throughput, for Prisma 8, Prisma 7 and the raw driver, `pg`, with the figures as numbers. The sentence above them says what they show and why: with little traffic, a request takes slightly longer on Prisma 8 than on Prisma 7. The maximum throughput is about half, because each request takes more CPU time. Beside the charts stands what carries over to an app of one's own. The version, the date and the conditions stand below, with the only database measured so far.
 3. **Five cards.** Each has a name, the situation of the person whom it is for, and a list of things to find inside. The entries are links.
-4. **A line for the rest:** if your app is slow, all results, read as text, data.
+4. **A line for the rest:** all results, read as text, data.
+
+"If your app is slow" is the first entry on the card of Best practices, and also linked directly below the summary, because these people are in the greatest hurry.
 
 ## 3. The sections
 
@@ -70,13 +74,29 @@ The sections overlap, and link to each other. Listing customers with their lates
 
 ### Benchmarks
 
-The section page shows everything in one chart, also the tasks where Prisma itself is slow. Behind it is a page for each: with little and with much data, and beside Prisma 7 and plain SQL. The nine tasks of the shop's traffic are also shown under load, "List all orders" and "Find an order by its tracking number" with the most that a server can handle of them alone, and the others with little traffic only. A tool that fails under load is shown as failing, and with how many requests. Its title names what is measured, in the term that developers use. The line below it gives the example from the shop, which is easy to picture. The table has both.
+The section page shows all tasks in one chart, also those that Prisma itself does slowly. It says at the top that only PostgreSQL is measured so far, and that other ORMs aren't compared: `pg` shows how much time Prisma adds.
+
+Behind it is a page for each task. It shows:
+
+- the code for Prisma 8, Prisma 7 and `pg`, and the number of queries that each sends
+- the response time, as median and 95th percentile, with few and with many rows in the database
+- the maximum throughput, and what limited it
+- where the time goes: network, database, and what Prisma adds
+- faster options, such as prepared queries or `relationJoins`
+- what makes the task slow, with links to the practices
+- how the results have changed from release to release
+- the conditions, what carries over to an app of one's own in two sentences, and what the result doesn't show
+- all of it on Node and on Bun
+
+**Not every task has all figures.** The nine tasks of the shop's traffic are also measured under load. "List all orders" and "Find an order by its tracking number" have a maximum throughput of their own. The four that are done now and then, such as an import, are measured with little traffic only, and the page says why. A tool that fails under load is shown as failing, and with how many requests.
+
+The title of a page names what is measured, in the term that developers use. The line below it gives the example from the shop. The table has both.
 
 | | Page | What the code does |
 | --- | --- | --- |
-| **The whole shop** | The whole shop under load | all requests together, as more people use it: response time, requests per second, pauses |
+| **The whole shop** | The whole shop under load | all tasks together at rising load: response time, maximum throughput, pauses. It says what a rate means: 10 requests per second are 36,000 in an hour |
 | | Memory | of the server, for all tasks together: with little traffic, under load, over an hour, and when exporting 100,000 rows |
-| | Starting a new server | the first answer, and the time until normal speed |
+| | Starting a new server | cold start until the first answer, and warm-up until normal speed |
 | | What a single call costs | twelve kinds of call without a web server, from reading one row to 5,000 |
 | **Reading** | Open a product page | one record with several relations |
 | | List the products of a category | a page of a list, with the total number |
@@ -88,17 +108,26 @@ The section page shows everything in one chart, also the tasks where Prisma itse
 | | Find an order by its tracking number | a lookup by an indexed column |
 | **Writing** | Add to cart | read, update, read again |
 | | Check out | several writes in one transaction |
-| | Take the next order to pack | the next free row of a queue, with a row lock |
+| | Take the next order to pack | the next unlocked row of a queue (`SKIP LOCKED`) |
 | | Add 100 new products | a bulk create |
 | **Where Prisma itself is slow** | Import a customer with 20 orders | nested create: 43 queries for 20 orders of one item each, where five are enough |
 | | Look up the customer of each of 50 orders at the same time | concurrent lookups: one query for each. Prisma 7 batches them |
 | | Load a supplier's price list | bulk upsert: there is no single call for it yet. One SQL statement that is sent through Prisma is faster |
 
+Each of the three links to what to write instead.
+
 The tasks are those of the [spec](spec.md).
 
 ### Best practices
 
-The code is for Prisma 8. Each page shows the slow way and the fast one: the code and the time of both, and why. If the fast way is SQL, or if the harm is done to other requests, as by a long-running transaction, it shows that. Where Prisma 7 behaves differently, the page says so.
+The code is for Prisma 8. Each page shows:
+
+- the slow way and the fast one: the code, the number of queries and the time of both
+- why it is slow, and how that grows with the data
+- how to recognise it in one's own app, for example by a statement that the query log repeats for each record
+- who causes it: the app, its database schema or Prisma. If it is Prisma, whether it lacks a feature or does something inefficient
+
+If the fast way is SQL, or if the harm is done to other requests, as by a long-running transaction, it shows that. Where Prisma 7 behaves differently, the page says so.
 
 - Load related records in one call, with a limit, and not in a loop (N+1)
 - Put a limit on every list
@@ -108,30 +137,31 @@ The code is for Prisma 8. Each page shows the slow way and the fast one: the cod
 - Avoid long-running transactions, such as one that waits for a payment service
 - What to write where Prisma itself is slow, until that changes
 
-**If your app is slow** comes first, because these people are in the greatest hurry: a list of symptoms, such as "timed out fetching a connection" or "fast at first, slow with real data", each with the pages that may explain it. It also names causes that we don't measure, such as connections from serverless functions.
+**If your app is slow** comes first, because these people are in the greatest hurry: a list of symptoms, such as "timed out fetching a connection" or "fast at first, slow with real data", each with the pages that may explain it, and with how to find out which it is. It also names causes that we don't measure, such as connections from serverless functions.
 
 ### Upgrading from Prisma 7
 
 One page, in this order:
 
-1. **The whole shop on both versions,** with little traffic and at its limit.
-2. **Every request on both versions,** sorted by how much changes, in both directions. Prisma 7's option `relationJoins` stands beside its default, also where it is faster than Prisma 8. The clearest gain is the latest orders of customers who have many: by default, Prisma 7 reads them all.
-3. **What you can now write in one call:** the number and the sum of related records, and taking the next free row.
+1. **The whole shop on both versions:** response time, maximum throughput and memory.
+2. **Every task on both versions,** sorted by how much changes, in both directions. Prisma 7's option `relationJoins` stands beside its default, also where it is faster than Prisma 8. The clearest gain is the latest orders of customers who have many: by default, Prisma 7 reads them all.
+3. **What you can now write in one call:** the number and the sum of related records, and taking the next unlocked row.
 4. **What Prisma 7 did that Prisma 8 doesn't:** it batches concurrent lookups, and ends a transaction after 5 seconds. When all connections are taken, a new transaction fails after 2 seconds in Prisma 7, and after 20 in Prisma 8.
 
 It says at the top that queries have to be rewritten, and links to the upgrade guide in the documentation.
 
 ### Progress
 
-How Prisma has performed from release to release, for whoever uses it or thinks of it: somebody on Prisma 8 who wonders whether to update, somebody on Prisma 7 who wonders whether to wait, and somebody who chooses now and wants to know where it is going.
-
 - **The whole shop over time:** Prisma 8 with its releases marked, the unreleased build, Prisma 7 and `pg`
-- **Every request over time,** each in a small chart, with those that changed most first
+- **Every task over time,** each in a small chart, with those that changed most first
 - **Notes on the charts:** where a line jumps, what caused it, if we know it
+
+At launch, these charts cover only the nights since the tests began. The section says so.
 
 ### How we measure
 
 - **What we test, and how:** the shop, its data and its traffic, Node and Bun, and why the comparison is fair
+- **What carries over to your own app:** the number of queries usually does. The maximum throughput is an upper bound, because a real app does more work for each request, and that also brings the tools closer together. Milliseconds depend on the machine
 - **Why another benchmark may find the opposite:** the conditions that change the outcome, with our results for those that we vary
 - **Run it yourself:** the command, what it needs, and how close the results should be to ours
 - **What we don't measure:** other databases so far, other ORMs, and connections from serverless functions
@@ -169,6 +199,6 @@ Results change every night. So a sentence with figures comes from the data by a 
 
 ## 7. What is still open
 
-1. **The scale of the chart of all requests.** By the few calls that we have tried, many tasks take 3 to 7 ms, and one takes 114. The sketch has to show whether to draw milliseconds, or how many times as long as plain SQL, with the milliseconds as numbers.
-2. **Node and Bun, and later other databases.** A result's page shows both runtimes. With a second database, a page has to choose or let the visitor switch. My proposal: the plain address shows PostgreSQL on Node, and a shared one always contains the database, the runtime and the date, so that it opens what was cited.
-3. **How much there is at launch.** There are about 30 pages. Those for the requests come from one template and the data. The practices, the page on upgrading and the notes on progress are written by a person, and looked at again with each release. If time is short, a few practices can wait, such as cursors and bulk creation. What is unfavourable to Prisma can't.
+1. **The scale of the chart of all tasks.** By the few calls that we have tried, many tasks take 3 to 7 ms, and one takes 114. The sketch has to show whether to draw milliseconds, or how many times as long as `pg`, with the milliseconds as numbers.
+2. **A second database.** Every page shows Node and Bun side by side, and a shared address always contains the database and the date, and for a single figure also the runtime. Once MySQL or MongoDB follows, a page has to choose a database or let the visitor switch. This has to be settled before it does.
+3. **How much there is at launch.** There are about 30 pages. Those for the tasks come from one template and the data. The practices, the page on upgrading and the notes on progress are written by a person, and looked at again with each release. If time is short, a few practices can wait, such as cursors and bulk creation. What is unfavourable to Prisma can't.
