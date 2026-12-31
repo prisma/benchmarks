@@ -1,8 +1,8 @@
 # Outline of the site
 
-A front page leads to five sections: Benchmarks, Best practices, Upgrading from Prisma 7, Progress, and How we measure. Each is made for people in one situation, and answers their questions.
+A front page introduces the example app, an online shop, and leads to five sections: Benchmarks, Best practices, Upgrading from Prisma 7, Progress, and How we measure. Each section is made for people in one situation, and answers their questions by this app, which has a page of its own.
 
-*It follows from the [brief](brief.md), the [people](people.md) and their [questions](questions.md). The figures are only examples from rough trials with Prisma 8.0.1. The titles of the pages are still being written, and each section gets a detailed design of its own.*
+*It follows from the [brief](brief.md), the [people](people.md) and their [questions](questions.md). The figures are only examples from rough trials with Prisma 8.0.1. The texts of the pages are in [pages/](pages/README.md), which also has the address of each. Where a page and this outline differ in a detail, the page counts.*
 
 ## 1. Contents of the site
 
@@ -10,14 +10,18 @@ The numbers in brackets are the [questions](questions.md) that a page answers. E
 
 **Welcome to Prisma Performance** · *what the site is, its contents, and the story in six steps*
 
+**The example app** · *for everybody who sees a result and asks what it is about. It stands before the sections, and belongs to none, because all of them rest on it*
+- What app is this, and how much of it is like mine? (11)
+  - Its screens and those of three other kinds of apps, the queries behind each, what can make them slow, and who causes it · its data · what a real shop has beyond it
+
 **Benchmarks** · *for Nora, who chooses a database tool for a new app, once, and has to defend the choice*
 - How fast is an app on Prisma, and how fast would it be without? (1, 3)
-  - The whole shop under load
+  - The whole app under load
   - Memory
   - Starting a new server
-  - What a single call costs
+  - What Prisma adds to a single call
 - Where is Prisma itself slow? (3)
-  - Nested create: import a customer with 20 orders · concurrent lookups by id: the customer of each order · bulk upsert: load a supplier's price list
+  - Every query on a busy server (the page *The whole app under load*) · nested create: import a customer with 20 orders · concurrent lookups by id: the customer of each order · bulk upsert: load a supplier's price list
 - How fast is the part that my app needs? (1, 3)
   - Reading: open a product page · list the products of a category · search for products · list my orders · list customers with their latest orders · list customers with what they spent · list all orders · find an order by its tracking number
   - Writing: add to cart · check out · take the next order to pack · add 100 new products
@@ -31,7 +35,11 @@ The numbers in brackets are the [questions](questions.md) that a page answers. E
 
 **Upgrading from Prisma 7** · *for Daniel, who keeps an app running, and has to say beforehand what an upgrade will change*
 - What gets faster, and what gets slower? (4)
-  - The whole shop on both versions · every task on both versions
+  - The maximum throughput of both versions · every task on both versions
+- Do I move now, later, or one route at a time? (4)
+  - What follows from the results, for four situations
+- What does it mean for my server? (4)
+  - The whole app on both versions, and how the difference shrinks with an app's own work
 - What do I get for rewriting my queries? (5)
   - What you can now write in one call
 - What do I have to watch out for? (4)
@@ -43,9 +51,9 @@ The numbers in brackets are the [questions](questions.md) that a page answers. E
 
 **How we measure** · *for Priya, whom others ask for advice, and who won't pass on a claim that falls apart*
 - Is this comparison fair? (7)
-  - What we test, and how · what carries over to your own app · what we don't measure
+  - The test conditions · what carries over to your own app, and how to read a result · what we don't measure
 - Why does another test say the opposite? (8)
-  - Why another benchmark may find the opposite
+  - Why Prisma 8 was announced as 42% faster, and why other benchmarks find the opposite
 - Can I repeat it? (9)
   - Run it yourself
 
@@ -55,7 +63,7 @@ The numbers in brackets are the [questions](questions.md) that a page answers. E
 
 *Left out:* a section for Jonas, who works on Prisma ORM. He finds what to repair under "Where is Prisma itself slow?", and sees under Progress whether it helped. A section on how coding agents write queries with Prisma would be another card, when there are results.
 
-*Rejected:* **sections by kind of figure,** such as speed, memory and load, because nobody comes with such a question. **One long report,** because each of these people wants another part of it.
+*Rejected:* **the example app under How we measure.** Until 31 December, it stood there, together with the server and the rules of the test. Only those go there who doubt a result, and Nora, who wants to understand one, never did. **A sixth section for it.** A section answers what somebody came for, and nobody comes for our shop. **Sections by kind of figure,** such as speed, memory and load, because nobody comes with such a question. **One long report,** because each of these people wants another part of it.
 
 ## 2. Charts first, text beside them
 
@@ -67,48 +75,144 @@ The numbers in brackets are the [questions](questions.md) that a page answers. E
 
 *Rejected:* an introduction that explains the test before the first chart. It was clear, and an essay.
 
+**Every page opens with a promise, and its first picture keeps it.** The first line says what the visitor gets, such as "Load a list with the latest few records of each row, in one query that stays fast as they add up". It names neither the test nor the contents of the page. Somebody who sees only this line and the picture below it has the answer. Then follow one or two things to do.
+
+**A result says what a developer couldn't have told us without measuring.** That 51 queries take longer than one is no result. What the code doesn't show is one: that the same call is fast or slow by its index, its version, the amount of data or the load, and that a single call sends 43 queries. Such results lead a page. **The same example comes back only where it says something new.** The customers with their latest orders are for the index and the growing data, the orders with their customer for lookups that run at the same time, and the import for a call that sends many queries. Sums that anybody can do, and advice that every developer knows, have no chart, however large the difference is.
+
+**Why before how much.** Before a page shows what something costs, it says why it costs anything, and what the visitor's users would notice: a sentence, correct for PostgreSQL and for what each version of Prisma does. A reason that we haven't measured is told as the general mechanism that it is, and not as a result of ours. Without it, the queries are a list, and nobody has a reason to open one.
+
+**The promise of the whole site is that its results hold for an app like the visitor's,** because they come from a realistic app under realistic conditions. So each task names the same pattern in other apps, and says what carries over.
+
+**A page goes online when its first picture has figures.** Until then, its section names it as coming, without a link, because an empty table breaks the promise more than a missing page.
+
 ## 3. The front page tells one story
 
 The site shows how Prisma ORM performs, and what to expect from it in an app of one's own. It does so by one example, an online shop that we build and measure. Each step follows from the one before, shows one picture or table, and leads to a section.
 
-**The top of the page** says on the left what one can learn here, with two calls to action: start a new project, and upgrade from Prisma 7. On the right stand the contents: the five sections, each with its most telling figure. So a visitor sees without scrolling what the site is, what is in it, and a first result.
+**The top of the page** says on the left what one gets here, with two calls to action: start a new project, and see what changes from Prisma 7. On the right stands the proof: one everyday call, a list of customers with their latest orders, and what its code doesn't show. As the data grows, the same code stays as fast on one version and gets slower on the other. A switch changes the index, and with it which way is the fastest. All tools stand in it, and the option `relationJoins`.
+
+*Rejected:* one call against a loop. The difference was the largest that we had, and every developer can work it out. *Rejected:* the contents on the right, with a figure for each section. Out of their context, the figures said nothing, and a menu proves nothing.
 
 Below it, the story:
 
 | | What it says | Leads to |
 | --- | --- | --- |
-| 1 | Our test app is an online shop | the test app |
-| 2 | This is how fast it runs on Prisma 8 | Benchmarks |
-| 3 | How you write a query can make it many times faster: the slow and the fast code, side by side | Best practices, and the causes by symptom |
-| 4 | Upgrading from Prisma 7 makes some queries faster and others slower | Upgrading |
+| 1 | You will find your own queries in the example app: four kinds of screens, each with its example from the shop. No shares and no conditions | the example app |
+| 2 | This is what to expect from Prisma 8: a busy server answers about half as many requests as on Prisma 7, and the difference shrinks with one's own code. The pauses, too | Benchmarks |
+| 3 | What the code doesn't show can cost most. Today: a single Prisma call that sends 43 queries | the practice about N+1, Best practices, and the causes by symptom |
+| 4 | Upgrading from Prisma 7 means rewriting the queries, and three defaults change: lookups that run at the same time, long transactions, and waiting for a connection | Upgrading |
 | 5 | We are working on making Prisma 8 faster | Progress |
 | 6 | You can check all of this | How we measure |
 
+**The front page introduces the app and no more.** The opening is true on the day it is read: until the app runs, it says that we are building it, that its results will hold for the visitor's app, and that smaller trials stand in for it. What each request does, how often it comes and on how much data stands on the app's own page. So the story gets to its first result sooner.
+
 **The headings alone tell the story,** to somebody who only scans. Where a heading states a result, it follows from the newest figures, and changes with them.
 
-**The story goes on in the sections.** Each opens with a sentence that takes it up, such as "The same shop can be fast or slow, depending on how its queries are written", and ends with a link to the next.
+**The story goes on in the sections.** Each opens with what its visitor gets for their own app, shows it by the shop, and ends with a link to the next.
 
 *Rejected:* a front page of questions, one block for each. It answered them, but nothing connected the blocks.
 
-## 4. The sections
+## 4. The example app and the sections
 
-The sections overlap, and link to each other. Listing customers with their latest orders is a benchmark, and loading them in a loop is a mistake to avoid. Both pages tell what their reader needs, and all take their figures from the same results.
+The sections overlap, and link to each other. Listing customers with their latest orders is a benchmark, and loading them by hidden N+1 queries is a mistake to avoid. Both pages tell what their reader needs, and all take their figures from the same results.
+
+### The example app
+
+One page, which comes first in the navigation of every page. **It is there so that visitors recognize their own app in the shop.** Afterwards, they know which of its queries their app has, too, which of them may get slow, and who causes that.
+
+| | What it shows | Why |
+| --- | --- | --- |
+| 1 | **The shop's screens** and how shoppers and staff move between them, as the way in. Then each screen with the queries that it relies on, also those of the staff that come now and then. For each query: what one sees, the code that loads it, **why it costs something**, the kind of query in the words of any app ("the latest related records of each row"), its result, and the way to its page | It goes from what everybody knows, a page of a shop, to the code and to what that costs. A visitor sees which of their own requests to worry about, before any figure. **The kind of query leads, by its plain name ("A page of a list, with the total"). The term that people search for stands beside it ("Pagination with total count"), and the shop's example follows.** All names stand in one list, in [pages/](pages/README.md#the-tree). The screens are drawings, because the shop has no user interface, and the page says so |
+| 2 | **The same map for a hotel booking, a content site and a project tool,** chosen by a switch. Each request there has the same query in truth, and not only a similar name. Where an app has none, its place stays empty. The code and the figures stay those of the shop | Most visitors don't build a shop. The map does the translation, so the text needn't |
+| 3 | **Its data,** as a picture: customers, carts, orders, items and products, how they are related, and how many there are | "50 customers with their latest three orders" says nothing without it. It goes with all code on the site |
+| 4 | **What a real shop has beyond it,** such as product variants, a web framework or the rendering of pages, and where its requests come from: shops and other apps built with many tools | It keeps the promise of a realistic app honest. The shares are our choice, and the page says so |
+
+It ends with the way to the results of the visitor's queries, and with the code of the shop on GitHub.
+
+**The signs on the map follow from causes, and not from what could happen in general.** There are three, for the call as the shop writes it on Prisma 8: *Prisma* lacks a call, or sends more queries than it needs · it gets slower with your *data*, with any tool · it gets slow without a condition, which the map names (*if*). The condition speaks of rows and records, so that it holds in every app, and names the version where the two differ. **No sign says "fast",** because that reads as a result. A request with a measured time looks different from one that is only expected. So a request that Prisma 8 does well has no warning, and one that Prisma itself makes slow has the strongest. The open request lists what can make it slow, and each line begins with the cause: your code, your schema, your network, Prisma 7, Prisma 8, both, or any tool. Below it, a line says what the app's users would notice. A sentence such as "an ORM may" helps nobody.
+
+**The shares of the requests** are planned, and are those of the shop. So they stand on its map only, and never beside a result from a trial. The amounts of data beside a result are those on which it was measured.
+
+**The map says where the shop ends,** on the screen of the app where somebody would look for it: a hotel sees "Rooms that are free between two dates" on its list of rooms, as not in the shop. That most of its queries have no result yet, it says once, at the top, and not at each.
+
+*Rejected:* a "you" or examples from other apps in every sentence. The first readers with other apps were led by the kind of query, and stopped at the shop's words. *Rejected:* ordering the page by request. Two of the staff's screens rely on several queries, and a list of 15 requests gives no picture of an app.
+
+**Until the shop runs, the page says so first,** and which parts exist. What is planned is called planned.
+
+**What stands here, and what under test conditions:** a fact that would be true of the shop if nobody measured it stands here, such as who does what, how often, and on how much data. What we do to measure it stands there: the server, the versions, the loads that we send, the network, and what keeps the comparison fair.
+
+**From a query to the app and back.** Each page of a task has a line above its opening. It says first by which shape one knows the query, such as "Any list that shows the newest few things of each entry", and then its name in the shop, with a small picture of the screen: "In our example shop: Look through customers". It leads to its place on the app's page, and that place leads back to the results. A practice says which request of the shop it is shown by, and leads to it. So does each row of a chart that lists tasks.
+
+### Where the site introduces things
+
+An answer [introduces what it takes for granted](questions.md#what-holds-for-every-answer). Many visitors arrive in the middle, so most of it has to stand on every page, in a few words:
+
+| What | Where |
+| --- | --- |
+| The app | Its page. In a word on every page: "our example shop" at the first mention, with a link |
+| Who makes the site | At the foot of every page |
+| What Prisma ORM is, and which version is the current one | At the foot of every page, with a link to the documentation |
+| Why SQL stands beside each result | The charts call it "SQL without an ORM". The foot of every page says that it shows how fast the same work can be |
+| How to read a figure | The chart names its figure in full, such as "median response time", and links to a part of *What the results mean for your app* that explains the five terms by one result |
+| Which kind of measurement it is | In [the sign](#the-sign-under-each-chart) under each chart |
+| Names in the code | On the page of a task, in a line. What `db` is, the documentation says that the page links to |
+
+### The sign under each chart
+
+Each chart has a sign: a small picture and a few words that say what was measured, such as "Trial: single calls, 1,000 orders for each customer". A click opens the conditions. **It is the one place for them on all pages.** So the text can stay short, and nobody takes one kind of figure for another. There are four kinds:
+
+| Sign | What it stands for |
+| --- | --- |
+| Trial, not the shop: single calls | One call after the other, without a server |
+| Trial, not the shop: a small web server under load | The trial with ten kinds of requests |
+| Nightly test: ten requests of a small shop | CPU time only, every night |
+| The shop, every night | The example app. When its figures arrive, its sign replaces the others |
+
+A condition stands in the chart itself or in its caption, and not only behind the click, if the result would turn round without it, such as the number of orders, or `relationJoins`.
+
+**When there is no fresh result,** the place of the figure says why:
+
+| What happened | What stands there |
+| --- | --- |
+| Not measured so far | "Not measured yet" |
+| The test failed that night | The last result, with its date |
+| The tool returned wrong data, or its requests failed | That it did, in place of the figure, as a result of the tool |
+
+### Results that always have the same places
+
+Some results are easy to lose when each page is written with care for its own subject, above all the unflattering ones. So their places are fixed. The wording follows the newest figures. If a result turns, the places stay.
+
+| Result | Where it stands |
+| --- | --- |
+| **How many requests a server answers at most on Prisma 8, compared with Prisma 7.** So far, 40 to 55% | In the heading of the second step of the front page, right after the example app · as the first chart of Upgrading · first under "Where is Prisma itself slow?" · on *The whole app under load*, with prepared queries as what helps |
+| **Prisma 7 with `relationJoins`** | Wherever Prisma 7 appears with its default for the latest related records of many, in the same chart or its caption, also with few orders, where it is faster than Prisma 8, too |
+| **That a maximum is a ceiling,** and that a real app answers fewer, because it has code of its own | In the chart itself: the figures for an app with 1 and 5 ms of its own code stand beside the maximum |
+| **What Prisma 7 does by default and Prisma 8 doesn't:** batching, the time limit of transactions, the short wait for a connection | On the front page, in the step on upgrading · on Upgrading, right after the decision |
+| **Our own announcement of 42% more requests** | By name under the throughput chart of the front page and of Upgrading, where the doubt arises, with the link to *Why benchmarks disagree*. That page names its reasons, prepared queries among them, and says that nobody has measured how much comes from which |
+| **What a server costs with little traffic, and until it is warm** | On *Upgrading*, beside the results under load, with their conditions. In full on *The whole app under load* and *Server startup* |
+| **Queries that Prisma itself multiplies,** such as the nested create | On their own pages, on the app's page with their time, on the practice about N+1, and with SQL beside them wherever they are compared |
+
+**An unfavourable result doesn't leave a page because something is wrong with it.** If its condition is missing, the condition is added. If its source is missing, that is said, and it waits for the next measurement, as a favourable one does.
+
+**After an unfavourable result, the page offers what helps,** and no upgrade. On Upgrading, the first button leads to the decision, and the guides stand in it, each for the app that it suits.
 
 ### Benchmarks
 
-The section page shows all tasks in one chart, also those that Prisma itself does slowly. It says at the top that only PostgreSQL is measured so far, and that other ORMs aren't compared: `pg` shows how much time Prisma adds.
+The section page shows all tasks in one chart, also those that Prisma itself does slowly. Beside the name of each stands in a few words why it costs something, such as "a limit for each customer, and not for the list", so that somebody can choose without knowing the terms. It says at the top that only PostgreSQL is measured so far, and that other ORMs aren't compared: `pg` shows how much time Prisma adds.
 
-Behind it is a page for each task. It shows:
+Behind it is a page for each task. **It answers Nora's question for this query: will it be fast enough in my app?** What stands on it, by rank:
 
-- the code for Prisma 8, Prisma 7 and `pg`, and the number of queries that each sends
-- the response time, as median and 95th percentile, with few and with many rows in the database
-- the maximum throughput, and what limited it
-- where the time goes: network, database, and what Prisma adds
-- faster options, such as prepared queries or `relationJoins`
-- what makes the task slow, with links to the practices
-- how the results have changed from release to release
-- the conditions, what carries over to an app of one's own in two sentences, and what the result doesn't show
-- all of it on Node and on Bun
+| | What | Which question it answers |
+| --- | --- | --- |
+| 1 | Its place in the shop, in a line | What is this for? |
+| 2 | **Why it costs something,** in a sentence or two of the opening: what makes it hard for a database or an ORM, and what happens as the data or the traffic grows | Why should I care? |
+| 3 | **Response time,** as median and 95th percentile, for Prisma 8, Prisma 7 and SQL, with the number of queries. Three views of one chart: with more data, with more requests per second up to the maximum, and on Bun beside Node. The view that proves the opening line shows first | How fast is it, also when customers come, and in two years? |
+| 4 | The code of the three | How do I write it? |
+| 5 | What makes it slow, with the time of each and a link to the practice. Where Prisma causes it, what to write instead | What do I have to avoid? |
+| 6 | The same query in the visitor's app: measured for our network round trip, and worked out for a shorter and a longer one | What do I have to expect? |
+| 7 | Behind a click or on a page of its own: where the time goes, faster options such as prepared queries, the results by release | Why? |
+
+A view without figures stays in its place and says "Not measured yet", because the visitor should see that the question has an answer to come. The first view must have figures.
 
 **Not every page has all of this.** Each page says what is missing on it, and why:
 
@@ -125,10 +229,10 @@ The title of a page names what is measured, in the term that developers use, and
 
 | | Page | What the code does |
 | --- | --- | --- |
-| **The whole shop** | The whole shop under load | all tasks together at rising load: response time, maximum throughput, pauses. It says what a rate means: 10 requests per second are 36,000 in an hour |
+| **The whole shop** | The whole app under load | all tasks together at rising load: response time, maximum throughput, pauses. It says what a rate means: 10 requests per second are 36,000 in an hour |
 | | Memory | of the server, for all tasks together: with little traffic, under load, over an hour, and when exporting 100,000 rows |
 | | Starting a new server | cold start until the first answer, and warm-up until normal speed |
-| | What a single call costs | twelve kinds of call without a web server, from reading one row to 5,000 |
+| | What Prisma adds to a single call | twelve kinds of call without a web server, from reading one row to 5,000 |
 | **Reading** | Open a product page | one record with several relations |
 | | List the products of a category | a page of a list, with the total number |
 | | Search for products | a word in the name, and a price range |
@@ -160,7 +264,7 @@ The code is for Prisma 8, with that for Prisma 7 beside it, because somebody who
 
 If the fast way is SQL, or if the harm is done to other requests, as by a long-running transaction, it shows that.
 
-- Load related records in one call, with a limit, and not in a loop (N+1)
+- Find N+1 queries where the code doesn't show them: behind a function, in a resolver, or sent by Prisma itself. The page is there to find them, and not to teach that a loop is slow
 - Put a limit on every list
 - Add an index for what you filter and sort by
 - Page through long lists with a cursor
@@ -168,32 +272,38 @@ If the fast way is SQL, or if the harm is done to other requests, as by a long-r
 - Avoid long-running transactions, such as one that waits for a payment service
 - What to write where Prisma itself is slow, until that changes
 
-**If your app is slow** comes first, because these people are in the greatest hurry: a list of symptoms, such as "timed out fetching a connection" or "fast at first, slow with real data", each with the pages that may explain it, and with how to find out which it is. It also names causes that we don't measure, such as connections from serverless functions.
+**If your app is slow** has a page of its own, and the first link at the top of the section leads there, because these people are in the greatest hurry. It is a list of symptoms, such as "timed out fetching a connection" or "fast at first, slow with real data", each with the pages that may explain it, and with how to find out which it is. It also names causes that we don't measure, such as connections from serverless functions.
 
 ### Upgrading from Prisma 7
 
 One page, in this order:
 
-1. **The whole shop on both versions:** response time, maximum throughput, pauses, memory and cold start.
-2. **Every task on both versions,** sorted by how much changes, in both directions. Prisma 7's option `relationJoins` stands beside its default, also where it is faster than Prisma 8. The clearest gain is the latest orders of customers who have many: by default, Prisma 7 reads them all.
-3. **What you can now write in one call:** the number and the sum of related records, and taking the next unlocked row.
-4. **What Prisma 7 did that Prisma 8 doesn't:** it batches concurrent lookups, and ends a transaction after 5 seconds. When all connections are taken, a new transaction fails after 2 seconds in Prisma 7, and after 20 in Prisma 8.
+1. **The maximum throughput of both versions,** also with 1 and 5 ms of an app's own code, and beside it **every task on both versions,** sorted by how much changes. These two charts show what an app loses and gains, so they come first. Prisma 7's option `relationJoins` stands beside its default, also where it is faster than Prisma 8.
+2. **Now, later, or one route at a time:** what follows from the results for apps in different situations, and how long Prisma 7 is supported. This is what Daniel came for, so it follows at once. Several rows can apply to one app, and each says for which it holds. Each leads to what helps, which may be a setting in Prisma 7, or prepared queries.
+3. **What Prisma 7 did that Prisma 8 doesn't.** It can hurt in production, and nobody looks for it, so it follows next: Prisma 7 batches concurrent lookups, ends a transaction after 5 seconds, and lets a new one fail after 2 seconds without a connection. In Prisma 8, that is after 20.
+4. **What it means for his server:** response time and pauses under load, a quiet server, and a new one. Memory and cold start.
+5. **What you can now write in one call:** the sum of related records, and taking the next unlocked row.
 
 It says at the top that queries have to be rewritten, and links to the upgrade guide in the documentation.
 
 ### Progress
 
-- **The whole shop over time:** Prisma 8 with its releases marked, the unreleased build, Prisma 7 and `pg`
-- **Every task over time,** each in a small chart, with those that changed most first
-- **Notes on the charts:** where a line jumps, what caused it, if we know it
+**It opens with one chart of the whole app, night by night,** with a line each for the last release of Prisma 8, its unreleased build, Prisma 7 and SQL, and the days of the releases marked. Switches: maximum throughput, response time, CPU time, and Node or Bun. A sentence above it says what has changed since the last release, or that nothing has.
 
-At launch, these charts cover only the nights since the tests began. The section says so.
+Then:
+
+- **Every task over time,** each in a small chart with the same four lines, those that changed most first
+- **What caused a jump,** as a short note on the chart, if we know it
+- **What the next release will bring,** if the unreleased build is clearly different: which tasks, and by how much
+- **A plan for those who wait:** where the releases are announced, and how to try the unreleased build on their own queries
+
+A change within the usual ups and downs isn't called progress. In the first weeks, the charts are short: they show the nights that exist, and an empty stretch up to the first release, and say when the tests began. Until the app runs, the chart shows CPU time from the present nightly test, and the other switches say "Not measured yet".
 
 ### How we measure
 
-- **What we test, and how:** the shop, its data and its traffic, Node and Bun, and why the comparison is fair
-- **What carries over to your own app:** the number of queries usually does. The maximum throughput is an upper bound, because a real app does more work for each request, and that also brings the tools closer together. Milliseconds depend on the machine
-- **Why another benchmark may find the opposite:** the conditions that change the outcome, with our results for those that we vary
+- **The test conditions:** the server, Node and Bun, the versions, the loads, the network, and why the comparison is fair. What the shop is and does stands on [the app's page](#the-example-app)
+- **What carries over to your own app, and how to read a result:** a rule, worked through once with our figures: the queries that wait for each other times your network round trip, plus the database, plus what Prisma adds, plus your own code. And the same for a busy server, in CPU time. The number of queries usually carries over. The maximum throughput is an upper bound, because a real app does more work for each request, and that also brings the tools closer together. Milliseconds depend on the machine
+- **Why benchmarks disagree:** it begins with our own announcement that Prisma 8 answers 42% more requests, and why this site finds fewer. Then the conditions that change the outcome, with our results for those that we vary
 - **Run it yourself:** the command, what it needs, and how close the results should be to ours
 - **What we don't measure:** other databases so far, other ORMs, and connections from serverless functions
 
@@ -201,7 +311,8 @@ At launch, these charts cover only the nights since the tests began. The section
 
 | Who | Way |
 | --- | --- |
-| **Nora,** choosing | Front page → Benchmarks → list customers with their latest orders → load related records in one call |
+| **Nora,** choosing | Front page → the example app, where she finds the request that is like her heaviest → list customers with their latest orders → the whole app under load → load related records in one call |
+| **Nora,** from a search | A single result → "In our example shop" → the example app → the next request that her app has, too |
 | **Nora,** later, with a slow page | A search or her agent → If your app is slow → the practice |
 | **Daniel** | Front page → Upgrading → check out → Progress, to see whether to wait |
 | **Priya** | A link to one result → How we measure → why another benchmark may find the opposite |
@@ -218,10 +329,10 @@ Every page shows where it belongs, leads back there, and names two or three page
 
 | Where | Call to action |
 | --- | --- |
-| Top of the front page | Start a new project · Upgrade from Prisma 7 |
+| Top of the front page | Start a new project · See what changes from Prisma 7. The guides follow there, after the results |
 | Benchmarks | Start a new project |
 | Best practices | Find slow queries in your own app, with Query Insights. It works with Prisma Postgres only, and the link says so |
-| Upgrading from Prisma 7 | The upgrade guides |
+| Upgrading from Prisma 7 | Decide: now, later, or one route at a time. The guides stand in the decision |
 | Progress | The release status |
 | How we measure | Run the tests, on GitHub |
 
@@ -247,15 +358,17 @@ Results change every night. So a sentence with figures comes from the data by a 
 
 ## 9. Where the site goes later: the Prisma platform
 
-It begins with Prisma ORM. Later, it is to show how the platform performs, too, such as Prisma Postgres and Prisma Compute. The shop can stay the thread: the same app, running on the platform.
+It begins with Prisma ORM. Later, it is to show how the platform performs, too, such as Prisma Postgres and Prisma Compute. The shop can stay the thread: the same app, running on the platform. That is one more reason for its page to belong to no section.
 
 This matters today for what is hard to change later:
 
-- **The name** is Prisma Performance, and not that of the ORM.
-- **Addresses begin with the product,** such as `/orm/customers-with-latest-orders`, because people cite them.
+- **The name** has to fit the platform, too. So far, we work with "Prisma Performance".
+- **Addresses begin with the product,** such as `/orm/customers-with-latest-orders`, because people cite them. The example app belongs to the whole site: `/example-app`.
 - **The five sections belong to the ORM.** Another product gets sections of its own, by the questions of the people who use it.
 
 ## 10. What is still open
+
+For Will, before launch: the name and the address of the site, and where links to the old results lead.
 
 1. **The scale of the chart of all tasks.** By the few calls that we have tried, many tasks take 3 to 7 ms, and one takes 114. The sketch has to show whether to draw milliseconds, or how many times as long as `pg`, with the milliseconds as numbers.
 2. **A second database.** Every page shows Node and Bun side by side, and a shared address always contains the database and the date, and for a single figure also the runtime. Once MySQL or MongoDB follows, a page has to choose a database or let the visitor switch. This has to be settled before it does.

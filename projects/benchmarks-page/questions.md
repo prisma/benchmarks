@@ -2,7 +2,7 @@
 
 *What the [people](people.md) want to know, and what an answer has to contain. It follows from the [goals in the brief](brief.md#what-good-looks-like).*
 
-Ten questions: those of Nora, Daniel and Priya, in the order in which each would ask them, one that all of them share, and one for Marta, who has to back up what she says. A part of the site that answers none of them has no place on it.
+Eleven questions: those of Nora, Daniel and Priya, in the order in which each would ask them, one that all of them share, one for Marta, who has to back up what she says, and one that comes up only when somebody reads an answer: what app is this? A part of the site that answers none of them has no place on it.
 
 ## Nora: which tool is my new app built on?
 
@@ -30,7 +30,7 @@ Ten questions: those of Nora, Daniel and Priya, in the order in which each would
 | | Question | What the answer contains | What she does next |
 | --- | --- | --- | --- |
 | **7** | Is this comparison fair? | For one result: the code and SQL of each tool, versions, data, server, load, and what limited it | Cites it, or proposes a correction |
-| **8** | Why does another test say the opposite? | Results for the conditions that change the outcome: the load, plain or prepared queries, Node or Bun, the number of rows and, for part of the tests, the network round trip to the database. And those that we don't vary: the number of connections and the processor. What encryption and a disk change is measured once | Explains the difference |
+| **8** | Why does another test say the opposite? | Results for the conditions that change the outcome: the load, plain or prepared queries, Node or Bun, the number of rows and, for part of the tests, the network round trip to the database. And those that we don't vary: the number of connections and the processor. What encryption and a disk change is measured once. How much of a difference each condition explains, as far as somebody has measured it, and what stays unexplained. The version, and whether a tool was tuned | Explains the difference, and says what nobody knows |
 | **9** | Can I repeat it? | One command, how long it takes, what it needs (Linux and four CPU cores), and how close her results should be to ours | Repeats it, and compares |
 
 ## Marta: what can I prove this with?
@@ -39,11 +39,36 @@ Ten questions: those of Nora, Daniel and Priya, in the order in which each would
 | --- | --- | --- | --- |
 | **10** | Which result backs up what I want to say, or shows that it isn't true? | One of the answers above, found by the topic or in everyday words. A link to exactly this answer, which can be understood without the rest of the site. The date and versions, and whether there is a newer result | Cites it with the link, or changes what she says |
 
+## Anybody who reads a result: what app is this?
+
+| | Question | What the answer contains | What they do next |
+| --- | --- | --- | --- |
+| **11** | What app was this measured in, and how much of it is like mine? | What the app is for, who uses it, and what they do in it. For each query on the site: who needs it, for what, how often, and on how much data. What can make it slow, under which condition, and who causes it, as in question 2: the app, its database schema, Prisma and in which version, or the task itself with any tool. And what the app's users would notice. How the data hangs together. What a real app has that this one doesn't. Whether it runs already, or is still being built | Nora and Daniel find the part of the app that is like theirs, know which of their own requests to worry about, and go to those results. Priya judges whether the example is a fair one. Marta can say in a sentence what was measured |
+
+**The answer is right when a visitor recognizes their own app in ours.** Most of them don't build a shop. So the kind of query comes first, and the shop is the example for it. What they look for are their own screens, the size of their data, and what their users would notice. We test it with people whose apps are quite different, such as a booking tool, a dashboard or a content site: they have to find their part without help.
+
+**Nobody brings this question along, and everybody has it.** All answers are given by the example of one app. Whoever doesn't know the app can't tell what a query is for, whether 50 customers with 1,000 orders each are many, or whether the result says anything about their own app. And whoever doesn't know why a query costs something has no reason to look at its result. That is different from question 7: there, somebody doubts the comparison and asks how we measured. Here, somebody wants to understand it.
+
 ## Jonas has no questions of his own
 
 He finds what to repair in the answers to 2 and 3, where Prisma is the cause, and sees in 6 whether a release helped. Which unreleased build made a query slower is a question for the [nightly check](../../README.md#every-night). The site shows the newest unreleased build only to say what the next release will bring.
 
 ## What holds for every answer
+
+**An answer introduces what it takes for granted.** We found the questions above by asking what people want to know. That misses what they need to know to understand us, because they can't ask for it beforehand. So for each answer, we also ask what it mentions that its reader has never met. This is what our answers rest on, and none of the five people brings all of it:
+
+| What | Who doesn't have it | Without it |
+| --- | --- | --- |
+| The app | everybody | question 11 |
+| Who makes the site: the team that develops Prisma | everybody who comes by a link | They can't weigh a maker's own results |
+| What Prisma ORM is, and that Prisma 8 is the current version and Prisma 7 the one before | Nora, who has only heard the name | She doesn't know which code is meant for a new app |
+| Why SQL without an ORM stands beside each result: it shows how fast the same work can be, and is no advice to do without Prisma | Nora | She takes it for a competitor |
+| How to read a figure: median, 95th percentile, maximum throughput, network round trip, pause | everybody but Priya and Jonas | They see a number, and not whether it is good |
+| Why the thing costs something at all | everybody but Jonas | They see a list of operations, and no reason to open one |
+| Which kind of measurement it is: the app under load, a single call, or a trial from before | everybody | They take one for the other |
+| Names in the code, such as `db`, or `after` for the last id of the page before | whoever is new to Prisma 8 | They can't use the code |
+
+[The outline](site.md#where-the-site-introduces-things) says where each is introduced. Mostly, a word at the place is enough.
 
 **The first two questions matter most.** 1 asks what to expect, and 2 how to build an app that performs well: the two halves of the [purpose](brief.md). 2 is what Nora and Daniel can change themselves, and it can make more difference than the version: in [our trials](../../trials/prisma-8-first-results), reading 50 customers and their orders in a loop took about 30 times as long as in one call, in Prisma 8.
 
@@ -74,6 +99,7 @@ People report these causes, too, and an answer to 2 has to name them, so that no
 | 6 | ["When will ordinary ORM calls in Prisma 8 cost no more than in Prisma 7?"](https://github.com/prisma/orm/issues/31736). After each release of Prisma 7, others asked in the [issue about its speed](https://github.com/prisma/orm/issues/28845) for new measurements |
 | 9 | People who publish bare numbers are asked for their code, also [by Prisma](https://github.com/prisma/orm/issues/28845) |
 | 10 | Within Prisma, and not in public |
+| 11 | Not asked, because it only comes up on our site. The first readers of our pages didn't know what "the shop" was, took figures from other tests for the shop's, and looked for a page about it |
 | 1 as a whole, 5 | We haven't found them asked in these words. They follow from the [purpose](brief.md) or from our work |
 
 The sources are in [`trials/other-benchmarks`](../../trials/other-benchmarks). People also ask which is faster, Prisma or Drizzle. The site [leaves that out](brief.md#what-we-leave-out).

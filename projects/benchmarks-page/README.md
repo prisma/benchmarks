@@ -12,7 +12,7 @@ Each question has one document. If two disagree, the one that stands higher in t
 | [results.md](results.md) | What is stored for each measurement |
 | [architecture.md](architecture.md) | How the tests measure it |
 
-Two texts are in work: [page-titles.md](page-titles.md), what each page says and its title, and [front-page.md](front-page.md), the text of the front page.
+Two texts are in work: [page-titles.md](page-titles.md), what each page says and its title, and [pages/](pages/README.md), the text of each page.
 
 The site and its tests are built on the branch `performance-site` until they work, and then come to `main`.
 
