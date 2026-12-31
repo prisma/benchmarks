@@ -264,7 +264,7 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
     ...['1?page=1', '1?page=2', '7?page=3', '20?page=5', '20?page=6', '999?page=1'].map((page) =>
       read(200, `/categories/${page}`),
     ),
-    // They have no orders, 5 on average, and 35 on average.
+    // In the smallest shop, they have 0, 5 and 35 orders.
     ...[1, 5, 10].map((customer) => read(200, '/orders', tokenOf(customer))),
     ...['/customers', '/spending'].flatMap((list) =>
       [0, 77, 2500, size.customers - 20, size.customers].map((after) =>
@@ -344,13 +344,12 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
       ? 'kept'
       : lost(changed.lines);
 
-  const replaceStatus = (from: string, to: string) =>
-    fresh.database.query('update "Order" set status = $2 where status = $1', [from, to]);
-  await replaceStatus('open', 'set aside');
-  answers['POST /packing when no order is open'] = (
+  await fresh.database.query('begin');
+  await fresh.database.query(`select from "Order" where status = 'open' for update`);
+  answers['POST /packing while colleagues take all open orders'] = (
     await ask([404], 'POST', '/packing', tokenOf(1))
   ).body;
-  await replaceStatus('set aside', 'open');
+  await fresh.database.query('rollback');
   return answers;
 }
 

@@ -186,7 +186,7 @@ The command starts one web server after the other, for every tool on both runtim
 | All orders | `GET /all-orders?before=<id>` | reads 20 orders, each with its customer | measured alone |
 | Order by tracking number | `GET /tracking/<number>` | reads one order | measured alone |
 
-All but the first two also look up the session, in a query of its own. At the end, the command shows how many statements each request sends to PostgreSQL.
+All but the first two also look up the session, in a query of its own. At the end, the command shows how many statements each request sends to PostgreSQL. If a product is already in the cart, Prisma 8 sends one more than for a new one, because its `upsert()` can't add to the quantity, so the shop needs two calls.
 
 - **`shop/schema.sql`** makes 58 tables. The requests use 11 of them. The others are there because an app has many more tables than one request needs, and an ORM loads the description of all. All tools use the same tables, so whoever changes one also changes `prisma7/schema.prisma` and `prisma8/contract.prisma`. The check compares the three with `prisma db verify`.
 - **The indexes** are those that a new app has: one on each foreign key, which Prisma 8 creates by itself, and one for each filter that would otherwise read a whole table.
