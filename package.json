@@ -11,6 +11,9 @@
     "nightly": "node scripts/nightly/nightly.ts",
     "shop:check": "node scripts/shop/check.ts",
     "shop:test-check": "node --test scripts/shop/planted.ts",
+    "shop:measure": "node scripts/shop/measure.ts",
+    "shop:test-measure": "node --test scripts/shop/known.ts",
+    "shop:show": "node scripts/shop/show.ts",
     "lint": "biome check . --error-on-warnings",
     "test": "node --test \"scripts/**/*.test.ts\"",
     "typecheck": "tsc && for build in .builds/installed/*/tsconfig.json .builds/shop/*/tsconfig.json; do [ ! -e \"$build\" ] || tsc --project \"$build\" || exit 1; done"

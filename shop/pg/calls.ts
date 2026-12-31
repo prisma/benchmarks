@@ -2,6 +2,8 @@ import pg from 'pg';
 import { type Calls, CheckoutRefused, databaseUrl } from '../server.ts';
 
 const pool = new pg.Pool({ connectionString: databaseUrl, max: 10 });
+// Without a listener, an idle connection that breaks would end the process. The pool opens a new one.
+pool.on('error', (error) => console.error(error.message));
 
 const CUSTOMER_LIST = `
   select c.*, latest.orders

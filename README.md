@@ -162,7 +162,9 @@ To work on the benchmark itself, run `pnpm lint`, `pnpm test` and `pnpm typechec
 
 ## The shop: a second benchmark, being built
 
-The benchmark above measures the CPU time of single calls. We are building another one, which will show whether an app is fast enough on Prisma 8: an online shop under load, on `pg`, Prisma 7 and Prisma 8, each on Node and on Bun. So far, it has three requests and **measures nothing yet**. It only checks that all tools do the same work:
+The benchmark above measures the CPU time of single calls. We are building another one, which will show whether an app is fast enough on Prisma 8: an online shop under load, on `pg`, Prisma 7 and Prisma 8, each on Node and on Bun. So far, it has three requests, and nothing runs every night yet.
+
+### Check that all tools do the same work
 
 ```bash
 pnpm shop:check              # with the last release of Prisma 8
@@ -181,3 +183,30 @@ The command starts one web server after the other, for every tool on both runtim
 - **`shop/<tool>/calls.ts`** has the database calls of a tool. To add a request, add its call to `Calls` in `shop/server.ts`, write it for each tool, give it a route there, and ask for it in `scripts/shop/answers.ts`.
 - **Write each call as a user of the tool would,** and as its documentation teaches. For `pg`, write good SQL by hand, in one statement where that works, because `pg` shows how fast the work can be without an ORM.
 - **`pnpm shop:test-check`** shows that the check works: it plants a wrong answer, a wrong stored row and a failure for each tool, and expects that they are found. Run it when you change the check.
+
+### Measure it
+
+```bash
+pnpm shop:measure            # about 11 minutes for each tool on each runtime, so over an hour in all
+pnpm shop:measure --short    # a tenth of the rows and short steps: to try it out, and not for its numbers
+pnpm shop:show <file>        # the tables of an earlier run
+```
+
+It needs Linux with systemd and `tc`, four processor cores, and Docker or Podman. With Docker, it asks for administrator rights, to delay the network of PostgreSQL's container. With Podman without such rights, it needs none. It builds the program that sends the requests in a container, and so downloads the image of Go the first time.
+
+One server after the other, in random order, goes through these steps:
+
+| Step | What is sent | Seconds |
+|---|---|---:|
+| Warm-up | the whole traffic, as much as possible | 240 |
+| Maximum | the whole traffic, with a round trip of 1 and then of 5 ms to the database. Then each request alone | 12 each |
+| Traffic | the whole traffic at 100, 200 and 400 requests per second, as far as that is within 80% of the server's maximum, and at these 80% | 60 each |
+| Little traffic | each request alone, 10 times per second | 30 each |
+
+- **Requests arrive at random moments and don't wait for slow answers,** as with real users, and an answer's time counts from the moment when its request was due. If a server stands still for 300 ms, a program that waited for it would send nothing meanwhile, and its numbers would hide the stop. Only for the maximum are there always 32 requests under way.
+- **A server has one core and 2 GB of memory,** PostgreSQL has two cores and keeps its files in memory, and what sends the requests has the fourth core. The round trip is 1 ms unless a step says otherwise.
+- **A pause** is a period in which answers take over 30 ms longer than the median of the same request in the same step.
+- **A tool that answers wrongly gets no figures** for that request, nor for the whole traffic. Each server is asked the questions of `pnpm shop:check` before and after its steps. A step in which a request fails has no figures either.
+- **The results** are in `.builds/shop-results`, one file for each run. `scripts/shop/results.ts` says what they hold. All response times are kept as counts for ranges of 1%, so that any percentile can be worked out later.
+- **The requests and their shares of the traffic** are in `scripts/shop/traffic.ts`, and nowhere else. The shares are provisional.
+- **`pnpm shop:test-measure`** shows that the numbers are true. It measures a server whose delay, stops and CPU time are known, and a known round trip. Run it when you change how something is measured.

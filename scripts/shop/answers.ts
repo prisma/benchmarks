@@ -4,16 +4,15 @@ import { type Answers, differences, whereTheyDiffer } from '../check.ts';
 import { connect } from '../database.ts';
 import type { Reply, ShopServer } from './clients.ts';
 import type { FreshDatabase } from './database.ts';
+import { tokenOf } from './traffic.ts';
 
 /** The smallest shop in which every request below finds what it asks for. */
 export const CUSTOMER_COUNT = 5_000;
 
-const tokenOf = (customer: number) => `session-${String(customer).padStart(24, '0')}`;
-
 /**
- * Carts of all sizes, 1 to 5 items. Carts 1 and 501 hold the same products, because the seed picks
- * them by the cart's id and the shop has 500. So their checkouts compete for the stock. Cart n belongs
- * to customer n.
+ * Carts of all sizes, 1 to 5 items. In the smallest shop, carts 1 and 501 hold the same products, because
+ * the seed picks them by the cart's id and there are 500. So their checkouts compete for the stock. Cart n
+ * belongs to customer n.
  */
 const CARTS = [0, 500].flatMap((from) => Array.from({ length: 20 }, (_, i) => from + i + 1));
 const CART_SENT_TWICE = 24;
@@ -49,6 +48,7 @@ export function withoutNewValues(order: StoredOrder, answer: unknown = order): u
  */
 async function storedRows(
   database: pg.Client,
+  customers: number,
 ): Promise<{ orders: StoredOrder[]; [other: string]: unknown }> {
   const { rows } = await database.query(
     `select
@@ -64,7 +64,7 @@ async function storedRows(
         'Product', (select count(*) from "Product"), 'Cart', (select count(*) from "Cart"),
         'CartItem', (select count(*) from "CartItem"), 'Order', (select count(*) from "Order"),
         'OrderItem', (select count(*) from "OrderItem"))) counts`,
-    [CUSTOMER_COUNT * 10, [...CARTS, CART_SENT_TWICE, CART_OF_ANOTHER_CUSTOMER]],
+    [customers * 10, [...CARTS, CART_SENT_TWICE, CART_OF_ANOTHER_CUSTOMER]],
   );
   const { orders, ...rest } = rows[0];
   for (const order of orders) order.placedAt = new Date(order.placedAt).toISOString();
@@ -79,17 +79,19 @@ async function storedRows(
  */
 async function changeDuringCheckout(
   shop: ShopServer,
-  { url, database }: FreshDatabase,
+  { url, database, customers }: FreshDatabase,
   cart: number,
   sql: string,
   statuses: number[],
 ) {
   const customer = await connect(url);
+  let isChanged = false;
+  /** Returns when so many wait for a lock, or when the cart is changed. */
   const waiting = async (count: number) => {
     const deadline = Date.now() + 10_000;
     for (;;) {
       const { rows } = await database.query('select from pg_locks where not granted');
-      if (rows.length >= count) return;
+      if (rows.length >= count || isChanged) return;
       if (Date.now() > deadline)
         throw new Error(
           `Cart ${cart} could not be changed during its checkout, because nothing waited for the locked products within 10 seconds`,
@@ -107,7 +109,11 @@ async function changeDuringCheckout(
     const checkout = shop.ask('POST', `/checkout/${cart}`, tokenOf(cart));
     await waiting(1);
     const change = customer.query(sql, [cart]);
-    await Promise.race([change, waiting(2)]);
+    const noteChange = () => {
+      isChanged = true;
+    };
+    change.then(noteChange, noteChange);
+    await waiting(2);
     await database.query('commit');
     const { status } = await checkout;
     const { rowCount } = await change;
@@ -120,7 +126,7 @@ async function changeDuringCheckout(
       `select "productId", quantity from "CartItem" where "cartId" = $1 union all
        select "productId", quantity from "OrderItem" i join "Order" o on o.id = i."orderId"
        where o."customerId" = $1 and o.id > $2 order by "productId"`,
-      [cart, CUSTOMER_COUNT * 10],
+      [cart, customers * 10],
     );
     return { changed: rowCount === 1, lines };
   } finally {
@@ -148,7 +154,7 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
   await Promise.all([
     ...[1, 5, 50, 499].map((id) => read(200, `/products/${id}`)),
     read(404, '/products/999999'),
-    ...[0, 77, 2500, CUSTOMER_COUNT - 20, CUSTOMER_COUNT].map((after) =>
+    ...[0, 77, 2500, fresh.customers - 20, fresh.customers].map((after) =>
       read(200, `/customers?after=${after}`, tokenOf(1)),
     ),
     read(401, '/customers?after=0'),
@@ -174,7 +180,7 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
     tokenOf(1),
   );
 
-  const { orders, ...rest } = await storedRows(fresh.database);
+  const { orders, ...rest } = await storedRows(fresh.database, fresh.customers);
   for (const [i, cart] of CARTS.entries()) {
     const stored = orders.find(({ customerId }) => customerId === cart);
     answers[`POST ${checkOut(cart)}`] = stored

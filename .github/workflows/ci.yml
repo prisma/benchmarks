@@ -15,7 +15,7 @@ jobs:
   check:
     name: Lint, tests, and a short run
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -33,5 +33,9 @@ jobs:
       - run: pnpm shop:check
       # Fails when that check misses a planted error.
       - run: pnpm shop:test-check
+      # The runners' kernel comes without the module that delays the network.
+      - run: sudo modprobe sch_netem || { sudo apt-get update -q && sudo apt-get install -yq "linux-modules-extra-$(uname -r)" && sudo modprobe sch_netem; }
+      # Fails when a step can't be measured. Its numbers are not judged.
+      - run: pnpm shop:measure --short
       # After these runs, because it also checks the apps against the builds that they installed.
       - run: pnpm typecheck

@@ -1,0 +1,20 @@
+import { readFileSync } from 'node:fs';
+
+/** The folder in which Linux counts what a process, and all that it starts, uses. */
+function groupOf(pid: number): string {
+  const path = /^0::(.*)$/m.exec(readFileSync(`/proc/${pid}/cgroup`, 'utf8'))?.[1];
+  if (path === undefined) throw new Error('The measurement needs a Linux with cgroups v2.');
+  return `/sys/fs/cgroup${path}`;
+}
+
+/** Returns a function that reads the CPU time in ms of the control group of a process. */
+export function cpuReaderOf(pid: number): () => number {
+  const file = `${groupOf(pid)}/cpu.stat`;
+  return () => Number(/^usage_usec (\d+)$/m.exec(readFileSync(file, 'utf8'))?.[1]) / 1000;
+}
+
+/** The most memory that a process has had so far, in MB: its resident set. */
+export function highestMemoryOf(pid: number): number {
+  const status = readFileSync(`/proc/${pid}/status`, 'utf8');
+  return Number(/^VmHWM:\s*(\d+) kB$/m.exec(status)?.[1]) / 1024;
+}
