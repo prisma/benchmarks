@@ -56,8 +56,11 @@ runuser -u "$user" -- env HOME="$home" bash -c "
   [[ -d $folder ]] || git clone --quiet --branch $branch https://github.com/prisma/benchmarks $folder
 "
 
-# Nothing else may run beside the measurement, and updates are made by hand.
-systemctl disable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service || true
+# Nothing else may run beside the measurement, and updates are made by hand. The user needs no Podman of root's.
+for unit in apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service \
+  podman.socket podman.service podman-auto-update.timer podman-auto-update.service podman-restart.service; do
+  if systemctl cat "$unit" > /dev/null 2>&1; then systemctl disable --quiet --now "$unit"; fi
+done
 
 service="Type=oneshot
 User=$user
