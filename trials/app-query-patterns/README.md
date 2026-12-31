@@ -43,6 +43,7 @@ A script parsed the TypeScript and found every `<client>.<model>.<method>()` who
 - **Nested writes are rare and small.** Of 4,097 `create`, `update` and `upsert` calls, 4.4% also create or change related records, 1.4% visibly a list of them, and 0.2% two levels deep. In 15% we couldn't see all the data, so the true shares may be higher.
 - **Transactions:** 1,114 `$transaction` calls, 898 of them with a function and 216 with an array. Use differs widely: from 1 to 33 per 100 writes.
 - **Raw SQL:** 3,821 calls, 2,648 of them in civitai. In the median app it is 3% of all database calls.
+- **Size of the schema:** the median app has 58 models. The range is 17 to 513.
 
 **How far this carries:** it counts places in the code, not how often they run. A login check that runs on every request counts once, as does an admin function that hardly ever runs.
 
