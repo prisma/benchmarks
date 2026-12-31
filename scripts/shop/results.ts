@@ -115,6 +115,11 @@ export interface Figures {
     readonly databaseCores: number;
     readonly senderCores: number;
     /**
+     * How many cores on average the host of a virtual machine took away while it had work for them. It may
+     * explain a bad night later. Nothing is decided by it.
+     */
+    readonly stolenCores: number;
+    /**
      * At the maximum: how often the server was asked for the state of its connections, how many were in use
      * on average, how often all were, and how often a call waited for one. With little traffic, asking
      * would add too much to what is measured.

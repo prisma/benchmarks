@@ -9,7 +9,7 @@ import { measureRoundTrip } from './network.ts';
 import { DELAYED_BY_MS, pausesOf } from './pauses.ts';
 import type { Failed, Figures, Measurement, Missing, Step } from './results.ts';
 import { type Load, REQUESTS, randomOf, type ShopRequest, trafficOf } from './traffic.ts';
-import { cpuReaderOf, highestMemoryOf, isRunning } from './usage.ts';
+import { cpuReaderOf, highestMemoryOf, isRunning, stolenMs } from './usage.ts';
 
 export const SERVER_MEMORY_GB = 2;
 /** The default of all three tools. */
@@ -197,7 +197,7 @@ export async function measureSteps(setting: Setting): Promise<Measurement[]> {
 
     const read = () => ({
       ...{ at: Date.now(), server: readServer(), database: readDatabase() },
-      own: process.cpuUsage(),
+      ...{ own: process.cpuUsage(), stolen: stolenMs() },
     });
     const course = [read()];
     const timer = setInterval(() => {
@@ -244,6 +244,7 @@ export async function measureSteps(setting: Setting): Promise<Measurement[]> {
         serverCores: (last.server - first.server) / passed,
         databaseCores: (last.database - first.database) / passed,
         senderCores: (sent.cpuMs + (own.user + own.system) / 1000) / passed,
+        stolenCores: (last.stolen - first.stolen) / passed,
         ...(connections && { connections }),
         roundTripMs: [before, after],
       },

@@ -90,13 +90,19 @@ test('the course of the CPU time counts the answers between two readings', () =>
 
 test('the limit is the app, then the database, then the connections, and otherwise not known', () => {
   const machine = (serverCores: number, databaseCores: number, allInUse: number) => ({
-    ...{ serverCores, databaseCores, senderCores: 0.1, roundTripMs: [1, 1] as [number, number] },
+    ...{
+      serverCores,
+      databaseCores,
+      senderCores: 0.1,
+      stolenCores: 0,
+      roundTripMs: [1, 1] as [number, number],
+    },
     connections: { asked: 100, inUse: 10, allInUse, waiting: allInUse },
   });
   assert.equal(limitOf(machine(0.96, 1.9, 100)), 'app');
-  assert.equal(limitOf(machine(0.9, 1.9, 100)), 'database');
-  assert.equal(limitOf(machine(0.9, 1.7, 100)), 'connections');
-  assert.equal(limitOf(machine(0.9, 1.7, 50)), 'not known');
+  assert.equal(limitOf(machine(0.9, 1.7, 100)), 'database');
+  assert.equal(limitOf(machine(0.9, 1.69, 100)), 'connections');
+  assert.equal(limitOf(machine(0.9, 1.69, 50)), 'not known');
 });
 
 test('up to 1% of failed requests are stored beside the figures, and more are a failure of the tool', () => {

@@ -26,7 +26,7 @@ export function limitOf(machine: Figures['machine']): string {
   if (machine === undefined) return 'not known';
   const { serverCores, databaseCores, connections } = machine;
   if (serverCores >= 0.95) return 'app';
-  if (databaseCores >= 0.9 * DATABASE_CORES) return 'database';
+  if (databaseCores >= 0.85 * DATABASE_CORES) return 'database';
   if (connections && connections.allInUse >= 0.9 * connections.asked) return 'connections';
   return 'not known';
 }

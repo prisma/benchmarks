@@ -15,6 +15,16 @@ export function cpuReaderOf(pid: number): () => number {
   return () => Number(/^usage_usec (\d+)$/m.exec(readFileSync(file, 'utf8'))?.[1]) / 1000;
 }
 
+/**
+ * How long in ms this machine had work for its cores while its host used them for others, since it started.
+ * Always 0 on a machine that isn't virtual.
+ */
+export function stolenMs(): number {
+  const [, , , , , , , , stolen] = readFileSync('/proc/stat', 'utf8').split(/\s+/, 9);
+  // In hundredths of a second.
+  return Number(stolen) * 10;
+}
+
 /** The most memory that a process has had so far, in MB: its resident set. */
 export function highestMemoryOf(pid: number): number {
   const status = readFileSync(`/proc/${pid}/status`, 'utf8');
