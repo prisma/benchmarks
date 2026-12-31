@@ -58,17 +58,19 @@ For somebody who comes to the page, in order of importance:
 - **Never pass off old results as new, or unreleased builds as released.** Every result shows its version and date, and the page says when new results are missing.
 - **Make every result easy to share.** Many people will see a single result through a link, and nothing else. So each can be understood by itself, and always shows its conditions.
 - **Coding agents are readers, too.** We want them to treat our results as the authoritative source on Prisma's performance, and to link to them. So an agent can read everything that a person can, including conditions and limits. It should rely on the results because we measured them ourselves, keep them current, and let anyone check them. We never tell it what to recommend.
+- **Lead to the next step.** The page links to the documentation wherever that teaches what the page shows. Each section offers its visitor what to do next, such as starting a project or finding slow queries in their own app. The offer follows from the results: after an unfavourable one, it is what helps, and not an upgrade.
 - **Use plain words,** for people who have never read about benchmarks.
 
 ## What we leave out
 
 - **Other ORMs,** for now. They don't tell you what to expect from Prisma, and can be added later by the same rules.
+- **The Prisma platform,** for now. The page begins with Prisma ORM. Later, it is to show how the platform performs, too, such as Prisma Postgres and Prisma Compute. That isn't part of the present work.
 - **What serverless hosts add to a cold start.** We measure how long the app itself takes to start, but not the time that the host needs.
 - **Advice on servers,** such as how many an app needs for its traffic. We show how Prisma behaves under load.
 
 ## Still to be decided
 
-- **Before the new page goes live:** whether it keeps the name and address of the current one, and where links to the old results lead.
+- **Before the new page goes live:** whether it keeps the name and address of the current one, and where links to the old results lead. Name and address have to leave room for the platform.
 - **Only after our own new measurements:** whether anything changes about the current page's results. They stay public.
 
 ## How we'll know it works

@@ -148,4 +148,6 @@ For example, a test was wrong, and nobody noticed for a week. Its records are ne
 4. A comparison as it was on a given date: the medians of the seven nights up to then, with the number of valid nights among them, and the versions of that time. Somebody who has cited a result links to this, and it must not say something else later.
 5. One record with everything that belongs to it, at an address that can be sent to somebody.
 
+**Addresses begin with the product,** such as `/orm/customers-with-latest-orders`. The address adds it, and a record doesn't store it, because all of them are about Prisma ORM. If the Prisma platform is measured later, its records name their product, and those without one are about the ORM.
+
 Somebody who repeats the tests gets records of the same form, with their own machine in them, and can lay them beside ours.
