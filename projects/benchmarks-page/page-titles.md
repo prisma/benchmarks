@@ -19,7 +19,7 @@ Titles without "speed" read like tutorials, and those with only the shop's examp
 | f3 | Nora 3 | Prisma has no call that creates or updates many records at once. How long it takes one by one | Bulk upsert: query speed without a call for it |
 | f0 | Nora 3 | What Prisma does slowly for a reason of its own: every query on a busy server, because each needs more CPU time than on Prisma 7, and three kinds of queries that it multiplies: nested creates, concurrent lookups by id and bulk upserts | Queries that Prisma itself runs slowly |
 | b5 | Nora 1 | Speed of reading a product with its pictures and latest reviews | One record with several relations: query speed |
-| b6 | Nora 1 | Speed of reading 20 products of a category and their total number | Pagination with total count: query speed |
+| b6 | Nora 1 | Speed of reading 20 products of a category, of which each product can have several, and their total number | Pagination with total count: query speed |
 | b7 | Nora 1 | Speed of finding products by a word in the name and a price range | Text search with a price filter: query speed |
 | b8 | Nora 1 | Speed of reading the latest 10 orders with their items and products | Nested relations: query speed |
 | b9 | Nora 1 | Speed of reading 50 customers, each with the latest 3 orders | Latest related records of each row: query speed |
@@ -29,6 +29,7 @@ Titles without "speed" read like tutorials, and those with only the shop's examp
 | b13 | Nora 1 | Speed of locking the oldest open order that nobody else has locked | Job queue with SKIP LOCKED: query speed |
 | b14 | Nora 1 | Speed of reading a page of all orders, each with its customer | List with a to-one relation: query speed |
 | b15 | Nora 1 | Speed of finding one order by a column that has an index | Lookup by an indexed column: query speed |
+| b17 | Nora 1 | Speed of adding up the orders of each of the last 30 days, as for a chart, and how to write it, because the ORM has no call for it | Totals grouped by day: query speed |
 | b16 | Nora 1 | Speed of creating 100 products in one call | Bulk create: query speed |
 | **Section: Best practices** | Nora 2 | How to write queries that stay fast, with the slow and the fast code for Prisma 8 and Prisma 7, and the time of both | Best practices: how to write fast queries |
 | p0 | anybody 2 | For symptoms such as "timed out fetching a connection", the likely causes in an app with Prisma, and what to do | Troubleshooting slow queries and timeouts in an app with Prisma |

@@ -21,48 +21,26 @@ We are building a realistic app, an online shop, and will measure it every night
 
 <!-- /actions -->
 
-<!-- switch: beside the opening. The title and the code stay, and only the bars change, because the code is the same. Two bars for each tool, for little and much data, on one scale in both views. Shows first: Index on customer and order id -->
+<!-- chart: beside the opening. Two groups of bars, median and 95th percentile, with the three tools in each, on one scale. The pauses are text below them -->
 
-**The same list as your data grows: 50 customers with their latest three orders**
+**A typical response of a small test server under load takes 3.3 ms on Prisma 8**
 
-```ts
-await db.orm.public.Customer
-  .where((c) => c.id.gt(after))
-  .orderBy((c) => c.id.asc())
-  .limit(50)
-  .include('orders', (orders) =>
-    orders.orderBy((o) => o.id.desc()).limit(3))
-  .all();
-```
+| | Prisma 8 | Prisma 7 | SQL without an ORM |
+| --- | ---: | ---: | ---: |
+| Median | 3.3 ms | 2.2 ms | 1.6 ms |
+| 95th percentile | 8.3 ms | 6.7 ms | 4.8 ms |
+| Typical pauses of the server | 100–140 ms, 7–8 a minute | 40–50 ms, 8–11 a minute | none |
 
-**Index on customer and order id**
+At 400 requests per second on one CPU core, with plain ORM calls, and a Node.js setting that helps Prisma 8. Your own code comes on top. Up to about 0.1 seconds for the whole way to the screen, people feel that a system [reacts at once ↗](https://www.nngroup.com/articles/response-times-3-important-limits/). [Under load, in full](orm/under-load.md)
 
-| Median response time | 5 orders each | 1,000 orders each |
-| --- | ---: | ---: |
-| Prisma 8 | 5 ms | 5 ms |
-| Prisma 7 | 7 ms | 69 ms |
-| Prisma 7 with its preview feature `relationJoins` | 4 ms | 4 ms |
-| SQL without an ORM | 3 ms | 3 ms |
+<!-- sign: load -->
+<details><summary>Trial, not the shop: a small web server under load</summary>
 
-**Index on the customer only**
-
-| Median response time | 5 orders each | 1,000 orders each |
-| --- | ---: | ---: |
-| Prisma 8 | 4 ms | 14 ms |
-| Prisma 7 | 6 ms | 62 ms |
-| Prisma 7 with its preview feature `relationJoins` | 4 ms | 91 ms |
-| SQL without an ORM | 3 ms | 10 ms |
-
-<!-- sign: calls -->
-<details><summary>Trial, not the shop: single calls</summary>
-
-One call after the other, median of 96, with a 2.5 ms network round trip to the database. Prisma 8.0.1 and 7.10.1, Node.js 24, PostgreSQL 18. December 2026.
+A 1 ms network round trip to the database, on an AMD EPYC 9V74, one of six processors that we tried. On the others, the median on Prisma 8 was 1.2 to 1.7 times that on Prisma 7. The pauses are from long runs on three of them. Node.js ran with `--no-memory-reducer`, which helps Prisma 8 and isn't the default. Prisma 8.0.1 and 7.10.1, Node.js 24, PostgreSQL 18. December 2026.
 
 </details>
 
-<!-- /switch -->
-
-With few orders, all ways are close. 1,000 each are many for a shop, and then the version and the index decide. [Which index this list needs](orm/customers-with-latest-orders.md#slow)
+<!-- /chart -->
 
 ## You will find many of your own queries in the example app
 
@@ -85,9 +63,9 @@ With few orders, all ways are close. 1,000 each are many for a shop, and then th
 
 <!-- /actions -->
 
-## A busy server answers about half as many requests on Prisma 8 as on Prisma 7
+## With almost no code of its own, a busy server answers about half as many requests on Prisma 8 as on Prisma 7
 
-On average, Prisma 8 needs more CPU time for a request. The more your own code does, the less that matters. The server's pauses are longer, too: 100 to 140 ms, against 40 to 50.
+On average, Prisma 8 needs more CPU time for a request. The more your own code does, the less that matters.
 
 <!-- chart: three groups of bars, longer is better. The first group is measured and drawn solid. The others are calculated, and drawn lighter. That the bars come closer together is the message -->
 
@@ -99,14 +77,14 @@ On average, Prisma 8 needs more CPU time for a request. The more your own code d
 | 1 ms, calculated | 489 | 651 | 797 |
 | 5 ms, calculated | 165 | 181 | 190 |
 
-We tried six processor models, always with one core: Prisma 8 answered 700 to 1,400, depending on the model. Node.js ran with a setting that helps Prisma 8.
+On six processor models, Prisma 8 answered 40 to 55% as many requests as Prisma 7.
 
 Prisma 8 was announced as 42% faster. That was with prepared queries, and with other SQL. [Why the results differ](orm/why-benchmarks-disagree.md)
 
 <!-- sign: load -->
 <details><summary>Trial, not the shop: a small web server under load</summary>
 
-Ten kinds of requests to a web server with one CPU core, with a 1 ms network round trip to the database. On some processors, it shared this core with other programs of the test, so all figures are probably too low. The figures are from an AMD EPYC 9V74, on which Prisma 8 reached 51% of Prisma 7. On the six processors that we tried, it was 40 to 55%. The setting of Node.js is `--no-memory-reducer`, and isn't the default. Calculated: a request took 1.04 ms of CPU time on Prisma 8, 0.54 on Prisma 7 and 0.26 with SQL. We added the time of your own code to that. Pauses: at 400 requests per second, in long runs on three processors. Prisma 8.0.1 and 7.10.1, Node.js 24, PostgreSQL 18. December 2026.
+Ten kinds of requests to a web server with one CPU core, with a 1 ms network round trip to the database. On some processors, it shared this core with other programs of the test, so all figures are probably too low. The figures are from an AMD EPYC 9V74, on which Prisma 8 reached 51% of Prisma 7. The setting of Node.js is `--no-memory-reducer`, and isn't the default. Calculated: a request took 1.04 ms of CPU time on Prisma 8, 0.54 on Prisma 7 and 0.26 with SQL. We added the time of your own code to that. Prisma 8.0.1 and 7.10.1, Node.js 24, PostgreSQL 18. December 2026.
 
 </details>
 
@@ -118,9 +96,39 @@ Ten kinds of requests to a web server with one CPU core, with a 1 ms network rou
 
 <!-- /actions -->
 
+## The same call can take 9 ms or 354, by the length of the histories and the index
+
+With an index on the customer, all ways get slow once customers have long histories, handwritten SQL, too. With the order id in the index, all but Prisma 7's default stay fast. The whole cause isn't clear yet.
+
+<!-- chart: three groups of bars, one for each column. The middle group has a scale of its own, with a break that one sees, because its bars are up to 60 times as long -->
+
+**Median response time of 50 customers with their latest three orders**
+
+| | 50 orders each, index on the customer | 1,000 orders each, index on the customer | 1,000 orders each, index on customer and order id |
+| --- | ---: | ---: | ---: |
+| Prisma 8 | 8.5 ms | 354 ms | 6 ms |
+| Prisma 7 | 14.8 ms | 121 ms | 107 ms |
+| Prisma 7 with its preview feature `relationJoins` | 14.5 ms | 317 ms | 5 ms |
+| SQL without an ORM | 6.8 ms | 313 ms | 4 ms |
+
+<!-- sign: calls -->
+<details><summary>Try, not the shop: single calls on a shared machine</summary>
+
+Median of calls one after the other, with a 2.5 ms network round trip to the database, on a machine that others used at the same time. The orders of all customers lie mixed in the table, as they come in over time. Prisma 8.0.1 and 7.10.1, PostgreSQL 18, December 2026. The shop will measure the same, and these figures can still change.
+
+</details>
+
+<!-- /chart -->
+
+<!-- actions -->
+
+- [Which index your lists need](orm/customers-with-latest-orders.md#slow)
+
+<!-- /actions -->
+
 ## A single Prisma call can send 43 queries
 
-This saves a customer with 20 orders of one item each. Prisma sends a query for each order and item, and the code doesn't show it. Starting and ending the transaction count, too.
+This saves a customer with 20 orders of one item each. Prisma sends a query for each order and item, and the code doesn't show it.
 
 <!-- chart: the code, and beside it three bars. Each bar has its number of queries as dots, like on the map of the example app -->
 
@@ -145,7 +153,7 @@ await db.orm.public.Customer.create({
 <!-- sign: calls -->
 <details><summary>Trial, not the shop: single calls on a busy computer</summary>
 
-Rougher than the other trials, with a 2.5 ms network round trip to the database. Prisma 8.0.1 and 7.10.1, Node.js 24, PostgreSQL 18. December 2026.
+The start and the end of the transaction count as queries. Rougher than the other trials, with a 2.5 ms network round trip to the database. Prisma 8.0.1 and 7.10.1, Node.js 24, PostgreSQL 18. December 2026.
 
 </details>
 
@@ -153,34 +161,14 @@ Rougher than the other trials, with a 2.5 ms network round trip to the database.
 
 <!-- actions -->
 
-- [Find what your code doesn't show](orm/avoid-n-plus-1-queries.md)
-- [All best practices](orm/best-practices.md)
+- [What to write instead](orm/workarounds.md)
 - [My app is slow: find the cause](orm/find-the-cause.md)
 
 <!-- /actions -->
 
 ## Upgrading from Prisma 7 means rewriting your queries, and three defaults change
 
-Lists with the latest few of many related records can get much faster, unless you already use `relationJoins`. These defaults can slow your app down:
-
-<!-- chart: three rows of text, Prisma 7 beside Prisma 8, without bars -->
-
-**Prisma's defaults**
-
-| | Prisma 7 | Prisma 8 |
-| --- | --- | --- |
-| Batches 50 lookups by id that run at the same time | yes: 2 queries, 6 ms | no: 51 queries, 21 ms |
-| Transaction timeout | 5 seconds | none |
-| Timeout for getting a connection for a transaction | 2 seconds | 20 seconds |
-
-<!-- sign: calls -->
-<details><summary>First row: trial with single calls. The others: documentation</summary>
-
-The first row reads 50 orders, and then their customers. It is from a busy computer, with a 2.5 ms network round trip to the database. Prisma 8.0.1 and 7.10.1, Node.js 24, PostgreSQL 18. December 2026.
-
-</details>
-
-<!-- /chart -->
+Prisma 8 doesn't batch lookups by id that run at the same time, has no transaction timeout, and waits 20 seconds for a connection instead of 2.
 
 <!-- actions -->
 
@@ -190,7 +178,7 @@ The first row reads 50 orders, and then their customers. It is from a busy compu
 
 ## Unreleased builds of Prisma 8 need less CPU time than version 8.0.1
 
-In this test, version 8.0.1 needs about 1.5 times as much as Prisma 7. Under load, where large reads weigh more, it was about 1.8 to 2.5 times, calculated from the throughput. On one night so far, an unreleased build needed about as much as Prisma 7. Its throughput isn't measured yet.
+In this test, version 8.0.1 needs about 1.5 times as much as Prisma 7. On one night so far, an unreleased build needed about as much as Prisma 7. Its throughput isn't measured yet.
 
 <!-- chart: a line for the unreleased builds, a line for 8.0.1, a line for SQL, and Prisma 7 as a level line at 100%. Unreleased is drawn differently from released -->
 
@@ -207,7 +195,7 @@ In this test, version 8.0.1 needs about 1.5 times as much as Prisma 7. Under loa
 <!-- sign: nightly -->
 <details><summary>Nightly test: ten requests of a small shop</summary>
 
-Averaged so that each request counts alike. The processor changes from night to night. Node.js 24 with `--no-memory-reducer`, which helps Prisma 8 and isn't the default. Prisma 7.10.1, `pg` 8.23.1, PostgreSQL 18.
+Averaged so that each request counts alike. Under load, where large reads weigh more, it was about 1.8 to 2.5 times, calculated from the throughput. The processor changes from night to night. Node.js 24 with `--no-memory-reducer`, which helps Prisma 8 and isn't the default. Prisma 7.10.1, `pg` 8.23.1, PostgreSQL 18.
 
 </details>
 
@@ -244,4 +232,4 @@ By the team that develops [Prisma ORM ↗](https://www.prisma.io/docs/orm). Pris
 
 [All results](orm/all-results.md) · This page as Markdown · All results as JSON
 
-<!-- Sources. Panel: trials/prisma-8-first-results, "One call", both indexes. Create and lookups: the same, "Other calls". Throughput: trials/api-server, 736 to 1,378 over six processors, figures from run L2 (958, 1,869, 3,914). Worked out from the CPU time of a request, 1/958 s, 1/1,869 s and 1/3,914 s, because the core was 98 to 100% busy. 1.8 to 2.5 times the CPU time under load is calculated from 40 to 55% of the throughput. Pauses: first results. Time limits: the documentation of both versions. Nightly test: the samples on the branch nightly (results/*.json), first run of each night, worked out as scripts/report.ts does. The second run of 31 December gave the unreleased build 100%. -->
+<!-- Sources. Panel and throughput: trials/api-server, run L2 (medians 2.24, 3.30 and 1.56 ms, 95th percentiles 6.74, 8.30 and 4.79; 958, 1,869 and 3,914 requests per second). Calculated from the CPU time of a request, 1/958 s, 1/1,869 s and 1/3,914 s, because the core was 98 to 100% busy. Pauses: first results. The list: architecture.md, "The indexes", a try. The first trials had each customer's orders together on the disk, so their figures aren't used. Create: trials/prisma-8-first-results, "Other calls". Time limits: the documentation of both versions. Nightly test: the samples on the branch nightly (results/*.json), first run of each night, worked out as scripts/report.ts does. The second run of 31 December gave the unreleased build 100%. -->

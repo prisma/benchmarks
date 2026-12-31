@@ -12,7 +12,7 @@ missing: All tasks of the shop on both versions, on Node and on Bun. Memory. The
 
 **Know what your app gains and loses in speed, before you rewrite its queries for Prisma 8.**
 
-You have to rewrite them all, because Prisma 8 has a new query API. Lists with the latest few of many related records can get much faster, and other queries slower. A busy server answers about half as many requests, unless your own code takes most of the time.
+You have to rewrite them all, because Prisma 8 has a new query API. Some queries get faster and some slower. A list with the latest few of each can go either way, depending on its index and on the length of the histories. With almost no code of its own, a busy server answers about half as many requests. The more your own code does, the smaller the difference.
 
 <!-- actions -->
 
@@ -48,23 +48,25 @@ Ten kinds of requests to a web server with one CPU core, with a 1 ms network rou
 
 <!-- part: queries -->
 
-<!-- chart: one row for each call, with a bar for each tool on a plain scale. Each row has a scale of its own, because the rows come from different tests. Sorted by the change -->
+<!-- chart: one row for each call, with a bar for each tool on a plain scale. Each row has a scale of its own, because the rows come from different tests, and because the four rows on the same list are up to 60 times apart -->
 
 **Response time of single calls**
 
 | | Prisma 7 | Prisma 8 | SQL without an ORM | Prisma 8 takes |
 | --- | ---: | ---: | ---: | --- |
-| [Latest orders of 50 customers](customers-with-latest-orders.md), 1,000 each, with [the index that fits](customers-with-latest-orders.md#code) | 69 ms | 4.8 ms | 3.3 ms | a 14th of the time |
-| The same, with the preview feature `relationJoins` | 4.1 ms | 4.8 ms | 3.3 ms | 1.2 times as long |
+| [Latest orders of 50 customers](customers-with-latest-orders.md), 50 each, index on the customer | 14.8 ms | 8.5 ms | 6.8 ms | 0.6 times as long |
+| The same, 1,000 orders each | 121 ms | 354 ms | 313 ms | 3 times as long |
+| 1,000 orders each, with [the order id in the index](customers-with-latest-orders.md#code) | 107 ms | 6 ms | 4 ms | an 18th of the time |
+| The same, with the preview feature `relationJoins` | 5 ms | 6 ms | 4 ms | 1.2 times as long |
 | [Create a customer with 20 orders of one item each](import-a-customer.md) | 112–120 ms | 114 ms | 13–14 ms | about as long, with 43 queries where SQL needs 5 |
 | [Read 50 orders, then look up their customers at the same time](customers-of-orders.md) | 6 ms | 21 ms | not measured | 3.5 times as long |
 
-1,000 orders each are many for a shop. With 5 each, the first row is 6.6 against 5.0 ms. Prisma 8 creates only the index on the customer by itself. Until you add the order id, it takes 14 ms, and Prisma 7 62.
+**Before you move, look at your lists with long histories.** An upgrade adds no indexes: it reads your old schema. Check that each relation has one, and add the column that you sort by. Only in a new app does Prisma 8 create the index of a relation.
 
 <!-- sign: calls -->
 <details><summary>Trials, not the shop: single calls</summary>
 
-A 2.5 ms network round trip to the database. The first two rows are medians of 96 calls, with an index on customer and order id. The last two are rougher, from a busy computer. Prisma 8.0.1 and 7.10.1, Node.js 24, PostgreSQL 18. December 2026.
+A 2.5 ms network round trip to the database. All were measured on machines that others used at the same time, the last two on another one than the first four. In these, the orders of all customers lie mixed in the table, as they come in over time. Prisma 8.0.1 and 7.10.1, Node.js 24, PostgreSQL 18. December 2026.
 
 </details>
 
@@ -207,4 +209,4 @@ await db.transaction(async (tx) => {
 
 By the team that develops [Prisma ORM ↗](https://www.prisma.io/docs/orm). Prisma 8 is the current version. SQL without an ORM, sent through the `pg` driver, shows how fast the same work can be. [How we measure](how-we-measure.md)
 
-<!-- Sources. Single calls: trials/prisma-8-first-results, "One call" (rows 1 and 2) and "Other calls". Server: trials/api-server, run L2 (EPYC 9V74: 958, 1,869, 3,914). Worked out: a request takes 1/958 s = 1.04 ms of CPU time on Prisma 8 and 0.54 on Prisma 7, plus one's own, and the server is limited by its core, which was 98 to 100% busy. On the processor with the largest difference (Neoverse-V3), 5 ms gives the same twelfth, and 1 ms a quarter. 10 requests per second and pauses: first results. New server: trials/new-servers, six machines, also with the Node option. Time limits: the documentation of both versions. Unreleased build: 31 December, branch nightly. -->
+<!-- Sources. Single calls: rows 1 to 4 from architecture.md, "The indexes", a try. The others: trials/prisma-8-first-results, "Other calls". Server: trials/api-server, run L2 (EPYC 9V74: 958, 1,869, 3,914). Worked out: a request takes 1/958 s = 1.04 ms of CPU time on Prisma 8 and 0.54 on Prisma 7, plus one's own, and the server is limited by its core, which was 98 to 100% busy. On the processor with the largest difference (Neoverse-V3), 5 ms gives the same twelfth, and 1 ms a quarter. 10 requests per second and pauses: first results. New server: trials/new-servers, six machines, also with the Node option. Time limits: the documentation of both versions. Unreleased build: 31 December, branch nightly. -->

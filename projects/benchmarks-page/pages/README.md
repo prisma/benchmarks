@@ -27,7 +27,7 @@ Every page as Markdown, with all that a visitor sees. The wireframe and the site
 | `<!-- sign: calls -->`, `load`, `nightly`, `shop` or `others` (tests by others, or not only by us) | Under a chart: what its figures were measured on. The summary is always in sight, and the rest opens with a click. The word after `sign` chooses the small picture |
 | `<!-- in-the-shop: ... -->` | A link with a small picture of a screen. It leads to the place of a query on the page of the example app |
 | `<!-- picture: ... -->` … `<!-- /picture -->` | A drawing. The table says what stands in it |
-| `<!-- map: ... -->` … `<!-- /map -->` | The map of the example app. Each of the last four columns is an app, and one shows at a time. A row *Not in the shop* belongs to the screen above it, and doesn't open |
+| `<!-- map: ... -->` … `<!-- /map -->` | The map of the example app. Each of the last five columns is an app, and one shows at a time. A row *Not in the shop* belongs to the screen above it, and doesn't open |
 | `<!-- labels: ... -->` … `<!-- /labels -->` | A table that feeds the map and the open request, and that the page doesn't show as a table |
 | `<!-- walk: ... -->` … `<!-- /walk -->` | The requests of the example app, one at a time. Each has the plain name as its heading, a line with the term and the shop's request in italics, the code, a list whose first words in bold name the cause, and a line that begins with "Your users". In the code, `// 1` names the part of the screen that a line loads. Together with the table of labels, it is what GitHub shows and the page doesn't |
 | `<!-- part: name -->` | The heading below has the address `#name`. It stays when the heading changes with the results |
@@ -56,6 +56,7 @@ Pages without a link aren't written yet. They keep the addresses given here. The
     - Counts and sums of related records · A list with totals for each · *See what customers spent* `/orm/what-customers-spent`
     - List with a to-one relation · A list with one related record each · *Page through all orders* `/orm/all-orders`
     - Lookup by an indexed column · One record by a code or a slug · *Find an order by its tracking number* `/orm/order-by-tracking-number`
+    - Totals grouped by day · Totals by day, for a chart · *See the sales by day* `/orm/sales-by-day`
   - Writing
     - Upsert between two reads · Check, save, and show the result · *Add to the cart* `/orm/add-to-cart`
     - Transaction with several writes · Several changes that belong together · *Check out* `/orm/checkout`

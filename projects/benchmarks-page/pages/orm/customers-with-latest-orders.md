@@ -4,7 +4,7 @@ section: Benchmarks
 search-title: "Latest related records of each row: query speed"
 for: Nora, who chooses a database tool for a new app. Daniel comes here from Upgrading, Marta and Priya by a link
 question: 1, for a query like hers. 4 and 10
-promise: A list with the latest few records of each row stays fast, however many there are
+promise: You know which index keeps a list with the latest few of each row fast, and what it costs without
 missing: Figures from the shop, on Node and on Bun: with 95th percentile, at 10, 100, 200 and 400 requests per second and at the maximum. Where the time goes. Prepared queries. The results by release
 ---
 
@@ -14,36 +14,40 @@ missing: Figures from the shop, on Node and on Bun: with 95th percentile, at 10,
 
 **A list with the latest few of each.** [In our example shop: Look through customers](../example-app.md#customers)
 
-**Load a list with the latest few records of each row, in one query that stays fast as they add up.**
+**Load a list with the latest few records of each row, and add the index that keeps it fast.**
 
-Each customer needs a limit of their own, but a plain limit counts for the whole list. So by default, Prisma 7 reads all orders of these customers, and gets slower with every sale. With an index on customer and order id, Prisma 8 needs 5 ms, for 5 orders each or 1,000. Prisma 7 needs a preview feature, and is then slightly faster.
+Each customer needs a limit of their own. With an index on the customer, which Prisma 8 creates in a new app, every way that we tried got slow once customers had long histories, handwritten SQL, too. With the order id in the index, Prisma 8, `relationJoins` and SQL stay fast.
 
 <!-- actions -->
 
-- [Copy the code](#code)
-- [Check your index](#slow)
+- [Add the index](#code)
+- [Read how `include` works ↗](https://www.prisma.io/docs/orm/fundamentals/relations-and-joins#one-to-many)
 
 <!-- /actions -->
 
-<!-- switch: three charts of response time, one at a time. Shows first the one that proves the opening, here the growing data. A second switch, Node.js or Bun, holds for all of them -->
+<!-- part: slow -->
+
+<!-- switch: charts of response time, one at a time. Shows first the one that proves the opening, here the growing data. A second switch, Node.js or Bun, holds for all of them -->
 
 **More data**
 
-<!-- chart: two bars for each tool, 5 and 1,000 orders. Prisma 7 jumps out, and the others stay level -->
+<!-- chart: two bars for each tool and length of the history, one for each index, side by side. The first two lengths share a scale, and the third has its own, with a break that one sees -->
 
-**Median response time as customers order more**
+**Median response time by the index: on the customer, and on customer and order id**
 
-| | 5 orders each | 1,000 orders each | Queries |
+| | 10 orders each | 50 orders each | 1,000 orders each |
 | --- | ---: | ---: | ---: |
-| Prisma 8 | 5.0 ms | 4.8 ms | 1 |
-| Prisma 7 | 6.6 ms | 69 ms | 2 |
-| Prisma 7 with `relationJoins` | 4.0 ms | 4.1 ms | 1 |
-| SQL without an ORM | 3.3 ms | 3.3 ms | 1 |
+| Prisma 8 | 6.1 ms | 8.5 → 5.7 ms | 354 → 6 ms |
+| Prisma 7 | 7.2 ms | 14.8 → 12.9 ms | 121 → 107 ms |
+| Prisma 7 with `relationJoins` | 4.6 ms | 14.5 → 4.0 ms | 317 → 5 ms |
+| SQL without an ORM | 3.6 ms | 6.8 → 3.7 ms | 313 → 4 ms |
+
+With 10 orders each, the better index hardly matters. Prisma 7 gains little from it, because by default it also fetches all orders into the app. **The whole cause isn't clear yet:** with the index on the customer, Prisma 7's query beats ours in SQL, so a better one may exist.
 
 <!-- sign: calls -->
-<details><summary>Trial, not the shop: single calls, 5 or 1,000 orders for each customer</summary>
+<details><summary>Try, not the shop: single calls on a shared machine</summary>
 
-One call after the other, median of 96, with a 2.5 ms network round trip to the database, and an index on customer and order id. Prisma 8.0.1 and 7.10.1, Node.js 24, PostgreSQL 18. December 2026.
+Median of calls one after the other, with a 2.5 ms network round trip to the database, on a machine that others used at the same time. The orders of all customers lie mixed in the table, as they come in over time. Prisma 8.0.1 and 7.10.1, PostgreSQL 18, December 2026. The shop will measure the same, and these figures can still change.
 
 </details>
 
@@ -55,7 +59,7 @@ One call after the other, median of 96, with a 2.5 ms network round trip to the 
 
 **Median and 95th percentile by requests per second, up to the maximum throughput**
 
-Not measured yet for this query. For ten kinds of requests together, Prisma 8 answers [about half as many as Prisma 7](under-load.md).
+Not measured yet for this query. For ten kinds of requests together, and with almost no code of its own, a server answers [about half as many as on Prisma 7](under-load.md).
 
 <!-- /chart -->
 
@@ -69,7 +73,7 @@ Not measured yet.
 
 ## Put the limit inside `include`, and the sort column into the index
 
-`include` loads related records in the same call. Without the limit, it loads all of them. `after` is the last id of the page before.
+`include` loads related records in the same call. Without the limit, it loads all of them. If your latest go by a date, put the date in place of the order id, in the call and in the index. `after` is the last id of the page before.
 
 <!-- switch: the code of each tool. Shows first: Prisma 8 -->
 
@@ -123,37 +127,11 @@ model Order {
 
 <!-- /actions -->
 
-<!-- part: slow -->
-
-## With 1,000 orders each, Prisma 8 takes three times as long without the sort column in the index
-
-Prisma 8 creates an index on the customer by itself. With only that one, the database reads and sorts all orders of each customer.
-
-<!-- chart: two bars for each tool, one for each index. With the smaller index, relationJoins jumps out -->
-
-**Median response time, by the index**
-
-| | Index on the customer | Index on customer and order id |
-| --- | ---: | ---: |
-| Prisma 8 | 14 ms | 5 ms |
-| Prisma 7 | 62 ms | 69 ms |
-| Prisma 7 with `relationJoins` | 91 ms | 4 ms |
-| SQL without an ORM | 10 ms | 3 ms |
-
-<!-- sign: calls -->
-<details><summary>Trial, not the shop: single calls, 1,000 orders for each customer</summary>
-
-One call after the other, median of 96, with a 2.5 ms network round trip to the database. Prisma 8.0.1 and 7.10.1, Node.js 24, PostgreSQL 18. December 2026.
-
-</details>
-
-<!-- /chart -->
-
 <!-- part: prisma-7 -->
 
-## On Prisma 7, the preview feature `relationJoins` makes this list fast, with the right index
+## On Prisma 7, the preview feature `relationJoins` makes this list fast, once you have the index
 
-Add the sort column to the index first. Otherwise, `relationJoins` makes the call slower once customers have many orders.
+With 1,000 orders each and the index on the customer only, it was the other way round: `relationJoins` took 317 ms, and the default 121.
 
 <!-- actions -->
 
@@ -166,7 +144,7 @@ Add the sort column to the index first. Otherwise, `relationJoins` makes the cal
 
 ## The number of queries carries over to your app, the milliseconds don't
 
-About half of the 5 ms is the network round trip to the database. [Estimate it for your own app](your-own-app.md)
+Of the 5.7 ms on Prisma 8, 2.5 are the network round trip to the database. [Estimate it for your own app](your-own-app.md)
 
 ---
 
@@ -180,4 +158,4 @@ About half of the 5 ms is the network round trip to the database. [Estimate it f
 
 By the team that develops [Prisma ORM ↗](https://www.prisma.io/docs/orm). Prisma 8 is the current version. SQL without an ORM, sent through the `pg` driver, shows how fast the same work can be. [How we measure](how-we-measure.md)
 
-<!-- Source: trials/prisma-8-first-results, "One call". The code is that of the shop (shop/prisma8/calls.ts, shop/prisma7/calls.ts, shop/pg/calls.ts). The trial ran the same calls on a schema of its own. Worked out: one call 4.8 - 2.5 = 2.3 ms plus the round trip, loop 145 - 51 x 2.5 = 17.5 ms plus 51 round trips. -->
+<!-- Source: architecture.md, "The indexes": a try of the tests' author on a shared machine, 31 December 2026. The figures of the first trials for the index on the customer (13.9 and 91 ms with 1,000 orders) aren't used any more, because there each customer's orders lay together on the disk. The code is that of the shop (shop/prisma8/calls.ts, shop/prisma7/calls.ts, shop/pg/calls.ts). -->
