@@ -229,10 +229,11 @@ export async function measureSteps(setting: Setting): Promise<Measurement[]> {
     const answers = sent.end.length;
     if (answers === 0) throw new Error('No request was sent.');
 
-    const passed = last.at - first.at;
+    // Not from reading to reading, because the load generator takes a moment to start.
+    const passed = msUnderWay(sent);
     const own = process.cpuUsage(first.own);
     const figures: Figures = {
-      perSecond: perSecondOf(sent),
+      perSecond: (answers * 1000) / passed,
       ...(failed && { failed }),
       cpuMs: (last.server - first.server) / answers,
       ...(databaseMs !== undefined && { databaseMs: databaseMs / answers }),
@@ -347,11 +348,11 @@ const databaseOf = async (database: pg.Client): Promise<string> =>
 const responseTimesOf = ({ due, end }: Pick<Sent, 'due' | 'end'>) =>
   countsOf(end.map((at, i) => at - (due[i] ?? 0)));
 
-/** Answers per second, from the first request until the last answer. */
-function perSecondOf({ sent, end }: Pick<Sent, 'sent' | 'end'>): number {
+/** From the first request until the last answer. */
+function msUnderWay({ sent, end }: Pick<Sent, 'sent' | 'end'>): number {
   const from = sent.reduce((a, b) => Math.min(a, b), Number.POSITIVE_INFINITY);
   const to = end.reduce((a, b) => Math.max(a, b), 0);
-  return end.length / ((to - from) / 1e6);
+  return (to - from) / 1000;
 }
 
 /** The figures of one request within the whole traffic. */
