@@ -169,7 +169,7 @@ pnpm shop:check              # with the last release of Prisma 8
 pnpm shop:check latest dev   # or with any builds that pnpm compare takes
 ```
 
-The command starts one web server after the other, for every tool on both runtimes. Each gets a fresh copy of the same database. Its answers, and the rows that it stored, have to equal those of `pg` on Node. Otherwise the command shows what differs, and fails. It takes about half a minute, and needs Docker or Podman. Node and Bun come with `pnpm install`, in the versions that `package.json` names.
+The command starts one web server after the other, for every tool on both runtimes. Each gets a fresh copy of the same database. Its answers, and the rows that it stored, have to equal those of `pg` on Node. Otherwise the command shows what differs, and fails. It takes about half a minute, and needs Docker or Podman. Node and Bun come with `pnpm install`, in the versions that `package.json` names. On Node, the servers use `node:http`, and on Bun `Bun.serve`. All else is the same code.
 
 | Request | What it does |
 |---|---|

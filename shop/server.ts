@@ -32,20 +32,26 @@ export function orderOf(cart: readonly Line[]) {
   return { totalCents, items };
 }
 
-async function customerOf(calls: Calls, request: http.IncomingMessage) {
-  const token = request.headers.authorization?.replace('Bearer ', '');
+interface Request {
+  readonly method: string | undefined;
+  readonly url: string | undefined;
+  readonly authorization: string | null | undefined;
+}
+
+async function customerOf(calls: Calls, { authorization }: Request) {
+  const token = authorization?.replace('Bearer ', '');
   const session = token ? await calls.session(token) : null;
   return session !== null && session.expiresAt > new Date() ? session.customerId : undefined;
 }
 
 type Answer = readonly [status: number, body: unknown];
 
-async function answer(calls: Calls, request: http.IncomingMessage): Promise<Answer> {
+async function route(calls: Calls, request: Request): Promise<Answer> {
   const { pathname, searchParams } = new URL(request.url ?? '/', 'http://localhost');
   const [, kind, id] = pathname.split('/');
-  const route = `${request.method} ${kind}`;
+  const page = `${request.method} ${kind}`;
 
-  if (route === 'GET products') {
+  if (page === 'GET products') {
     const product = await calls.product(Number(id));
     return product === null ? [404, 'No such product'] : [200, product];
   }
@@ -53,32 +59,69 @@ async function answer(calls: Calls, request: http.IncomingMessage): Promise<Answ
   const customerId = await customerOf(calls, request);
   if (customerId === undefined) return [401, 'Not logged in'];
 
-  if (route === 'GET customers') {
+  if (page === 'GET customers') {
     return [200, await calls.customerList(Number(searchParams.get('after')))];
   }
-  if (route === 'POST checkout') return [201, await calls.checkout(customerId, Number(id))];
+  if (page === 'POST checkout') return [201, await calls.checkout(customerId, Number(id))];
   return [404, 'No such page'];
 }
 
+async function answer(calls: Calls, request: Request): Promise<Answer> {
+  try {
+    return await route(calls, request);
+  } catch (error) {
+    if (error instanceof EmptyCart) return [409, 'Nothing in this cart'];
+    console.error(error);
+    return [500, String(error)];
+  }
+}
+
+const hostname = '127.0.0.1';
+
+function serveOnNode(calls: Calls): void {
+  const server = http.createServer(async ({ method, url, headers }, response) => {
+    const { authorization } = headers;
+    const [status, body] = await answer(calls, { method, url, authorization });
+    response.writeHead(status, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(body));
+  });
+  server.listen(0, hostname, () => {
+    const address = server.address();
+    if (address !== null && typeof address === 'object') console.log(address.port);
+  });
+}
+
+/** The part of Bun that this uses. Its own types would also apply to the code for Node. */
+interface Bun {
+  serve(options: {
+    port: number;
+    hostname: string;
+    fetch(request: globalThis.Request): Promise<Response>;
+  }): { port: number };
+}
+
+function serveOnBun(calls: Calls, bun: Bun): void {
+  const { port } = bun.serve({
+    port: 0,
+    hostname,
+    async fetch({ method, url, headers }) {
+      const authorization = headers.get('authorization');
+      const [status, body] = await answer(calls, { method, url, authorization });
+      return Response.json(body, { status });
+    },
+  });
+  console.log(port);
+}
+
 /**
- * Serves the shop on a free port, which it prints:
+ * Serves the shop on a free port, which it prints, with the web server that each runtime has:
  *   GET /products/<id>, GET /customers?after=<id> and POST /checkout/<cart id>.
  * All but the first need a session, as `authorization: Bearer <token>`.
  */
 export function serve(calls: Calls): void {
-  const server = http.createServer(async (request, response) => {
-    const [status, body] = await answer(calls, request).catch((error): Answer => {
-      if (error instanceof EmptyCart) return [409, 'Nothing in this cart'];
-      console.error(error);
-      return [500, String(error)];
-    });
-    response.writeHead(status, { 'content-type': 'application/json' });
-    response.end(JSON.stringify(body));
-  });
   // The command that started this app holds its stdin open, so the app ends with it.
   process.stdin.resume().on('end', () => process.exit());
-  server.listen(0, '127.0.0.1', () => {
-    const address = server.address();
-    if (address !== null && typeof address === 'object') console.log(address.port);
-  });
+  const { Bun: bun } = globalThis as { Bun?: Bun };
+  if (bun === undefined) serveOnNode(calls);
+  else serveOnBun(calls, bun);
 }
