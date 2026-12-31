@@ -1,4 +1,4 @@
-import { type Run, readRun } from '../results.ts';
+import { type Run, readRun, WARM_UP_SECONDS } from '../results.ts';
 
 /** What tools wrote. Whoever shows it has to quote it. */
 const FREE_TEXT = ['details', 'firstFailure'];
@@ -20,6 +20,10 @@ function requirePlain(value: unknown, path: string): void {
     if (!FREE_TEXT.includes(key) && !NOT_SHOWN.includes(key)) requirePlain(each, `${path}.${key}`);
   }
 }
+
+/** Whether it was measured as a night is, and not with `--short`, whose numbers say little. */
+export const isFull = ({ measurements }: Run): boolean =>
+  measurements.every(({ step, seconds }) => step !== 'warm-up' || seconds === WARM_UP_SECONDS);
 
 /**
  * Reads the results of a night. The machine that wrote them runs many packages by others, so the file is not

@@ -7,6 +7,9 @@ import type { Load } from './traffic.ts';
 /** The version of the file's format. Raise it when `readRun` can no longer read older files. */
 const FORMAT = 1;
 
+/** Of a full run. With `--short`, the warm-up takes less, so that such a run can be told by it. */
+export const WARM_UP_SECONDS = 240;
+
 /** The cores that PostgreSQL has to itself. */
 export const DATABASE_CORES = 2;
 
@@ -137,6 +140,11 @@ export interface Figures {
       readonly server: number;
       readonly database: number;
       readonly loadGenerator: number;
+      /**
+       * All that ran on the core of the load generator. Podman's proxy, through which the connections to
+       * PostgreSQL go, may be there, too, and slow a tool down if this is near 1.
+       */
+      readonly loadCore: number;
     };
     /**
      * How many cores on average the host of a virtual machine took away while it had work for them. It may

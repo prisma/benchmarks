@@ -70,7 +70,9 @@ export function page(nights: readonly Night[]): string {
   });
   return `# Trial nights of the shop
 
-**These numbers are not for comparing tools, and not to be cited.** Every night, we measure an online shop with three tasks, written with \`pg\`, Prisma 7, and the last release and the newest unreleased build of Prisma 8. We do that to find out how much the results vary. They vary a lot, because the machine shares its processor with other programs: from one run to the next, the order of two tools can turn round. The shop will get more tasks, and the shares of the three in the traffic are provisional.
+**These numbers are not for comparing tools, and not to be cited.** Every night, we measure an online shop, written with \`pg\`, Prisma 7, and the last release and the newest unreleased build of Prisma 8. We do that to find out how much the results vary. They vary a lot, because the machine shares its processor with other programs: from one run to the next, the order of two tools can turn round.
+
+**The numbers for \`pg\` are too low,** and every night in the same way. Its connections to PostgreSQL go through a proxy, because nothing of a night may run as root. In a first comparison with a connection without it, the maximum of \`pg\` was up to about a quarter lower, and that of the others mostly less. So Prisma looks better beside \`pg\` than it is.
 
 How it is measured stands in [the README](https://github.com/prisma/benchmarks/blob/performance-site/README.md#measure-it).
 

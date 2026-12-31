@@ -82,6 +82,7 @@ TimeoutStartSec=2h
 UNIT
 # The servers and PostgreSQL run in the session of the user, for which only root can cut the internet off. So
 # this is a service of root's own, which takes nothing from the user. It ends with the night.
+# 10.0.2.100 is the container of PostgreSQL, in its own network.
 cat > /etc/systemd/system/shop-offline.service <<UNIT
 [Unit]
 Description=Cuts the internet off for the user who measures the shop
@@ -91,7 +92,7 @@ StopWhenUnneeded=yes
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/bin/systemctl set-property --runtime user-$uid.slice IPAddressDeny=any IPAddressAllow=127.0.0.1
+ExecStart=/usr/bin/systemctl set-property --runtime user-$uid.slice IPAddressDeny=any IPAddressAllow=127.0.0.1 IPAddressAllow=10.0.2.100
 ExecStop=/usr/bin/systemctl set-property --runtime user-$uid.slice IPAddressDeny= IPAddressAllow=
 UNIT
 cat > /etc/systemd/system/shop-night.service <<UNIT

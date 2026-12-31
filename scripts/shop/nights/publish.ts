@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Call, tell } from '../../nightly/issues.ts';
 import { main } from '../../tools.ts';
-import { readNight } from './night.ts';
+import { isFull, readNight } from './night.ts';
 import { hoursSince, isComplete, type Night, page, problemToday } from './page.ts';
 
 const REPOSITORY = 'prisma/benchmarks';
@@ -84,6 +84,10 @@ function fetchNew(machine: string[], results: string): void {
     const isKept = attempt(`${name} could not be read.`, () => {
       writeFileSync(file, onMachine(`cat ${remote}/${name}`));
       const run = readNight(file);
+      if (!isFull(run)) {
+        console.log(`${name} is a short trial, and no night.`);
+        return false;
+      }
       return isComplete(run) || hoursSince(run, new Date()) > STILL_RUNNING_HOURS;
     });
     if (!isKept) rmSync(file, { force: true });

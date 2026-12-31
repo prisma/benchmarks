@@ -15,7 +15,14 @@ import {
 } from './clients.ts';
 import { GROWN, ordersIn, POSTGRES_SETTINGS, prepareMeasuredDatabase, YOUNG } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
-import { type Measurement, type Missing, readRun, toolNameOf, writeRun } from './results.ts';
+import {
+  type Measurement,
+  type Missing,
+  readRun,
+  toolNameOf,
+  WARM_UP_SECONDS,
+  writeRun,
+} from './results.ts';
 import {
   measurementsWithoutFigures,
   measureSteps,
@@ -30,7 +37,7 @@ import { isRunning } from './usage.ts';
 /** Seconds for each step, and the size of the shop. */
 const PLANS = {
   full: {
-    ...{ warmUpSeconds: 240, maximumSeconds: 12, trafficSeconds: 60, aloneSeconds: 30 },
+    ...{ warmUpSeconds: WARM_UP_SECONDS, maximumSeconds: 12, trafficSeconds: 60, aloneSeconds: 30 },
     // `pg` would use up about 52,000 carts and 68,000 open orders in a full run, calculated from a short one.
     size: { ...GROWN, openCarts: 200_000, cartsToCheckOut: 150_000, openOrders: 150_000 },
   },

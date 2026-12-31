@@ -132,7 +132,7 @@ test('the course of the CPU time counts the answers between two readings', () =>
 
 test('the limit is the app, then the database, then the connections, and otherwise not known', () => {
   const machine = (server: number, database: number, timesAllInUse: number) => ({
-    ...{ busyCores: { server, database, loadGenerator: 0.1 }, stolenCores: 0 },
+    ...{ busyCores: { server, database, loadGenerator: 0.1, loadCore: 0.1 }, stolenCores: 0 },
     ...{ measuredRoundTripMs: [1, 1] as [number, number] },
     connections: {
       timesAsked: 100,

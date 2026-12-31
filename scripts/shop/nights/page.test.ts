@@ -6,14 +6,14 @@ import { test } from 'node:test';
 import type { Client } from '../clients.ts';
 import { YOUNG } from '../database.ts';
 import type { Measurement, Missing, Run } from '../results.ts';
-import { writeRun } from '../results.ts';
+import { WARM_UP_SECONDS, writeRun } from '../results.ts';
 import { measurementsWithoutFigures } from '../steps.ts';
-import { readNight } from './night.ts';
+import { isFull, readNight } from './night.ts';
 import { isComplete, page, problemsOf, problemToday } from './page.ts';
 
 const plan = {
   size: { ...YOUNG, openCarts: 1, cartsToCheckOut: 1, openOrders: 1 },
-  ...{ warmUpSeconds: 1, maximumSeconds: 1, trafficSeconds: 1, aloneSeconds: 1 },
+  ...{ warmUpSeconds: WARM_UP_SECONDS, maximumSeconds: 1, trafficSeconds: 1, aloneSeconds: 1 },
 };
 const clients: Client[] = ['latest', 'dev'].map((build) => ({
   name: `Prisma ${build} on Node 1`,
@@ -77,6 +77,15 @@ test('the page shows the last night, and links to all', () => {
     text,
     /2026-01-01 \| complete \| \[data\]\(results\/2026-01-01-new\.json\)[\s\S]*2025-12-31 \| complete/,
   );
+});
+
+test('a short trial is no night', () => {
+  assert.ok(isFull(good));
+  const [client] = clients;
+  assert(client);
+  const short = { ...plan, warmUpSeconds: 10 };
+  const measurements = measurementsWithoutFigures(client, short, '', missing('not measured'));
+  assert.ok(!isFull(night(measurements)));
 });
 
 test('two builds count as two, also if their versions are the same or not known', () => {
