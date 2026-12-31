@@ -1,11 +1,11 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Apps, packagesOf, prepareBuilds, readManifest, root } from '../builds.ts';
 import { startApp } from '../clients.ts';
 import { packagesIn } from '../lockfiles.ts';
 import { run } from '../processes.ts';
 import { pinnedVersion } from '../tools.ts';
-import type { FailedRequests } from './results.ts';
+import type { FailedRequests, Way } from './results.ts';
 
 /** `pg`, Prisma 7, or a build of Prisma 8. */
 export interface Tool {
@@ -16,16 +16,17 @@ export interface Tool {
   readonly commit?: string;
   /** Of Prisma 8: the folder where this build is installed. */
   readonly buildFolder?: string;
-  /** Its database calls, in this repository. */
-  readonly code: string;
   /** All packages that are installed with it, as `name@version`. */
   readonly packages: string[];
 }
 
-/** One tool on one runtime. */
+/** One way of using a tool, on one runtime. */
 export interface Client {
   readonly name: string;
   readonly tool: Tool;
+  readonly way: Way;
+  /** The names of the requests that the way changes, if not all. The others aren't measured. */
+  readonly onlyRequests?: readonly string[];
   /** Its name and version. */
   readonly runtime: string;
   readonly command: string[];
@@ -38,52 +39,109 @@ const SHOP_APPS: Apps = {
   buildsFolder: 'shop',
 };
 
-/** `pg`, Prisma 7 and the named builds of Prisma 8, each on Node and on Bun. */
+/** Those that load related records. */
+const RELATION_JOINS_REQUESTS = [
+  ...['product page', 'category', 'add to cart', 'my orders', 'checkout'],
+  'customers with their latest orders',
+];
+
+/** Generates both clients of Prisma 7. They differ only in the preview feature. */
+async function generatePrisma7(): Promise<void> {
+  const folder = join(root, 'shop/prisma7');
+  const schema = readFileSync(join(folder, 'schema.prisma'), 'utf8');
+  const output = 'output              = "./client"';
+  if (!schema.includes(output)) throw new Error(`shop/prisma7/schema.prisma has no line ${output}`);
+  writeFileSync(
+    join(folder, 'relation-joins.prisma'),
+    schema.replace(
+      output,
+      'output              = "./client-relation-joins"\n  previewFeatures     = ["relationJoins"]',
+    ),
+  );
+  for (const file of ['schema.prisma', 'relation-joins.prisma']) {
+    await run(['pnpm', 'prisma', 'generate', '--schema', `shop/prisma7/${file}`], root);
+  }
+}
+
+/**
+ * `pg`, Prisma 7 and the named builds of Prisma 8, each on Node and on Bun, and each also with its faster
+ * option. Of Prisma 8, only the first build has that.
+ */
 export async function prepareClients(builds: string[]): Promise<Client[]> {
   const { dependencies } = readManifest(root);
-  await run(['pnpm', 'prisma', 'generate', '--schema', 'shop/prisma7/schema.prisma'], root);
+  await generatePrisma7();
   const packages = packagesIn(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8'));
-  const tools: { tool: Tool; app: string }[] = [
+  const pg = { name: 'pg', version: dependencies.pg, packages };
+  const prisma7 = { name: 'Prisma 7', version: dependencies['@prisma/client'], packages };
+  const ways: (Pick<Client, 'tool' | 'way' | 'onlyRequests'> & { app: string })[] = [
     {
-      tool: { name: 'pg', version: dependencies.pg, code: 'shop/pg/calls.ts', packages },
+      tool: pg,
+      way: { role: 'main', code: 'shop/pg/calls.ts' },
       app: join(root, 'shop/pg/app.ts'),
     },
     {
-      tool: {
-        name: 'Prisma 7',
-        version: dependencies['@prisma/client'],
-        code: 'shop/prisma7/calls.ts',
-        packages,
+      tool: pg,
+      way: {
+        ...{ role: 'faster option', option: 'named statements' },
+        code: 'shop/pg/named-statements.ts',
       },
+      app: join(root, 'shop/pg/named-statements-app.ts'),
+    },
+    {
+      tool: prisma7,
+      way: { role: 'main', code: 'shop/prisma7/calls.ts' },
       app: join(root, 'shop/prisma7/app.ts'),
     },
-    ...(await prepareBuilds(builds, SHOP_APPS)).map((build) => ({
-      tool: {
-        name: 'Prisma 8',
-        version: build.version,
-        build: build.name,
-        commit: build.commit,
-        buildFolder: build.folder,
-        code: 'shop/prisma8/calls.ts',
-        packages: packagesOf(build),
-      },
-      app: join(build.folder, 'shop/prisma8/app.ts'),
-    })),
+    {
+      tool: prisma7,
+      way: { role: 'faster option', option: 'relationJoins', code: 'shop/prisma7/calls.ts' },
+      app: join(root, 'shop/prisma7/relation-joins-app.ts'),
+      onlyRequests: RELATION_JOINS_REQUESTS,
+    },
   ];
+  for (const [i, build] of (await prepareBuilds(builds, SHOP_APPS)).entries()) {
+    const tool = {
+      name: 'Prisma 8',
+      version: build.version,
+      build: build.name,
+      commit: build.commit,
+      buildFolder: build.folder,
+      packages: packagesOf(build),
+    };
+    const folder = join(build.folder, 'shop/prisma8');
+    ways.push({
+      tool,
+      way: { role: 'main', code: 'shop/prisma8/calls.ts' },
+      app: join(folder, 'app.ts'),
+    });
+    if (i > 0) continue;
+    ways.push({
+      tool,
+      way: {
+        ...{ role: 'faster option', option: 'prepared queries' },
+        code: 'shop/prisma8/prepared-queries.ts',
+      },
+      app: join(folder, 'prepared-queries-app.ts'),
+    });
+  }
   const runtimes = [
     { name: `Node ${pinnedVersion('node')}`, program: process.execPath },
     // Not `.bin/bun`: that is a script which starts Bun, and stopping it would leave Bun running.
     { name: `Bun ${pinnedVersion('bun')}`, program: join(root, 'node_modules/bun/bun') },
   ];
-  return tools.flatMap(({ tool, app }) =>
+  return ways.flatMap(({ app, ...about }) =>
     runtimes.map((runtime) => ({
-      name: `${tool.name.replace(/ \d+$/, '')} ${tool.version} on ${runtime.name}`,
-      tool,
+      ...about,
+      name: `${nameOf(about)} on ${runtime.name}`,
       runtime: runtime.name,
       command: [runtime.program, app],
     })),
   );
 }
+
+/** Such as `Prisma 8.0.1 with prepared queries`. */
+const nameOf = ({ tool, way }: Pick<Client, 'tool' | 'way'>) =>
+  `${tool.name.replace(/ \d+$/, '')} ${tool.version}${way.option ? ` with ${way.option}` : ''}`;
 
 /**
  * Runs a command in a control group of its own. Both runtimes adapt their garbage collection to its
@@ -131,12 +189,14 @@ interface Limits {
 /** A request that takes longer has failed, here and under load. */
 export const REQUEST_TIMEOUT_SECONDS = 10;
 
+/** The server of a client, for the shop at `databaseUrl`, and perhaps for a young one beside it. */
 export async function startShop(
   { name, command }: Client,
   databaseUrl: string,
-  limits?: Limits,
+  { limits, youngDatabaseUrl }: { limits?: Limits; youngDatabaseUrl?: string } = {},
 ): Promise<ShopServer> {
   process.env['SHOP_DATABASE_URL'] = databaseUrl;
+  if (youngDatabaseUrl !== undefined) process.env['SHOP_YOUNG_DATABASE_URL'] = youngDatabaseUrl;
   const limited = limits ? [...withMemoryLimit(limits.memoryGb), ...command] : command;
   const { url, pid, ended, failure, stop } = await startApp(
     name,
@@ -170,3 +230,10 @@ export async function startShop(
     },
   };
 }
+
+/** The young shop beside the main one, on the same server. */
+export const youngShopOf = (shop: ShopServer): ShopServer => ({
+  ...shop,
+  url: `${shop.url}/young`,
+  ask: (method, path, token) => shop.ask(method, `/young${path}`, token),
+});

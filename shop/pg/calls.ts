@@ -1,9 +1,17 @@
 import pg from 'pg';
-import { CATEGORY_PAGE_SIZE, type Calls, CheckoutRefused, databaseUrl } from '../server.ts';
+import { CATEGORY_PAGE_SIZE, type Calls, CheckoutRefused } from '../server.ts';
 
-const pool = new pg.Pool({ connectionString: databaseUrl, max: 10 });
-// Without a listener, an idle connection that breaks would end the process. The pool opens a new one.
-pool.on('error', (error) => console.error(error.message));
+export function poolOf(databaseUrl: string): pg.Pool {
+  const pool = new pg.Pool({ connectionString: databaseUrl, max: 10 });
+  // Without a listener, an idle connection that breaks would end the process. The pool opens a new one.
+  pool.on('error', (error) => console.error(error.message));
+  return pool;
+}
+
+/** What the calls need of a pool. */
+export interface Queryable {
+  query(statement: string, values?: unknown[]): Promise<pg.QueryResult>;
+}
 
 const PRODUCT = `
   select *,
@@ -98,14 +106,19 @@ const NEXT_TO_PACK = `
   )
   returning *`;
 
-const ALL_ORDERS = `
+const LATEST_ORDERS = `
+  select o.*, json_build_object('name', c.name, 'email', c.email) customer
+  from (select * from "Order" order by id desc limit 20) o join "Customer" c on c.id = o."customerId"
+  order by o.id desc`;
+
+const ORDERS_BEFORE = `
   select o.*, json_build_object('name', c.name, 'email', c.email) customer
   from (
-    select * from "Order" where $1::int is null or id < $1 order by id desc limit 20
+    select * from "Order" where id < $1 order by id desc limit 20
   ) o join "Customer" c on c.id = o."customerId"
   order by o.id desc`;
 
-export const calls: Calls = {
+export const callsOf = (pool: Queryable): Calls => ({
   async product(id) {
     const { rows } = await pool.query(PRODUCT, [id]);
     const [product] = rows;
@@ -157,7 +170,9 @@ export const calls: Calls = {
     return rows[0] ?? null;
   },
   async allOrders(before) {
-    const { rows } = await pool.query(ALL_ORDERS, [before]);
+    const { rows } = await (before === undefined
+      ? pool.query(LATEST_ORDERS)
+      : pool.query(ORDERS_BEFORE, [before]));
     return rows;
   },
   async orderWithTrackingNumber(trackingNumber) {
@@ -166,4 +181,4 @@ export const calls: Calls = {
     ]);
     return rows[0] ?? null;
   },
-};
+});

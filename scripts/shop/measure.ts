@@ -11,6 +11,7 @@ import {
   type ShopServer,
   startShop,
   withMemoryLimit,
+  youngShopOf,
 } from './clients.ts';
 import { GROWN, ordersIn, POSTGRES_SETTINGS, prepareMeasuredDatabase, YOUNG } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
@@ -26,16 +27,27 @@ import {
 import { tablesOf } from './tables.ts';
 import { isRunning } from './usage.ts';
 
-/** Seconds for each step, and the size of the shop. */
+// Checkouts and packing only during its warm-up and at 10 requests per second, so it needs little stock.
+const YOUNG_SHOP = { ...YOUNG, openCarts: 50_000, cartsToCheckOut: 10_000, openOrders: 10_000 };
+
+/** Seconds for each step, and the sizes of the shops. */
 const PLANS = {
   full: {
-    ...{ warmUpSeconds: 240, maximumSeconds: 12, trafficSeconds: 60, aloneSeconds: 30 },
+    ...{ warmUpSeconds: 240, youngWarmUpSeconds: 10 },
+    ...{ maximumSeconds: 12, trafficSeconds: 60, aloneSeconds: 30 },
     // `pg` would use up about 52,000 carts and 68,000 open orders in a full run, calculated from a short one.
-    size: { ...GROWN, openCarts: 200_000, cartsToCheckOut: 150_000, openOrders: 150_000 },
+    sizes: {
+      grown: { ...GROWN, openCarts: 200_000, cartsToCheckOut: 150_000, openOrders: 150_000 },
+      young: YOUNG_SHOP,
+    },
   },
   short: {
-    ...{ warmUpSeconds: 10, maximumSeconds: 2, trafficSeconds: 5, aloneSeconds: 3 },
-    size: { ...YOUNG, openCarts: 50_000, cartsToCheckOut: 50_000, openOrders: 25_000 },
+    ...{ warmUpSeconds: 5, youngWarmUpSeconds: 2 },
+    ...{ maximumSeconds: 1, trafficSeconds: 3, aloneSeconds: 1.5 },
+    sizes: {
+      grown: { ...GROWN, openCarts: 50_000, cartsToCheckOut: 25_000, openOrders: 25_000 },
+      young: YOUNG_SHOP,
+    },
   },
 };
 
@@ -76,10 +88,10 @@ await main(async () => {
   const [reference] = clients;
   if (reference === undefined) throw new Error('There is nothing to measure.');
   console.error(
-    `Filling the shop with ${plan.size.customers} customers and ${ordersIn(plan.size)} orders`,
+    `Filling two shops with ${ordersIn(plan.sizes.grown)} and ${ordersIn(plan.sizes.young)} orders`,
   );
-  const database = await prepareMeasuredDatabase(plan.size, [databaseCore, secondDatabaseCore]);
-  const { withFreshDatabase, network } = database;
+  const database = await prepareMeasuredDatabase(plan.sizes, [databaseCore, secondDatabaseCore]);
+  const { withFreshShops, network } = database;
   network.setRoundTrip(1);
 
   const start = new Date().toISOString();
@@ -103,40 +115,60 @@ await main(async () => {
     ),
   };
 
-  const serve = (client: Client, url: string) =>
-    startShop(client, url, { cores: [serverCore], memoryGb: SERVER_MEMORY_GB }).catch(
-      async (error) => {
-        // If this fails, too, the tool isn't to blame.
-        await requireMemoryLimit();
-        throw error;
-      },
-    );
+  const serve = (client: Client) =>
+    withFreshShops(({ grown, young }) =>
+      startShop(client, grown.url, {
+        limits: { cores: [serverCore], memoryGb: SERVER_MEMORY_GB },
+        youngDatabaseUrl: young.url,
+      }),
+    ).catch(async (error) => {
+      // If this fails, too, the tool isn't to blame.
+      await requireMemoryLimit();
+      throw error;
+    });
   const answersWithFreshRows = (shop: ShopServer) =>
-    withFreshDatabase((fresh) => answersOf(shop, fresh));
+    withFreshShops(async ({ grown, young }) => ({
+      grown: await answersOf(shop, grown),
+      young: await answersOf(youngShopOf(shop), young),
+    }));
 
-  const model = await withFreshDatabase(({ url }) => serve(reference, url));
-  const expected = requireNoneUnexpected(await answersWithFreshRows(model).finally(model.stop));
+  const model = await serve(reference);
+  const expected = await answersWithFreshRows(model).finally(model.stop);
+  requireNoneUnexpected(expected.grown);
+  requireNoneUnexpected(expected.young);
 
   /** A client that starts to answer wrongly may look fast, so the same server is asked before and after. */
   async function measure(client: Client, shop: ShopServer): Promise<Measurement[]> {
-    const problemsNow = async () => problemsOf(expected, await answersWithFreshRows(shop));
-    const problems = await problemsNow();
-    const measured = await withFreshDatabase((fresh) =>
+    const problemsNow = async () => {
+      const { grown, young } = await answersWithFreshRows(shop);
+      return {
+        grown: problemsOf(expected.grown, grown),
+        young: problemsOf(expected.young, young),
+      };
+    };
+    const { grown, young } = await problemsNow();
+    const measured = await withFreshShops((fresh) =>
       measureSteps({ client, shop, fresh, database, generator, loadCore, plan, id }),
     );
     // A server that has ended can't be asked, and its measurements say so.
-    if (isRunning(shop.pid)) problems.push(...(await problemsNow()));
-    for (const { details } of problems) console.error(`  ${details}`);
-    return withoutWrongFigures(measured, problems);
+    if (isRunning(shop.pid)) {
+      const after = await problemsNow();
+      grown.push(...after.grown);
+      young.push(...after.young);
+    }
+    for (const { details } of grown) console.error(`  ${details}`);
+    for (const { details } of young) console.error(`  In the young shop: ${details}`);
+    return withoutWrongFigures(withoutWrongFigures(measured, 'grown', grown), 'young', young);
   }
 
-  const minutes = Math.ceil(stepsOf(plan).reduce((sum, { seconds }) => sum + seconds, 0) / 60);
+  const minutesOf = (client: Client) =>
+    Math.ceil(stepsOf(plan, client).reduce((sum, { seconds }) => sum + seconds, 0) / 60);
   const measurements: Measurement[] = [];
   for (const [i, client] of order.entries()) {
-    console.error(`${i + 1} of ${order.length}: ${client.name}, about ${minutes} min`);
+    console.error(`${i + 1} of ${order.length}: ${client.name}, about ${minutesOf(client)} min`);
     let shop: ShopServer | undefined;
     try {
-      shop = await withFreshDatabase(({ url }) => serve(client, url));
+      shop = await serve(client);
       measurements.push(...(await measure(client, shop)));
     } catch (error) {
       const missing = missingAfter(error);
@@ -153,7 +185,9 @@ await main(async () => {
   const withFigures = new Set(
     measurements
       .filter(({ figures }) => figures)
-      .map(({ tool, conditions }) => `${tool.name} ${tool.version} ${conditions.runtime}`),
+      .map(({ tool, way, conditions }) =>
+        [tool.name, tool.version, way.option, conditions.runtime].join(),
+      ),
   );
   const refused = measurements.filter(
     ({ missing }) => missing?.reason === 'wrong answers' || missing?.reason === 'the test failed',

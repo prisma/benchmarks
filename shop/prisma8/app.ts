@@ -1,4 +1,4 @@
 import { serve } from '../server.ts';
-import { calls } from './calls.ts';
+import { callsOf } from './calls.ts';
 
-serve(calls);
+await serve(callsOf);

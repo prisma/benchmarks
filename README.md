@@ -171,7 +171,7 @@ pnpm shop:check              # with the last release of Prisma 8
 pnpm shop:check latest dev   # or with any builds that pnpm compare takes
 ```
 
-The command starts one web server after the other, for every tool on both runtimes. Each gets a fresh copy of the same database. Its answers, and the rows that it stored, have to equal those of `pg` on Node. Otherwise the command shows what differs, and fails. It takes a few minutes, and needs Docker or Podman. Node and Bun come with `pnpm install`, in the versions that `package.json` names. On Node, the servers use `node:http`, and on Bun `Bun.serve`. All else is the same code.
+The command starts one web server after the other, for every way of using a tool that is measured (see "The faster options"), on both runtimes. Each gets a fresh copy of the same database. Its answers, and the rows that it stored, have to equal those of `pg` on Node. Otherwise the command shows what differs, and fails. It takes about a minute, and longer the first time, when it downloads the packages. It needs Docker or Podman. Node and Bun come with `pnpm install`, in the versions that `package.json` names. On Node, the servers use `node:http`, and on Bun `Bun.serve`. All else is the same code.
 
 | Task | Request | What it does | Share of the traffic |
 |---|---|---|---:|
@@ -197,15 +197,29 @@ All but the first two also look up the session, in a query of its own. At the en
 | Young shop | 5,000 | 50,000 (10 each on average) | 1,000 | 10 on average |
 | Grown shop | 10,050 | 550,000 (50 each on average, without the 50 customers) | 7,000 | 50 on average, none in the large category |
 
-- **`shop/<tool>/calls.ts`** has the database calls of a tool. To add a request, add its call to `Calls` in `shop/server.ts`, write it for each tool, give it a route there, and ask for it in `scripts/shop/answers.ts`.
+- **`shop/<tool>/calls.ts`** has the database calls of a tool. To add a request, add its call to `Calls` in `shop/server.ts`, write it for each tool, and for Prisma 8 also in `prepared-queries.ts`, give it a route there, and ask for it in `scripts/shop/answers.ts`.
 - **Write each call as a user of the tool would,** and as its documentation teaches. For `pg`, write good SQL by hand, in one statement where that works, because `pg` shows how fast the work can be without an ORM.
 - **`pnpm shop:test-check`** shows that the check works: it plants a wrong answer to each request, a wrong stored row for each one that writes, and a failure, for each tool, and expects that they are found. Run it when you change the check.
+
+### The faster options
+
+Each tool also has a way that needs an extra step. We measure it beside the plain calls, to show what the step gains:
+
+| Tool | Option | What a developer does for it | The code |
+|---|---|---|---|
+| `pg` | named statements | gives each statement a name, so that each connection has PostgreSQL parse it only once | `shop/pg/named-statements.ts` |
+| Prisma 7 | `relationJoins`, a preview feature | names it in the schema. Related records then come in one statement. The calls stay the same, so it is measured only for the six tasks that load related records | `shop/prisma7/relation-joins-app.ts` |
+| Prisma 8 | prepared queries | builds each query that reads once, when the server starts. Queries that write can't be prepared with the ORM | `shop/prisma8/prepared-queries.ts` |
+
+If several builds of Prisma 8 are named, only the first one is also measured with prepared queries.
+
+**A prepared query can also be slower.** From the sixth time on that a connection runs one, PostgreSQL may use the same plan for all values of its parameters. Prisma 8 sends the `'open'` of "Next order to pack" as a parameter, too, and a plan for every status can't use the index that has only the open orders. So this request takes many times as long in the grown shop as without preparing. We measure it as the documentation teaches it.
 
 ### Measure it
 
 ```bash
-pnpm shop:measure            # by calculation, 17 minutes for each tool on each runtime, so 1 3/4 hours in all
-pnpm shop:measure --short    # the young shop and short steps: to try it out, and not for its numbers
+pnpm shop:measure            # by calculation, 3 1/2 hours: 21 minutes for each tool on each runtime, and 11 to 16 for its faster option
+pnpm shop:measure --short    # short steps and fewer carts: to try it out, and not for its numbers
 pnpm shop:show <file>        # the tables of an earlier run
 ```
 
@@ -213,22 +227,25 @@ pnpm shop:show <file>        # the tables of an earlier run
 
 It needs Linux with systemd and `tc`, four processor cores, and Docker or Podman. If nobody stays logged in while it runs, as at night, systemd needs `loginctl enable-linger`. With Docker, it asks for administrator rights, to delay the network of PostgreSQL's container. With Podman without such rights, it needs none. It builds the program that sends the requests in a container, and so downloads the image of Go the first time.
 
-One server after the other, in random order, goes through these steps, in the grown shop:
+One server after the other, in random order, goes through these steps, in the grown shop unless the table says otherwise:
 
 | Step | What is sent | Seconds |
 |---|---|---:|
 | Warm-up | the whole traffic, as much as possible | 240 |
 | Maximum | the whole traffic, with a round trip of 1 and then of 5 ms to the database. Then each request alone | 12 each |
 | Traffic | the whole traffic at 100, 200 and 400 requests per second, as far as that is within 80% of the server's maximum, and at these 80% | 60 each |
-| Little traffic | each request alone, 10 times per second | 30 each |
+| Little traffic | each request alone, 10 times per second, in the grown and in the young shop, all in random order. Before that, the whole traffic goes to the young shop for 10 seconds, which don't count | 30 each |
+
+A faster option goes only through the warm-up, and through the maximum and the little traffic of each request alone.
 
 - **Requests arrive at random moments and don't wait for slow answers,** as with real users, and an answer's time counts from the moment when its request was due. If a server stands still for 300 ms, a program that waited for it would send nothing meanwhile, and its numbers would hide the stop. Only for the maximum are there always 32 requests under way.
 - **A server has one core and 2 GB of memory,** PostgreSQL has two cores, keeps its files in memory, and vacuums only before each step, so that no tool is slowed by the rows that it changed in earlier ones (`POSTGRES_SETTINGS` in `scripts/shop/database.ts`), and what sends the requests has the fourth core. The round trip is 1 ms unless a step says otherwise.
 - **What limited a maximum** stands beside it: the app, if its core was at least 95% busy; else the database, if its two cores were at least 85% busy; else the 10 connections, if all of them were in use in at least 90% of the moments at which we asked the server. Otherwise we don't know. If it wasn't the app, the tool can answer at least that many requests, and maybe more with another database or more connections. The server says how many of its connections are in use, at `GET /pool`. For that, `shop/pool.ts` wraps the `connect` of `pg`'s pool, for all tools alike.
 - **A pause** is a period in which answers take over 30 ms longer than the median of the same request in the same step.
-- **A tool that answers wrongly gets no figures** for that request, nor for the whole traffic. Each server is asked the questions of `pnpm shop:check` before and after its steps.
+- **A tool that answers wrongly gets no figures** for that request, nor for the whole traffic. Each server is asked the questions of `pnpm shop:check` before and after its steps, in both shops.
 - **A request fails** if its answer has another status than it should, or doesn't come within 10 seconds. While the load is on, the content isn't compared. If up to 1% of the requests of a step fail, their number stands beside the figures. Above that, the result of this step is that the tool failed. A step in which nothing was sent, because of what happened in an earlier one, is marked as not measured. An error of the measurement itself is marked as such, and says nothing about the tool.
 - **"Sent late"** beside a response time means that the program that sends the requests was over 5 ms late with 5% of them. Its delay is part of the response time then.
 - **The results** are in `.builds/shop-results`, one file for each run. `scripts/shop/results.ts` says what they hold. All response times are kept as counts for ranges of 1%, so that any percentile can be worked out later.
+- **The young shop** is on the same server, below the path `/young`. So the same process answers for both shops, and only the data differ.
 - **The requests and their shares of the traffic** are in `scripts/shop/traffic.ts`, and nowhere else.
 - **`pnpm shop:test-measure`** shows that the numbers are true. It measures a server whose delay, stops and CPU time are known, and a known round trip. Run it when you change how something is measured.

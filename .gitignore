@@ -1,5 +1,7 @@
 .builds/
 apps/prisma7-client/
 shop/prisma7/client/
+shop/prisma7/client-relation-joins/
+shop/prisma7/relation-joins.prisma
 node_modules/
 wip/

@@ -56,7 +56,15 @@ await main(async () => {
     for (const problem of problems) console.log(`  ${problem}`);
     if (problems.length > 0) failed++;
   }
-  const columns = [...statements];
+  // Node and Bun are one column where a tool sends as many statements on both.
+  const columns = [
+    ...Map.groupBy(statements, ([name, counts]) =>
+      JSON.stringify([name.replace(/ on .*/, ''), counts]),
+    ).values(),
+  ].map((same): [string, Record<string, number>] => {
+    const [[name, counts] = ['', {}]] = same;
+    return [same.length > 1 ? name.replace(/ on .*/, '') : name, counts];
+  });
   const rows = Object.keys(columns[0]?.[1] ?? {}).map((request) => [
     request,
     ...columns.map(([, counts]) => String(counts[request])),

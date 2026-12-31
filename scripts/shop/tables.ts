@@ -12,9 +12,14 @@ import {
 const toolOf = ({ tool, conditions }: Measurement) =>
   `${tool.name} (${tool.version}), ${conditions.runtime.split(' ')[0]}`;
 
+const isMain = ({ way }: Measurement) => way.role === 'main';
+
 function loadLabel({ load, conditions, step }: Measurement): string {
   if ('shareOfMaximum' in load) return `${load.shareOfMaximum * 100}% of its maximum`;
-  if ('perSecond' in load) return `${load.perSecond} per second`;
+  if ('perSecond' in load) {
+    const shop = conditions.shop.name === 'young' ? ', young shop' : '';
+    return `${load.perSecond} per second${shop}`;
+  }
   return `${step.startsWith('warm-up') ? 'warm-up' : 'maximum'}, ${conditions.roundTripMs} ms to the database`;
 }
 
@@ -62,7 +67,22 @@ export function markdownTable(title: string, columns: string[], rows: string[][]
   return `${title}\n\n${lines.map((line) => `| ${line.join(' | ')} |`).join('\n')}`;
 }
 
-/** A row for each task and load, and a column for each tool on each runtime. */
+/** The name of a row. */
+const rowOf = (each: Measurement) =>
+  `${each.task.name}, ${each.step.startsWith('alone') ? 'alone, ' : ''}${loadLabel(each)}`;
+
+/** What stands in a cell, with its notes, or why there is no figure. */
+function cellOf(
+  measurement: Measurement | undefined,
+  show: (figures: Figures, seconds: number) => string | undefined,
+): string {
+  if (measurement?.missing) return NO_FIGURES[measurement.missing.reason];
+  if (measurement?.figures === undefined) return '';
+  const { figures, seconds } = measurement;
+  return `${show(figures, seconds) ?? ''}${failedNote(figures)}${lateNote(figures)}`;
+}
+
+/** A row for each task and load, and a column for the main way of each tool on each runtime. */
 function table(
   title: string,
   run: Run,
@@ -70,24 +90,54 @@ function table(
   show: (figures: Figures, seconds: number) => string | undefined,
 ): string {
   const some = run.measurements.filter(
-    (each) => isIn(each) && (each.figures === undefined || show(each.figures, 1) !== undefined),
+    (each) =>
+      isMain(each) &&
+      isIn(each) &&
+      (each.figures === undefined || show(each.figures, 1) !== undefined),
   );
   const tools = [...new Set(run.measurements.map(toolOf))].sort();
-  const rows = Map.groupBy(
-    some,
-    (each) =>
-      `${each.task.name}, ${each.step.startsWith('alone') ? 'alone, ' : ''}${loadLabel(each)}`,
-  );
+  const rows = Map.groupBy(some, rowOf);
   const cells = [...rows].map(([name, each]) => [
     name,
-    ...tools.map((tool) => {
-      const found = each.find((one) => toolOf(one) === tool);
-      if (found?.figures)
-        return `${show(found.figures, found.seconds) ?? ''}${failedNote(found.figures)}${lateNote(found.figures)}`;
-      return found?.missing ? NO_FIGURES[found.missing.reason] : '';
-    }),
+    ...tools.map((tool) =>
+      cellOf(
+        each.find((one) => toolOf(one) === tool),
+        show,
+      ),
+    ),
   ]);
   return markdownTable(title, tools, cells);
+}
+
+/** Each faster option after the main way of the same tool: a row for each task, and a column for each option. */
+function optionTable(
+  title: string,
+  run: Run,
+  isIn: (each: Measurement) => boolean,
+  show: (figures: Figures) => string | undefined,
+): string {
+  const some = run.measurements.filter(isIn);
+  const options = Map.groupBy(
+    some.filter((each) => !isMain(each)),
+    (each) => `${toolOf(each)}, ${each.way.option}`,
+  );
+  const columns = [...options].sort(([a], [b]) => a.localeCompare(b));
+  const rows = [...new Set(columns.flatMap(([, each]) => each.map(rowOf)))].map((row) => [
+    row,
+    ...columns.map(([, each]) => {
+      const faster = each.find((one) => rowOf(one) === row);
+      if (faster === undefined) return '';
+      const main = some.find(
+        (one) => isMain(one) && rowOf(one) === row && toolOf(one) === toolOf(faster),
+      );
+      return `${cellOf(main, show)} → ${cellOf(faster, show)}`;
+    }),
+  ]);
+  return markdownTable(
+    title,
+    columns.map(([name]) => name),
+    rows,
+  );
 }
 
 export function tablesOf(run: Run): string {
@@ -128,6 +178,23 @@ export function tablesOf(run: Run): string {
         return `${((lengths.length * 60) / seconds).toFixed(1)}${length}`;
       },
     ),
+    ...(run.measurements.every(isMain)
+      ? []
+      : [
+          optionTable(
+            'Faster options: median response time in ms, of the main way → with the option',
+            run,
+            (each) => isAlone(each) && hasRate(each),
+            ({ responseTimes }) =>
+              responseTimes?.length ? digits(quantileOf(responseTimes, 0.5)) : undefined,
+          ),
+          optionTable(
+            'Faster options: maximum throughput in answers per second, of the main way → with the option',
+            run,
+            (each) => isAlone(each) && isMaximum(each),
+            ({ perSecond }) => perSecond.toFixed(0),
+          ),
+        ]),
     ...(isLate
       ? [
           `"Sent late" means that the load generator sent at least 5% of these requests over ${LATE_MS} ms after they were due. The response times include that.`,

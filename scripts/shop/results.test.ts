@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import type { Problem } from './answers.ts';
 import { type Client, ToolFailed } from './clients.ts';
 import { countsOf } from './counts.ts';
-import { YOUNG } from './database.ts';
+import { GROWN, YOUNG } from './database.ts';
 import { type Run, readRun, writeRun } from './results.ts';
 import {
   cpuOverTimeOf,
@@ -14,6 +14,7 @@ import {
   missingAfter,
   missingForKind,
   requireFewFailed,
+  stepsOf,
   withoutWrongFigures,
 } from './steps.ts';
 import { bottleneckOf, tablesOf } from './tables.ts';
@@ -24,25 +25,30 @@ after(() => rmSync(folder, { recursive: true }));
 
 const client: Client = {
   name: 'pg 1.0.0 on Node 1',
-  tool: { name: 'pg', version: '1.0.0', code: 'calls.ts', packages: ['pg@1.0.0'] },
+  tool: { name: 'pg', version: '1.0.0', packages: ['pg@1.0.0'] },
+  way: { role: 'main', code: 'calls.ts' },
   runtime: 'Node 1',
   command: [],
 };
+const stock = { openCarts: 10_000, cartsToCheckOut: 1, openOrders: 1 };
 const plan = {
-  size: { ...YOUNG, openCarts: YOUNG.customers, cartsToCheckOut: 1, openOrders: 1 },
-  ...{ warmUpSeconds: 1, maximumSeconds: 1, trafficSeconds: 1, aloneSeconds: 1 },
+  sizes: { young: { ...YOUNG, ...stock }, grown: { ...GROWN, ...stock } },
+  ...{ warmUpSeconds: 1, youngWarmUpSeconds: 1, maximumSeconds: 1, trafficSeconds: 1 },
+  aloneSeconds: 1,
 };
-/** As if every step had been measured. */
-const measurements = measurementsWithoutFigures(client, plan, 'PostgreSQL 1.0', {
-  reason: 'the test failed',
-  details: '',
-}).map(({ missing: _, ...each }) => ({
-  ...each,
-  figures: {
-    perSecond: 1234,
-    responseTimes: countsOf([...Array(150).fill(4000), ...Array(50).fill(9000)]),
-  },
-}));
+/** As if every step had been measured, with a median of `ms`. */
+const measured = (one: Client, ms: number) =>
+  measurementsWithoutFigures(one, plan, 'PostgreSQL 1.0', {
+    reason: 'the test failed',
+    details: '',
+  }).map(({ missing: _, ...each }) => ({
+    ...each,
+    figures: {
+      perSecond: 1234,
+      responseTimes: countsOf([...Array(150).fill(ms * 1000), ...Array(50).fill(9000)]),
+    },
+  }));
+const measurements = measured(client, 4);
 const run: Omit<Run, 'format'> = {
   id: 'one',
   start: '2026-12-31T00:00:00.000Z',
@@ -77,10 +83,11 @@ test('a file of another form is refused, and so is a measurement without figures
 const problem = (answerName: string, reason: Problem['reason'] = 'wrong answers'): Problem => ({
   ...{ answerName, reason, details: `${answerName}: details` },
 });
+const inGrown = measurements.filter(({ conditions }) => conditions.shop.name === 'grown');
 /** For each task, the reason why it has no figures. */
 const reasonsAfter = (...problems: Problem[]) =>
   Object.fromEntries(
-    withoutWrongFigures(measurements, problems).map(({ task, missing }) => [
+    withoutWrongFigures(inGrown, 'grown', problems).map(({ task, missing }) => [
       task.name,
       missing?.reason,
     ]),
@@ -179,4 +186,47 @@ test('up to 1% of failed requests are stored beside the figures, and more are a 
 
 test('a tool that could not be measured has the conditions of one that was, so that its failure is found', () => {
   for (const { conditions } of measurements) assert.equal(conditions.database, 'PostgreSQL 1.0');
+});
+
+test('a wrong answer of one shop takes no figures from the other', () => {
+  const after = withoutWrongFigures(measurements, 'young', [problem('GET /products/499')]);
+  const wrong = after.filter(({ missing }) => missing);
+  assert.deepEqual(
+    wrong.map(({ task, conditions }) => [task.name, conditions.shop.name]),
+    [['product page', 'young']],
+  );
+});
+
+const faster: Client = {
+  ...client,
+  way: { role: 'faster option', option: 'relationJoins', code: 'calls.ts' },
+  onlyRequests: ['checkout', 'my orders'],
+};
+
+test('a faster option is measured alone, at its requests, in both shops, and nowhere else', () => {
+  const alone = stepsOf(plan, faster).filter(({ step }) => step.startsWith('alone'));
+  const names = alone.map(({ step, shop, requests }) => `${step}, ${shop}, ${requests[0]?.name}`);
+  assert.deepEqual(
+    names.sort(),
+    ['checkout', 'my orders']
+      .flatMap((name) => [
+        `alone, little traffic, grown, ${name}`,
+        `alone, little traffic, young, ${name}`,
+        `alone, maximum, grown, ${name}`,
+      ])
+      .sort(),
+  );
+  const others = stepsOf(plan, faster).filter(({ step }) => !step.startsWith('alone'));
+  assert.deepEqual(
+    others.map(({ step, shop }) => `${step}, ${shop}`),
+    ['warm-up, grown', 'warm-up, young'],
+  );
+});
+
+test('the tables show a faster option after the main way, and only there', () => {
+  const file = join(folder, 'options.json');
+  writeRun(file, { ...run, measurements: [...measurements, ...measured(faster, 3)] });
+  const tables = tablesOf(readRun(file));
+  assert.match(tables, /^\| checkout, alone, 10 per second, young shop \| 4\.\d\d → 3\.\d\d \|$/m);
+  assert.match(tables, /^\| checkout, alone, 10 per second \| 4\.0\d, (8\.9|9\.0)\d \|$/m);
 });

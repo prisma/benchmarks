@@ -4,6 +4,16 @@ import type { Counts } from './counts.ts';
 import type { Pause } from './pauses.ts';
 import type { Load } from './traffic.ts';
 
+/** The code that does the tasks, and what it is among the ways of this tool. */
+export interface Way {
+  /** `main` is how users of the tool do it, as its documentation teaches. `faster option` takes an extra step. */
+  readonly role: 'main' | 'faster option';
+  /** The extra step. */
+  readonly option?: 'named statements' | 'relationJoins' | 'prepared queries';
+  /** The file in this repository. */
+  readonly code: string;
+}
+
 /** The version of the file's format. Raise it when `readRun` can no longer read older files. */
 const FORMAT = 1;
 
@@ -46,7 +56,7 @@ export interface Measurement {
     readonly version: number;
     readonly shares?: Record<string, number>;
   };
-  readonly way: { readonly role: 'main'; readonly code: string };
+  readonly way: Way;
   readonly tool: {
     readonly name: string;
     readonly version: string;
@@ -63,6 +73,9 @@ export interface Measurement {
       readonly ordersPerCustomer: number;
       readonly products: number;
       readonly reviewsPerProduct: number;
+      /** Further customers with 1,000 orders each, and products in one further category. The traffic asks for neither. */
+      readonly customersWithLongHistory: number;
+      readonly productsInLargeCategory: number;
     };
     /** So far always those of shop/schema.sql. A measurement with others would say here what was added or removed. */
     readonly indexes: 'those of the shop';
