@@ -110,6 +110,38 @@ The rule doesn't fit the long-running transaction, because its SQL is fine. What
 
 **Every tool does the same task:** both versions of Prisma as their documentation teaches ([an example](../../trials/prisma-8-first-results/README.md#one-call-50-customers-with-their-latest-3-orders)), except that Prisma 7 reads a page and its total [without a transaction](architecture.md#clients), and `pg` with the SQL that an experienced developer would write. A tool that returns wrong data for a request gets no result for it, nor for the traffic as a whole. Plain calls come first. Beside them stand `relationJoins` in Prisma 7, and prepared queries in Prisma 8 (only reads) and `pg`, which are built once and then reused. We measure these at 10 requests per second and at maximum throughput.
 
+**If an everyday task takes far longer with Prisma than with `pg`, the result says why:** what causes it, by [the rule for the patterns](#2-thirteen-patterns-that-make-an-app-slow), and what to write instead, if there is a better way. That way is measured beside the task, at 10 requests per second and at maximum throughput. The category page is the first task that we have looked into. The others follow after the first full measurement.
+
+**What we compare for this is the response time:** the median of the task alone, at 10 requests per second in the grown shop, because that is what the users of an app wait for. How it is divided then shows where the difference comes from: more round trips, more time in the database, or Prisma's own work in the app's process. From which difference on a task counts as far is decided with the first full measurement.
+
+**The first cause: the total of a list that is filtered by a many-to-many relation.** Our category page shows 20 products and how many there are in the category. Posts with a tag or users in a team have the same form. Prisma's documentation leads to one filter for both the list and its total. But to count the 500 products of a category, the database then goes through all 7,000 of the shop. It is enough to count the links, the rows of the table that connects products and categories.
+
+**Use this only if the list has no other condition on the product.** If it hides drafts or sold-out products, for example, this total is wrong, because it counts them, too:
+
+```ts
+// Only for a list without any other condition on the product. Otherwise, the total is wrong.
+// Prisma 7, with a model for the links, instead of prisma.product.count({ where: { categories: { some: { categoryId } } } })
+prisma.productCategory.count({ where: { categoryId } })
+// Prisma 8, instead of Product.where((p) => p.categories.some({ id: categoryId })).aggregate(…)
+ProductCategory.where({ categoryId }).aggregate((a) => ({ total: a.count() }))
+```
+
+**In Prisma 7, this needs a model for the links,** such as `ProductCategory`. Your app may well have none, because Prisma 7's documentation [recommends an implicit relation](https://www.prisma.io/docs/orm/v7/prisma-schema/data-model/relations/many-to-many-relations) unless the links hold data of their own. For an implicit relation, we know no call of Prisma that counts only the links.
+
+| First page of a category, time in the database | As the documentation leads to it | With the links counted |
+|---|---:|---:|
+| Prisma 7 | 1.0 to 1.1 ms | 0.3 ms |
+| Prisma 8 | 1.2 to 1.3 ms | 0.5 to 0.6 ms |
+| `pg`, which counts the links in our shop | | 0.4 ms |
+
+- **What the figures are:** medians of two tries in the grown shop, with one request at a time, on a shared machine. They are times in the database only. What a whole request gains under load isn't measured yet.
+- **How to recognise it:** the query log shows a `COUNT` of the products with an `EXISTS` for the category. `EXPLAIN` shows a scan of all products for it. That can be an `Index Only Scan` on `Product`, as in our shop, with as many rows as there are products, and not only a `Seq Scan`.
+- **Cause:** Prisma 7 and 8 are inefficient. Their schema says that a product is linked to a category only once and that it exists, so the number of links is the total. PostgreSQL doesn't conclude that by itself: the same `EXISTS`, written by hand for `pg`, is as slow. No index is missing.
+- **With another condition on the product,** such as a price, keep one filter for the list and its total. Adding the condition to the count of the links makes the total right again, but was no faster in our try, because the products have to be read anyway.
+- **If the same link can exist twice,** the number of links isn't the total.
+- **What it costs:** the list and its total no longer share one filter. Who later adds a condition to the list has to change the count, too, and no error says so.
+- **What it doesn't mend:** in Prisma 8, later pages also take longer because of the list itself ([more](architecture.md#the-total-of-the-category-page)).
+
 **For each task alone at 10 requests per second, the response time is divided** between the network, the database, the app's process, and a rest that these don't explain.
 
 **What limits the maximum of the whole shop isn't settled yet.** At a round trip of 5 ms, it was the 10 connections for every tool in all measurements so far. At 1 ms, when the shop had only three tasks, it was the app for both versions of Prisma, with few exceptions. In a short run of the grown shop with all tasks, it was mostly the connections, and for the category page the database. That run had steps of only 2 seconds, on a shared machine, so it doesn't prove what the limit is. It only shows that the result with three tasks can't be assumed for the whole shop. A full measurement has to settle it.
