@@ -69,7 +69,7 @@ These are the thirteen slow patterns, and how each is stored:
 | **Whole traffic** | 100, 200 and 400 per second, and 80% of the tool's maximum for the whole traffic | for the whole traffic: response times, CPU time, pauses. For each request within it: response times |
 | **Whole traffic, maximum** | as many as possible, with 32 always under way, with 1 ms and with 5 ms to the database | for the whole traffic: requests per second, response times, CPU time, pauses, highest memory. For each request within it: response times |
 | **Memory** | the whole traffic at 10 per second for ten minutes, then at 100 for an hour. An export of 100,000 order items, in each of its ways, each with a new server | memory only: after the ten minutes, every 10 seconds during the hour, and on Node also what is still in use right after each full garbage collection. For an export, the highest value. All tools run at the same time during the traffic, so their response times don't count |
-| **Slow queries** | each way alone, in two sizes, such as 2 and 20 orders for the nested create. 50 answers each, or 250 for the main way of adding products, loading a price list, importing a customer and sales by day. The answers before that, for warming up, aren't stored. 10 per second, or less for all tools and both ways if one of them can't carry that. If the slow way sends many queries, both ways also run with 5 ms to the database, in the large size only | response times, CPU time, time in the database |
+| **Slow queries** | each way alone, most of them in two sizes, such as 2 and 20 orders for the nested create. 50 answers each, or 250 for the main way of adding products, loading a price list, importing a customer and sales by day. The answers before that, for warming up, aren't stored. 10 per second, or less for all tools and both ways if one of them can't carry that. If the slow way sends many queries, both ways also run with 5 ms to the database, in the large size only | response times, CPU time, time in the database |
 | **The long-running transaction** that waits for a payment service, one of the slow queries | 10 and 50 checkouts per second, each with the slow way (the call to the service inside the transaction) or the main way (between two short ones). Meanwhile, 10 product pages per second | for the product pages and the checkouts: response times, and how many failed. The product pages show what others notice when the checkouts hold all connections |
 | **Single calls** | twelve kinds of call, each by itself, ten at a time, without a server | CPU time, duration |
 | **Counting queries** | every way of every request, slow query and single call, in each size, one at a time. The checkout with 1 to 5 items | SQL, number of queries, how many stand in the longest chain in which each waits for the one before, rows that the database looked at, rows that it returned. No times. The checkout has a number of queries for each number of items |
@@ -92,8 +92,8 @@ These are the thirteen slow patterns, and how each is stored:
 | Does it get slow as the data or the traffic grows? | the young or the grown shop, the size of the task with the length of the histories in it, or the load | everything else, and the nights |
 | Has Prisma 8 become faster? | the run and the version | everything else. `pg` and Prisma 7 in the same runs show whether the machine changed |
 
-- **Comparisons between the tools can be relied on, and milliseconds are approximate,** because other programs use the same machine, and because users have other processors.
-- **What is compared is the median of the last seven nights for each tool, and never a single night.** Within a night, one tool can meet a busy neighbour that another doesn't. Over many nights, that evens out. A night without a valid figure is left out. After a release, its median begins anew.
+- **Milliseconds are approximate,** because other programs use the same machine, and because users have other processors. Comparisons between the tools can be relied on from as many nights as [they need](architecture.md#where-the-tests-run).
+- **What is compared is the median of the last seven nights for each tool, and never a single night.** Within a night, one tool can meet a busy neighbour that another doesn't. Over several nights, that evens out, more or less, and each answer says how far its nights vary. A night without a valid figure is left out. After a release, its median begins anew.
 - **At the maximum and at 80% of it, each tool has another load.** So response times from these steps aren't compared between tools. The requests per second are.
 - **If the definition of a task changes, its line in the charts ends, and a new one begins.** If only the shares of the requests change, that is true for everything measured in the whole traffic, and not for the requests alone.
 
@@ -131,8 +131,9 @@ A rule may change later, and must then hold for past nights, too. Ratios, median
 | Over 1% of the tool's requests failed, or its server ended | The tool fails at this load: how many requests failed, and on how many of the last seven nights. This is a result, and is shown where the figure would be |
 | The test itself failed: every tool failed, or `pg` answered wrongly | Nothing about the tool. The median leaves this night out. After seven such nights there is no figure |
 | Fewer than 200 answers in a night, too few for a p95, as for a slow query, or at 100 requests per second for a task with a share of 2% | Only the median is reliable |
+| Nothing was sent in this step, because the server had ended before, or because its maximum isn't known, which decides the load | Nothing about the tool at this load. The step before says what happened |
 | Left out on purpose, such as a faster option at 200 requests per second | That there is no result, and why |
-| Not measured yet, such as another database | That there is no result |
+| No test for it exists yet, such as for another database | That there is no result |
 
 ## When a night turns out to be faulty later
 

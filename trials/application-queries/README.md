@@ -55,7 +55,7 @@ We found no use of TypedSQL. Five apps use Kysely or Knex beside Prisma, and ten
 
 ## How many foreign keys have no index
 
-**About a quarter of the foreign keys in the 19 Prisma apps have no index: 534 of 2,202 (24%). But the apps rarely load the latest few children of several parents over one of them.** We counted this because a list of customers with their latest orders was [18 times slower on Prisma 8 than on Prisma 7](../../projects/benchmarks-page/architecture.md) without that index, in a rough trial. An app that moves from Prisma 7 keeps only the indexes it has: we read that in the code of Prisma 8.0.1, and haven't tried a real upgrade yet.
+**About a quarter of the foreign keys in the 19 Prisma apps have no index: 534 of 2,202 (24%). But the apps rarely load the latest few children of several parents over one of them.** We counted this because a list of customers with their latest orders took [about 17 times as long on Prisma 8 as on Prisma 7](../../projects/benchmarks-page/architecture.md#the-indexes) without that index, in a rough trial. An app that moves from Prisma 7 keeps only the indexes it has: we read that in the code of Prisma 8.0.1, and haven't tried a real upgrade yet.
 
 The share differs widely, from none in two apps to 59%, with a median of 25%. A missing index isn't necessarily a mistake: it can be a decision, for example on a small table, because every index makes writes slower. The code doesn't show which it is.
 
