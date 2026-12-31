@@ -1,4 +1,3 @@
-import { connect } from 'node:net';
 import { cpus, release, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -49,14 +48,19 @@ async function requireMemoryLimit(): Promise<void> {
   });
 }
 
-/** In a night, the tools are installed before the internet is cut off, and must not reach it afterwards. */
+/**
+ * In a night, the tools are installed before the internet is cut off, and must not reach it afterwards. This
+ * looks from where the servers run, because the block is another one there than for this process.
+ */
 async function requireNoInternet(): Promise<void> {
-  const isReached = await new Promise((resolve) => {
-    const socket = connect({ host: '1.1.1.1', port: 443, timeout: 3000 });
-    socket.once('connect', () => resolve(true));
-    for (const event of ['error', 'timeout']) socket.once(event, () => resolve(false));
-  });
-  if (isReached) throw new Error('The measured tools would reach the internet.');
+  const connect = `const socket = require('node:net').connect(443, '1.1.1.1');
+    socket.on('connect', () => { console.log('reached'); process.exit(); });
+    socket.on('error', () => process.exit());
+    setTimeout(() => process.exit(), 3000);`;
+  const command = [...withMemoryLimit(SERVER_MEMORY_GB), process.execPath, '-e', connect];
+  if ((await runProgram(command, root)) !== '') {
+    throw new Error('The measured tools would reach the internet.');
+  }
 }
 
 await main(async () => {

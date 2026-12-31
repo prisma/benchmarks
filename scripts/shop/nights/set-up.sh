@@ -77,22 +77,31 @@ ExecStartPre=/usr/bin/git reset --quiet --hard FETCH_HEAD
 ExecStart=$folder/scripts/shop/nights/run.sh prepare
 TimeoutStartSec=2h
 UNIT
-# This service cuts the internet off for itself. The servers and PostgreSQL run in the session of the user,
-# for which root has to do it (+).
-offline="IPAddressDeny=any IPAddressAllow=127.0.0.1"
+# The servers and PostgreSQL run in the session of the user, for which only root can cut the internet off. So
+# this is a service of root's own, which takes nothing from the user. It ends with the night.
+cat > /etc/systemd/system/shop-offline.service <<UNIT
+[Unit]
+Description=Cuts the internet off for the user who measures the shop
+After=shop-prepare.service
+StopWhenUnneeded=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/systemctl set-property --runtime user-$uid.slice IPAddressDeny=any IPAddressAllow=127.0.0.1
+ExecStop=/usr/bin/systemctl set-property --runtime user-$uid.slice IPAddressDeny= IPAddressAllow=
+UNIT
 cat > /etc/systemd/system/shop-night.service <<UNIT
 [Unit]
 Description=Measures the shop
-Requires=shop-prepare.service
-After=shop-prepare.service
+Requires=shop-prepare.service shop-offline.service
+After=shop-prepare.service shop-offline.service
 
 [Service]
 $service
 IPAddressDeny=any
 IPAddressAllow=127.0.0.1
-ExecStartPre=+/usr/bin/systemctl set-property --runtime user-$uid.slice $offline
 ExecStart=$folder/scripts/shop/nights/run.sh measure
-ExecStopPost=+/usr/bin/systemctl set-property --runtime user-$uid.slice IPAddressDeny= IPAddressAllow=
 TimeoutStartSec=12h
 UNIT
 cat > /etc/systemd/system/shop-night.timer <<UNIT
@@ -106,5 +115,5 @@ OnCalendar=21:00 UTC
 WantedBy=timers.target
 UNIT
 systemctl daemon-reload
-systemctl enable --now shop-night.timer
-systemctl list-timers shop-night.timer --no-pager
+echo "Ready. To measure once: systemctl start shop-night. To measure every night, once that has worked:"
+echo "  systemctl enable --now shop-night.timer"

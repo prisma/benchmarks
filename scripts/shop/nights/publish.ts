@@ -173,7 +173,9 @@ await main(async () => {
       publish(folder, machine),
     );
     const last = nights?.find(({ run }) => run !== undefined)?.run;
-    const today = nights && problemToday(last, new Date());
+    const today = attempt('The last night could not be judged.', () =>
+      nights ? problemToday(last, new Date()) : undefined,
+    );
     if (today) problems.unshift(today);
   } finally {
     rmSync(folder, { recursive: true, force: true });

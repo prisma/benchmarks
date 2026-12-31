@@ -14,6 +14,9 @@ function requirePlain(value: unknown, path: string): void {
   }
   if (typeof value !== 'object' || value === null) return;
   for (const [key, each] of Object.entries(value)) {
+    if (FREE_TEXT.includes(key) && typeof each !== 'string') {
+      throw new Error(`${path}.${key} is not a text.`);
+    }
     if (!FREE_TEXT.includes(key) && !NOT_SHOWN.includes(key)) requirePlain(each, `${path}.${key}`);
   }
 }
@@ -26,5 +29,7 @@ export function readNight(file: string): Run {
   const run = readRun(file);
   requirePlain(run, 'The file');
   if (new Date(run.start).toISOString() !== run.start) throw new Error('The start is not a time.');
+  // It would be the last night for good, so that nobody would miss another one.
+  if (Date.parse(run.start) > Date.now()) throw new Error('The start is in the future.');
   return run;
 }

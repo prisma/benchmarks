@@ -27,7 +27,7 @@ const measured = (client: Client | undefined): Measurement[] =>
   without(client, missing('not measured')).map(({ missing: _, ...each }) => ({
     ...{ ...each, figures: { perSecond: 1 } },
   }));
-const night = (measurements: Measurement[], start = '2027-01-01T21:00:00.000Z'): Run => ({
+const night = (measurements: Measurement[], start = '2026-01-01T21:00:00.000Z'): Run => ({
   ...{ format: 1, id: '', start, benchmarkCommit: '', databaseSettings: {}, packages: {} },
   machine: { processor: '', cores: 4, memoryGb: 12, system: '' },
   clientOrder: clients.map(({ name }) => name),
@@ -35,7 +35,7 @@ const night = (measurements: Measurement[], start = '2027-01-01T21:00:00.000Z'):
 });
 const [latest, dev] = clients;
 const good = night([...measured(latest), ...measured(dev)]);
-const morning = new Date('2027-01-02T06:00:00Z');
+const morning = new Date('2026-01-02T06:00:00Z');
 
 test('a night in which all was measured has no problem, also if a tool failed at some load', () => {
   assert.equal(problemToday(good, morning), undefined);
@@ -48,8 +48,8 @@ test('a night in which all was measured has no problem, also if a tool failed at
 
 test('a missing night, one that ended early, and none at all are noticed', () => {
   assert.match(
-    problemToday(good, new Date('2027-01-03T06:00:00Z')) ?? '',
-    /No results .* 2027-01-01 at 21:00 UTC/,
+    problemToday(good, new Date('2026-01-03T06:00:00Z')) ?? '',
+    /No results .* 2026-01-01 at 21:00 UTC/,
   );
   assert.deepEqual(problemsOf(night(measured(latest))), ['it ended after 1 of 2 servers']);
   assert.match(problemToday(undefined, morning) ?? '', /no night/);
@@ -64,17 +64,17 @@ test('a build that could not be installed is named, and what it wrote notifies n
 });
 
 test('the page shows the last night, and links to all', () => {
-  const older = night(good.measurements, '2026-12-31T21:00:00.000Z');
+  const older = night(good.measurements, '2025-12-31T21:00:00.000Z');
   const text = page([
-    { file: '2027-01-01-new.json', run: good },
-    { file: '2026-12-31-old.json', run: older },
-    { file: '2026-12-30-older.json' },
+    { file: '2026-01-01-new.json', run: good },
+    { file: '2025-12-31-old.json', run: older },
+    { file: '2025-12-30-older.json' },
   ]);
   assert.match(text, /not to be cited/);
-  assert.match(text, /2026-12-30 \| in an older format/);
+  assert.match(text, /2025-12-30 \| in an older format/);
   assert.match(
     text,
-    /2027-01-01 \| complete \| \[data\]\(results\/2027-01-01-new\.json\)[\s\S]*2026-12-31 \| complete/,
+    /2026-01-01 \| complete \| \[data\]\(results\/2026-01-01-new\.json\)[\s\S]*2025-12-31 \| complete/,
   );
 });
 
@@ -113,6 +113,9 @@ test('a file with a link, a mention or a table where a version should stand is r
       assert.throws(() => read({ ...good, machine: { ...good.machine, system: text } }), /system/);
     }
     assert.throws(() => read({ ...good, start: 'soon' }));
+    assert.throws(() => read({ ...good, start: '2099-01-01T21:00:00.000Z' }), /in the future/);
+    const wrong = { reason: 'not installed', details: 5 } as unknown as Missing;
+    assert.throws(() => read(night(without(dev, wrong))), /details is not a text/);
   } finally {
     rmSync(folder, { recursive: true });
   }
