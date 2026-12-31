@@ -1,6 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type Apps, packagesOf, prepareBuilds, readManifest, root } from '../builds.ts';
+import {
+  type Apps,
+  type FailedBuild,
+  packagesOf,
+  prepareBuilds,
+  readManifest,
+  root,
+} from '../builds.ts';
 import { startApp } from '../clients.ts';
 import { packagesIn } from '../lockfiles.ts';
 import { run } from '../processes.ts';
@@ -27,6 +34,8 @@ export interface Client {
   /** Its name and version. */
   readonly runtime: string;
   readonly command: string[];
+  /** Why it can't be started: its build could not be installed. */
+  readonly notInstalled?: Error;
 }
 
 const SHOP_APPS: Apps = {
@@ -36,12 +45,25 @@ const SHOP_APPS: Apps = {
   buildsFolder: 'shop',
 };
 
-/** `pg`, Prisma 7 and the named builds of Prisma 8, each on Node and on Bun. */
-export async function prepareClients(builds: string[]): Promise<Client[]> {
+/**
+ * `pg`, Prisma 7 and the named builds of Prisma 8, each on Node and on Bun. With `keepGoing`, a build that
+ * can't be installed is among them, too, so that the others can still be measured.
+ */
+export async function prepareClients(
+  builds: string[],
+  { keepGoing = false } = {},
+): Promise<Client[]> {
   const { dependencies } = readManifest(root);
   await run(['pnpm', 'prisma', 'generate', '--schema', 'shop/prisma7/schema.prisma'], root);
   const packages = packagesIn(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8'));
-  const tools: { tool: Tool; app: string }[] = [
+  const code = 'shop/prisma8/calls.ts';
+  const failed: FailedBuild[] = [];
+  const installed = await prepareBuilds(
+    builds,
+    SHOP_APPS,
+    keepGoing ? (each) => failed.push(each) : undefined,
+  );
+  const tools: { tool: Tool; app: string; notInstalled?: Error }[] = [
     {
       tool: { name: 'pg', version: dependencies.pg, code: 'shop/pg/calls.ts', packages },
       app: join(root, 'shop/pg/app.ts'),
@@ -55,16 +77,24 @@ export async function prepareClients(builds: string[]): Promise<Client[]> {
       },
       app: join(root, 'shop/prisma7/app.ts'),
     },
-    ...(await prepareBuilds(builds, SHOP_APPS)).map((build) => ({
+    ...installed.map((build) => ({
       tool: {
         name: 'Prisma 8',
         version: build.version,
         build: build.name,
         commit: build.commit,
-        code: 'shop/prisma8/calls.ts',
+        code,
         packages: packagesOf(build),
       },
       app: join(build.folder, 'shop/prisma8/app.ts'),
+    })),
+    ...failed.map(({ name, version = 'unknown', commit, error }) => ({
+      tool: {
+        ...{ name: 'Prisma 8', version, build: name, ...(commit && { commit }), code },
+        packages: [],
+      },
+      app: '',
+      notInstalled: error,
     })),
   ];
   const runtimes = [
@@ -72,23 +102,26 @@ export async function prepareClients(builds: string[]): Promise<Client[]> {
     // Not `.bin/bun`: that is a script which starts Bun, and stopping it would leave Bun running.
     { name: `Bun ${pinnedVersion('bun')}`, program: join(root, 'node_modules/bun/bun') },
   ];
-  return tools.flatMap(({ tool, app }) =>
+  return tools.flatMap(({ tool, app, notInstalled }) =>
     runtimes.map((runtime) => ({
       name: `${tool.name.replace(/ \d+$/, '')} ${tool.version} on ${runtime.name}`,
       tool,
       runtime: runtime.name,
       command: [runtime.program, app],
+      ...(notInstalled && { notInstalled }),
     })),
   );
 }
 
 /**
  * Runs a command in a control group of its own. Both runtimes adapt their garbage collection to its
- * memory, and Linux counts the CPU time of all that runs in it. The command keeps its process id.
+ * memory, and Linux counts the CPU time of all that runs in it. The command keeps its process id. It
+ * reaches no other machine than `host`, if root starts it. Linux doesn't let others set that.
  */
-export const withMemoryLimit = (memoryGb: number): string[] => [
+export const withLimits = (memoryGb: number, host = '127.0.0.1'): string[] => [
   ...['systemd-run', '--user', '--scope', '--quiet', '--collect'],
   ...['--property', `MemoryMax=${memoryGb}G`, '--property', 'MemorySwapMax=0'],
+  ...['--property', 'IPAddressDeny=any', '--property', `IPAddressAllow=localhost ${host}`],
 ];
 
 export interface Reply {
@@ -134,7 +167,9 @@ export async function startShop(
   limits?: Limits,
 ): Promise<ShopServer> {
   process.env['SHOP_DATABASE_URL'] = databaseUrl;
-  const limited = limits ? [...withMemoryLimit(limits.memoryGb), ...command] : command;
+  const limited = limits
+    ? [...withLimits(limits.memoryGb, new URL(databaseUrl).hostname), ...command]
+    : command;
   const { url, pid, ended, failure, stop } = await startApp(
     name,
     limits?.cores ?? [],

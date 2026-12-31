@@ -162,7 +162,7 @@ To work on the benchmark itself, run `pnpm lint`, `pnpm test` and `pnpm typechec
 
 ## The shop: a second benchmark, being built
 
-The benchmark above measures the CPU time of single calls. We are building another one, which will show whether an app is fast enough on Prisma 8: an online shop under load, on `pg`, Prisma 7 and Prisma 8, each on Node and on Bun. So far, it has three requests, and nothing runs every night yet.
+The benchmark above measures the CPU time of single calls. We are building another one, which will show whether an app is fast enough on Prisma 8: an online shop under load, on `pg`, Prisma 7 and Prisma 8, each on Node and on Bun. So far, it has three requests. It is measured every night as [a trial](#its-nights).
 
 ### Check that all tools do the same work
 
@@ -215,3 +215,12 @@ One server after the other, in random order, goes through these steps:
 - **The results** are in `.builds/shop-results`, one file for each run. `scripts/shop/results.ts` says what they hold. All response times are kept as counts for ranges of 1%, so that any percentile can be worked out later.
 - **The requests and their shares of the traffic** are in `scripts/shop/traffic.ts`, and nowhere else. The shares are provisional.
 - **`pnpm shop:test-measure`** shows that the numbers are true. It measures a server whose delay, stops and CPU time are known, and a known round trip. Run it when you change how something is measured.
+
+### Its nights
+
+**[This page](https://github.com/prisma/benchmarks/tree/shop-nights) shows the last night,** and links to the data of all. It is a trial that shows how much the results vary, and not a comparison to cite. Everything is in `scripts/shop/nights`:
+
+- **`set-up.sh`** sets up an Ubuntu machine that runs `run.sh` every night. That measures what is on the branch `performance-site`, with the last release of Prisma 8 and its newest unreleased build. A build that can't be installed gets no figures, and the others are measured all the same.
+- **`publish.ts`** runs on another machine, every morning. It fetches the new results, writes the page, and pushes both to the branch `shop-nights`. The machine that measures runs many packages by others, so it has no key and can't publish.
+- **An issue with the label `shop-nights`** says when a night is missing, ended early, or has answers that were wrong. It closes by itself.
+- **The measured servers can't reach the internet** if root starts them, as in these nights.

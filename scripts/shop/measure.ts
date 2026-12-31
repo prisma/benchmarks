@@ -5,13 +5,7 @@ import { commitAt, output, root } from '../builds.ts';
 import { run as runProgram } from '../processes.ts';
 import { allowedCores, main, onCores, requireNode, requireOnlyRun, shuffled } from '../tools.ts';
 import { answersOf, problemsOf, requireNoneUnexpected } from './answers.ts';
-import {
-  type Client,
-  prepareClients,
-  type ShopServer,
-  startShop,
-  withMemoryLimit,
-} from './clients.ts';
+import { type Client, prepareClients, type ShopServer, startShop, withLimits } from './clients.ts';
 import { POSTGRES_SETTINGS, prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
 import { type Measurement, readRun, writeRun } from './results.ts';
@@ -39,10 +33,24 @@ const PLANS = {
   },
 };
 
-async function requireMemoryLimit(): Promise<void> {
-  await runProgram([...withMemoryLimit(SERVER_MEMORY_GB), 'true'], root).catch((error: Error) => {
+async function requireLimits(): Promise<void> {
+  await runProgram([...withLimits(SERVER_MEMORY_GB), 'true'], root).catch((error: Error) => {
     throw new Error(
       `The measurement limits the memory of the servers with systemd, and that doesn't work here: ${error.message}`,
+    );
+  });
+}
+
+/** Root can keep the servers from the internet, so it has to work then. */
+async function requireNoInternet(): Promise<void> {
+  if (process.getuid?.() !== 0) return;
+  const connect = `require('node:net').connect(443, '1.1.1.1')
+    .on('connect', () => process.exit(1)).on('error', () => process.exit())
+    .setTimeout(3000, () => process.exit())`;
+  const command = [...withLimits(SERVER_MEMORY_GB), process.execPath, '-e', connect];
+  await runProgram(command, root).catch(() => {
+    throw new Error(
+      'The servers would reach the internet, although systemd was told to prevent it.',
     );
   });
 }
@@ -66,13 +74,16 @@ await main(async () => {
     );
   }
   await requireOnlyRun();
-  await requireMemoryLimit();
+  await requireLimits();
+  await requireNoInternet();
   // This process sends the load generator its requests, so it stays away from the other cores.
   const [pin, pinArgs] = onCores([loadCore], []);
   await runProgram([pin, '--all-tasks', '--pid', ...pinArgs.slice(1), String(process.pid)], root);
 
   const generator = await prepareLoadGenerator();
-  const clients = await prepareClients(positionals.length > 0 ? positionals : ['latest']);
+  const clients = await prepareClients(positionals.length > 0 ? positionals : ['latest'], {
+    keepGoing: true,
+  });
   const [reference] = clients;
   if (reference === undefined) throw new Error('There is nothing to measure.');
   console.error(`Filling the shop with ${plan.customers} customers and ${plan.carts} carts`);
@@ -105,7 +116,7 @@ await main(async () => {
     startShop(client, url, { cores: [serverCore], memoryGb: SERVER_MEMORY_GB }).catch(
       async (error) => {
         // If this fails, too, the tool isn't to blame.
-        await requireMemoryLimit();
+        await requireLimits();
         throw error;
       },
     );
@@ -134,6 +145,9 @@ await main(async () => {
     console.error(`${i + 1} of ${order.length}: ${client.name}, about ${minutes} min`);
     let shop: ShopServer | undefined;
     try {
+      if (client.notInstalled) {
+        throw new Error(`It could not be installed. ${client.notInstalled.message}`);
+      }
       shop = await withFreshDatabase(({ url }) => serve(client, url));
       measurements.push(...(await measure(client, shop)));
     } catch (error) {

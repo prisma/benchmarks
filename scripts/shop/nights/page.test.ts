@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Client } from '../clients.ts';
+import type { Measurement, Missing, Run } from '../results.ts';
+import { measurementsWithoutFigures } from '../steps.ts';
+import { page, problemsOf, problemToday } from './page.ts';
+
+const plan = {
+  ...{ customers: 5000, carts: 1, warmUpSeconds: 1 },
+  ...{ maximumSeconds: 1, trafficSeconds: 1, aloneSeconds: 1 },
+};
+const clients: Client[] = ['latest', 'dev'].map((build) => ({
+  name: `Prisma ${build} on Node 1`,
+  tool: { name: 'Prisma 8', version: build, build, code: '', packages: [] },
+  runtime: 'Node 1',
+  command: [],
+}));
+const missing = (reason: Missing['reason'], details = ''): Missing => ({ reason, details });
+const without = (client: Client | undefined, why: Missing) =>
+  client ? measurementsWithoutFigures(client, plan, 'PostgreSQL 1', why) : [];
+const measured = (client: Client | undefined): Measurement[] =>
+  without(client, missing('not measured')).map(({ missing: _, ...each }) => ({
+    ...{ ...each, figures: { perSecond: 1 } },
+  }));
+const night = (measurements: Measurement[], start = '2027-01-01T21:00:00.000Z'): Run => ({
+  ...{ format: 1, id: '', start, benchmarkCommit: '', databaseSettings: {}, packages: {} },
+  machine: { processor: '', cores: 4, memoryGb: 12, system: '' },
+  clientOrder: clients.map(({ name }) => name),
+  measurements,
+});
+const [latest, dev] = clients;
+const good = night([...measured(latest), ...measured(dev)]);
+const morning = new Date('2027-01-02T06:00:00Z');
+
+test('a night in which all was measured has no problem, also if a tool failed at some load', () => {
+  assert.equal(problemToday(good, morning), undefined);
+  const [first, ...others] = good.measurements;
+  assert(first);
+  const { figures: _, ...step } = first;
+  const failed = { ...step, missing: missing('the tool failed') };
+  assert.equal(problemToday(night([failed, ...others]), morning), undefined);
+});
+
+test('a missing night, one that ended early, and none at all are noticed', () => {
+  assert.match(
+    problemToday(good, new Date('2027-01-03T06:00:00Z')) ?? '',
+    /No results .* 2027-01-01 at 21:00 UTC/,
+  );
+  assert.deepEqual(problemsOf(night(measured(latest))), ['it ended after 1 of 2 servers']);
+  assert.match(problemToday(undefined, morning) ?? '', /no night/);
+});
+
+test('a build that could not be installed is named, and what it wrote notifies nobody', () => {
+  const broken = without(dev, missing('the test failed', 'It failed: `@somebody`\nmore'));
+  const run = night([...measured(latest), ...broken]);
+  const expected = "Prisma 8 dev on Node 1 has no figures: `It failed: '@somebody'`";
+  assert.deepEqual(problemsOf(run), [expected]);
+  assert.match(page([{ file: 'one.json', run }]), /has no figures: `It failed/);
+});
+
+test('the page shows the last night, and links to all', () => {
+  const older = night(good.measurements, '2026-12-31T21:00:00.000Z');
+  const text = page([
+    { file: 'new.json', run: good },
+    { file: 'old.json', run: older },
+  ]);
+  assert.match(text, /not to be cited/);
+  assert.match(text, /2027-01-01 \| complete \| \[data\]\(results\/new\.json\)[\s\S]*2026-12-31/);
+});

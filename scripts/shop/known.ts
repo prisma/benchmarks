@@ -10,7 +10,7 @@ import { startApp } from '../clients.ts';
 import { quantile } from '../report.ts';
 import { allowedCores, requireOnlyRun } from '../tools.ts';
 import { CUSTOMER_COUNT } from './answers.ts';
-import { withMemoryLimit } from './clients.ts';
+import { withLimits } from './clients.ts';
 import { countsOf, quantileOf } from './counts.ts';
 import { prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator, send } from './load.ts';
@@ -41,7 +41,7 @@ async function measure(
   const { delay = 0, cpu = 0, stop = 0, every = 0 } = planted;
   const app = join(import.meta.dirname, 'known-server.ts');
   const values = [delay, cpu, stop, every].map(String);
-  const command = [...withMemoryLimit(2), process.execPath, app, ...values];
+  const command = [...withLimits(2), process.execPath, app, ...values];
   const server = await startApp('The known server', [serverCore], command);
   try {
     const readCpu = cpuReaderOf(server.pid ?? 0);

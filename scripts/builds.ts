@@ -57,27 +57,48 @@ export const readManifest = (folder: string) =>
 
 const isPath = (name: string) => name.includes('/');
 
+/** A build that can't be installed. Its version is known if the registry has it. */
+export interface FailedBuild {
+  readonly name: string;
+  readonly version?: string;
+  readonly commit?: string;
+  readonly error: Error;
+}
+
 /**
  * Installs the named builds of Prisma 8. A name with a `/` is the path of a checkout of prisma/orm,
  * which this builds. Any other is a build that `pnpm keep` kept, or a version or tag in the npm
  * registry. Every run installs all its builds again, so that they get their other packages at the
- * same moment, and differ only where they ask for something else.
+ * same moment, and differ only where they ask for something else. With `noteFailure`, a build that
+ * can't be installed is left out.
  */
-export async function prepareBuilds(names: string[], apps = TEN_REQUEST_APPS): Promise<Build[]> {
+export async function prepareBuilds(
+  names: string[],
+  apps = TEN_REQUEST_APPS,
+  noteFailure: (failed: FailedBuild) => void = ({ error }) => {
+    throw error;
+  },
+): Promise<Build[]> {
   const installed = join(output, apps.buildsFolder);
-  const sources: Source[] = [];
+  const sources: (Source & { name: string })[] = [];
   for (const [i, name] of names.entries()) {
-    sources.push(await findSource(name, join(output, 'checkouts', String(i + 1))));
+    await findSource(name, join(output, 'checkouts', String(i + 1))).then(
+      (source) => sources.push({ ...source, name }),
+      (error) => noteFailure({ name, error }),
+    );
   }
   rmSync(installed, { recursive: true, force: true });
   const builds: Build[] = [];
-  for (const [i, { version, commit, packages }] of sources.entries()) {
-    const name = names[i] ?? '';
+  for (const [i, { name, version, commit, packages }] of sources.entries()) {
     const folder = join(installed, String(i + 1));
     console.error(`Installing ${name}, which is ${version}`);
-    await install(folder, packages, apps);
-    await addApps(folder, apps);
-    builds.push({ name, folder, version, commit });
+    try {
+      await install(folder, packages, apps);
+      await addApps(folder, apps);
+      builds.push({ name, folder, version, commit });
+    } catch (error) {
+      noteFailure({ name, version, commit, error: error as Error });
+    }
   }
   return builds;
 }

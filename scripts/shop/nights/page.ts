@@ -1,0 +1,81 @@
+import type { Measurement, Run } from '../results.ts';
+import { tablesOf } from '../tables.ts';
+
+/** A night begins every day, so after this long one is missing. */
+const LATE_AFTER_HOURS = 30;
+
+export const hoursSince = ({ start }: Run, now: Date) =>
+  (now.getTime() - Date.parse(start)) / 3_600_000;
+
+const clientOf = ({ tool, conditions }: Measurement) =>
+  `${tool.name} ${tool.version} on ${conditions.runtime}`;
+
+const byClientOf = ({ measurements }: Run) => Map.groupBy(measurements, clientOf);
+
+/** Whether every server had its turn. */
+export const isComplete = (run: Run) => byClientOf(run).size === run.clientOrder.length;
+
+/** The first line of what a tool wrote, so that nothing in it formats the page or notifies anybody. */
+const quoted = (text = '') =>
+  `\`${(text.split('\n')[0] ?? '').replaceAll('`', "'").slice(0, 200)}\``;
+
+/** What is wrong with a night, in words for the page and for the issue. Nothing if it is as it should be. */
+export function problemsOf(run: Run): string[] {
+  const byClient = byClientOf(run);
+  const problems: string[] = [];
+  if (!isComplete(run)) {
+    problems.push(`it ended after ${byClient.size} of ${run.clientOrder.length} servers`);
+  }
+  for (const [client, all] of byClient) {
+    const reasons = new Set(
+      all.flatMap(({ missing }) =>
+        missing?.reason === 'wrong answers' || missing?.reason === 'the test failed'
+          ? [missing.reason]
+          : [],
+      ),
+    );
+    if (all.every(({ figures }) => figures === undefined)) {
+      problems.push(`${client} has no figures: ${quoted(all[0]?.missing?.details)}`);
+    } else {
+      for (const reason of reasons) problems.push(`${client}: ${reason}`);
+    }
+  }
+  return problems;
+}
+
+/** What somebody has to look at today. Nothing if the last night came and is as it should be. */
+export function problemToday(last: Run | undefined, now: Date): string | undefined {
+  if (last === undefined) return 'There is no night yet.';
+  if (hoursSince(last, now) > LATE_AFTER_HOURS) {
+    return `No results have come since the night that began on ${last.start.slice(0, 16).replace('T', ' at ')} UTC.`;
+  }
+  const problems = problemsOf(last);
+  if (problems.length === 0) return undefined;
+  return `The night that began on ${last.start.slice(0, 10)} has problems:\n\n${problems.map((each) => `- ${each}`).join('\n')}`;
+}
+
+/** The page of the branch. The newest night comes first. */
+export function page(nights: readonly { readonly file: string; readonly run: Run }[]): string {
+  const [last] = nights;
+  if (last === undefined) throw new Error('There is no night to show');
+  const list = nights.map(({ file, run }) => {
+    const state = problemsOf(run).join('; ') || 'complete';
+    return `| ${run.start.slice(0, 10)} | ${state.replaceAll('|', '/')} | [data](results/${file}) |`;
+  });
+  return `# Trial nights of the shop
+
+**These numbers are not for comparing tools, and not to be cited.** Every night, we measure an online shop with three tasks, written with \`pg\`, Prisma 7, and the last release and the newest unreleased build of Prisma 8. We do that to find out how much the results vary. They vary a lot, because the machine shares its processor with other programs: from one run to the next, the order of two tools can turn round. The shop will get more tasks, and the shares of the three in the traffic are provisional.
+
+How it is measured stands in [the README](https://github.com/prisma/benchmarks/blob/performance-site/README.md#measure-it).
+
+## The last night
+
+${tablesOf(last.run)}
+
+## All nights
+
+| Began on | State | |
+|---|---|---|
+${list.join('\n')}
+`;
+}
