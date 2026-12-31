@@ -39,6 +39,14 @@ const PLANS = {
   },
 };
 
+async function requireMemoryLimit(): Promise<void> {
+  await runProgram([...withMemoryLimit(SERVER_MEMORY_GB), 'true'], root).catch((error: Error) => {
+    throw new Error(
+      `The measurement limits the memory of the servers with systemd, and that doesn't work here: ${error.message}`,
+    );
+  });
+}
+
 await main(async () => {
   requireNode();
   const { values, positionals } = parseArgs({
@@ -58,11 +66,7 @@ await main(async () => {
     );
   }
   await requireOnlyRun();
-  await runProgram([...withMemoryLimit(SERVER_MEMORY_GB), 'true'], root).catch((error: Error) => {
-    throw new Error(
-      `The measurement limits the memory of the servers with systemd, and that doesn't work here: ${error.message}`,
-    );
-  });
+  await requireMemoryLimit();
   // This process sends the load generator its requests, so it stays away from the other cores.
   const [pin, pinArgs] = onCores([loadCore], []);
   await runProgram([pin, '--all-tasks', '--pid', ...pinArgs.slice(1), String(process.pid)], root);
@@ -98,7 +102,13 @@ await main(async () => {
   };
 
   const serve = (client: Client, url: string) =>
-    startShop(client, url, { cores: [serverCore], memoryGb: SERVER_MEMORY_GB });
+    startShop(client, url, { cores: [serverCore], memoryGb: SERVER_MEMORY_GB }).catch(
+      async (error) => {
+        // If this fails, too, the tool isn't to blame.
+        await requireMemoryLimit();
+        throw error;
+      },
+    );
   const answersWithFreshRows = (shop: ShopServer) =>
     withFreshDatabase((fresh) => answersOf(shop, fresh));
 
@@ -129,7 +139,7 @@ await main(async () => {
     } catch (error) {
       const missing = missingAfter(error);
       console.error(`  ${missing.details}`);
-      measurements.push(...measurementsWithoutFigures(client, plan, missing));
+      measurements.push(...measurementsWithoutFigures(client, plan, database.version, missing));
     } finally {
       shop?.stop();
     }

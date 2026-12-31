@@ -35,7 +35,7 @@ const plan = {
   aloneSeconds: 1,
 };
 /** As if every step had been measured. */
-const measurements = measurementsWithoutFigures(client, plan, {
+const measurements = measurementsWithoutFigures(client, plan, 'PostgreSQL 1.0', {
   reason: 'the test failed',
   details: '',
 }).map(({ missing: _, ...each }) => ({
@@ -175,4 +175,8 @@ test('up to 1% of failed requests are stored beside the figures, and more are a 
     () => requireFewFailed({ ...sent, failedKinds: [1, 1] }, 1),
     /2 of 101 requests failed/,
   );
+});
+
+test('a tool that could not be measured has the conditions of one that was, so that its failure is found', () => {
+  for (const { conditions } of measurements) assert.equal(conditions.database, 'PostgreSQL 1.0');
 });

@@ -100,8 +100,12 @@ export interface ShopServer {
   readonly url: string;
   readonly pid: number;
   ask(method: 'GET' | 'POST', path: string, token?: string): Promise<Reply>;
+  /** Waits until the server has ended, and says how, with the last that it wrote to stderr. */
+  howItEnded(): Promise<string>;
   stop(): void;
 }
+
+const LONGEST_ERROR = 2000;
 
 /**
  * A server didn't start or answer, or too many of its requests failed. Throw it only where that was seen:
@@ -131,16 +135,23 @@ export async function startShop(
 ): Promise<ShopServer> {
   process.env['SHOP_DATABASE_URL'] = databaseUrl;
   const limited = limits ? [...withMemoryLimit(limits.memoryGb), ...command] : command;
-  const { url, pid, failure, stop } = await startApp(name, limits?.cores ?? [], limited).catch(
-    (error: Error) => {
-      throw new ToolFailed(error.message);
-    },
-  );
+  const { url, pid, ended, failure, stop } = await startApp(
+    name,
+    limits?.cores ?? [],
+    limited,
+  ).catch((error: Error) => {
+    throw new ToolFailed(error.message);
+  });
   if (pid === undefined) throw failure('has no process');
   return {
     url,
     pid,
     stop,
+    async howItEnded() {
+      const how = `The server ${(await ended) ?? 'ended by itself'}`;
+      const { message } = failure('');
+      return `${how}. Its last output:\n${message.slice(-LONGEST_ERROR)}`;
+    },
     async ask(method, path, token) {
       try {
         const response = await fetch(`${url}${path}`, {

@@ -69,6 +69,8 @@ export interface Measurement {
   /** What was sent. With `shareOfMaximum`, the rate follows from the tool's own maximum, if that is known. */
   readonly load: Load | { readonly shareOfMaximum: number; readonly perSecond?: number };
   readonly seconds: number;
+  /** When the step began, if anything was sent. */
+  readonly start?: string;
   /** Either these, or the reason why there are none. */
   readonly figures?: Figures;
   readonly missing?: Missing;

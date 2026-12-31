@@ -22,9 +22,11 @@ const HIGHEST_SHARE_OF_MAXIMUM = 0.8;
 const HIGHEST_SHARE_OF_FAILED = 0.01;
 const COURSE_EVERY_MS = 5000;
 const POOL_EVERY_MS = 100;
-const SERVER_ENDED = `The server ended during this step, maybe because it needed more than ${SERVER_MEMORY_GB} GB of memory.`;
 
-/** The version needn't be raised for other requests or shares, because those are stored. */
+/**
+ * Raise the version when the results before and after can't be compared, also when a request gets a new
+ * version. Other requests or shares alone don't need it, because those are stored.
+ */
 const WHOLE_TRAFFIC = { name: 'whole traffic', version: 1 };
 
 export function missingAfter(error: unknown): Missing {
@@ -134,7 +136,7 @@ export function stepsOf(plan: Plan): PlannedStep[] {
   ];
 }
 
-type Description = Omit<Measurement, 'figures' | 'missing'>;
+type Description = Omit<Measurement, 'start' | 'figures' | 'missing'>;
 
 /** What each measurement of a step is about: a request alone, or the whole traffic and each request within it. */
 function describe(
@@ -202,11 +204,10 @@ interface MeasureStepsOptions {
 
 export async function measureSteps(setting: MeasureStepsOptions): Promise<Measurement[]> {
   const { client, shop, fresh, database, generator, loadCore, plan, id } = setting;
-  if (!isRunning(shop.pid)) throw new ToolFailed('The server ended before the first step.');
+  if (!isRunning(shop.pid)) throw new ToolFailed(await shop.howItEnded());
   await fresh.database.query('create extension pg_stat_statements');
   await trackStatements(fresh.database, 'none');
   await fresh.database.query('checkpoint');
-  const about = await databaseOf(fresh.database);
   const readServer = cpuReaderOf(shop.pid);
   const readDatabase = cpuReaderOf(database.pid);
   let carts = 0;
@@ -252,7 +253,7 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
     const sent = await send(generator, [loadCore], shop.url, traffic, load, seconds).finally(() =>
       stopWatching(),
     );
-    if (!isRunning(shop.pid)) throw new ToolFailed(SERVER_ENDED);
+    if (!isRunning(shop.pid)) throw new ToolFailed(await shop.howItEnded());
     const failedRequests = requireFewFailed(sent);
     const connections = await states?.counts();
     const [first, last] = [course[0] ?? read(), read()];
@@ -305,7 +306,7 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
   let maximum: number | undefined;
   for (const planned of stepsOf(plan)) {
     const load = loadOf(planned, maximum);
-    const [whole, ...within] = describe(planned, load, client, plan, about);
+    const [whole, ...within] = describe(planned, load, client, plan, database.version);
     const skip = (missing: Missing) =>
       measurements.push(...[whole, ...within].map((each) => ({ ...each, missing })));
     if (!isRunning(shop.pid)) {
@@ -324,23 +325,28 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
       skip({ reason: 'above 80% of the maximum', details });
       continue;
     }
+    const start = new Date().toISOString();
     try {
       const [figures, sent] = await measure(planned, load);
       if (planned.step === 'whole traffic, maximum' && planned.roundTripMs === 1) {
         maximum = figures.perSecond;
       }
-      measurements.push({ ...whole, figures });
+      measurements.push({ ...whole, start, figures });
       for (const [kind, each] of within.entries()) {
-        measurements.push({ ...each, ...figuresOfKind(sent, kind, load, figures.perSecond) });
+        measurements.push({
+          ...each,
+          start,
+          ...figuresOfKind(sent, kind, load, figures.perSecond),
+        });
       }
     } catch (error) {
       const missing = missingAfter(error);
       console.error(
         `  ${whole.task.name}, ${planned.step}, ${JSON.stringify(load)}: ${missing.details}`,
       );
-      measurements.push({ ...whole, missing });
+      measurements.push({ ...whole, start, missing });
       for (const [kind, each] of within.entries()) {
-        measurements.push({ ...each, missing: missingForKind(error, kind) });
+        measurements.push({ ...each, start, missing: missingForKind(error, kind) });
       }
     }
   }
@@ -395,9 +401,6 @@ const isAboveLimit = (load: Measurement['load'], maximum = Number.POSITIVE_INFIN
   'perSecond' in load &&
   load.perSecond !== undefined &&
   load.perSecond > maximum * HIGHEST_SHARE_OF_MAXIMUM;
-
-const databaseOf = async (database: pg.Client): Promise<string> =>
-  `PostgreSQL ${(await database.query('show server_version')).rows[0].server_version.split(' ')[0]}`;
 
 const responseTimesOf = ({ due, end }: Pick<LoadResult, 'due' | 'end'>) =>
   countsOf(end.map((at, i) => at - (due[i] ?? 0)));
@@ -460,10 +463,11 @@ export function cpuOverTimeOf(
 export const measurementsWithoutFigures = (
   client: Client,
   plan: Plan,
+  database: string,
   missing: Missing,
 ): Measurement[] =>
   stepsOf(plan).flatMap((planned) =>
-    describe(planned, loadOf(planned, undefined), client, plan, 'PostgreSQL').map((each) => ({
+    describe(planned, loadOf(planned, undefined), client, plan, database).map((each) => ({
       ...each,
       missing,
     })),

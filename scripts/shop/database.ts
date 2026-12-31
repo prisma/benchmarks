@@ -42,6 +42,8 @@ export interface MeasuredDatabase {
   readonly withFreshDatabase: WithFreshDatabase;
   readonly network: Network;
   readonly pid: number;
+  /** Such as `PostgreSQL 18.7`. */
+  readonly version: string;
 }
 
 /** Like `prepareDatabase`, but for measuring: with the files in memory, on the given cores, and on a network that can be delayed. */
@@ -59,7 +61,12 @@ export async function prepareMeasuredDatabase(
   const pid = Number(inspectPostgres('{{.State.Pid}}'));
   const network = networkOf(pid);
   if (network.address !== undefined) url.host = network.address;
-  return { withFreshDatabase: await fill(url.href, size), network, pid };
+  const withFreshDatabase = await fill(url.href, size);
+  const version = await withFreshDatabase(async ({ database }) => {
+    const { rows } = await database.query('show server_version');
+    return `PostgreSQL ${rows[0].server_version.split(' ')[0]}`;
+  });
+  return { withFreshDatabase, network, pid, version };
 }
 
 async function fill(url: string, { customers, carts }: Size): Promise<WithFreshDatabase> {
