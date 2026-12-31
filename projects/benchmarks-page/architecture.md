@@ -17,7 +17,7 @@
 | Calls, one file per client | The same queries as functions, one for each task, used by the app and by the test of the single calls. The code that results show is taken from here |
 | Runner | Starting the database and one client after the other, checking answers, keeping the raw samples |
 | Load generator | Sending requests on schedule, and timing each answer |
-| Recorder | Checking that a test has a result, publishing. It runs none of the measured packages |
+| Recorder | Checking that a test has a result, publishing. It runs on another machine than the tests, and runs none of the measured packages |
 
 They live in `prisma/benchmarks`, beside the [present nightly check](../../README.md#every-night), and use what it has: installing builds, comparing answers, resetting rows, and opening issues.
 
@@ -40,9 +40,9 @@ They live in `prisma/benchmarks`, beside the [present nightly check](../../READM
 
 Every test has four clients: `pg`, Prisma 7, the last release of Prisma 8, and `dev`. Each runs on Node and on Bun. A new release of a tool replaces the one before, the chart marks the day, and the medians begin anew. The app also has three faster ways, which stand beside the main results:
 
-- **Prisma 8 with its reads prepared.** Writes made with the ORM can't be prepared.
+- **Prisma 8 with its reads prepared,** except for the next order to pack, which the whole traffic sends plain. Prepared, that query is measured only as a task alone ([why](#a-prepared-query-that-is-slower)). Writes made with the ORM can't be prepared. `whereUnique()` and `cursor()` take no parameter of a prepared query, so the prepared product page and the list of all orders use `where()`. The documentation doesn't name this limit, and the error messages of 8.0.1 point elsewhere.
 - **`pg` with prepared statements,** by giving each query a name. In Prisma 8.0.1, a prepared query also becomes a named statement in PostgreSQL. So `pg` needs the same, or it wouldn't show the upper bound.
-- **Prisma 7 with `relationJoins`,** for the tasks that load related records: product page, category, customers with their latest orders, my orders, add to cart and checkout. The preview feature is set when the client is generated, so this is a server of its own. At its end, it also runs the cases of the latest 3 orders in one call, with each index and without one.
+- **Prisma 7 with `relationJoins`,** for the tasks that load related records: product page, category, customers with their latest orders, my orders, add to cart and checkout. Alone, it is measured only for these. In the whole traffic, it answers every task, as in an app that switches the feature on. The list of all orders isn't among the six, although it loads the customers: with `cursor`, Prisma 7.10.1 sends two statements with this feature, too, and gives no hint. The preview feature is set when the client is generated, so this is a server of its own. At its end, it also runs the cases of the latest 3 orders in one call, with each index and without one.
 
 A better way of a single task needs no server of its own. So far there is one: the category page with [its total counted by the links](#the-total-of-the-category-page). Each server of Prisma with ordinary calls answers it as a request of its own, beside the usual one. The shop keeps the usual one in its traffic, because the documentation leads to it.
 
@@ -90,7 +90,7 @@ We made these calls once on 31 December 2026 on PostgreSQL 18, with Prisma 7.10.
 
 ## Who causes a slow pattern
 
-The spec compares Prisma's SQL with SQL that a developer would write to return exactly what the app's calls ask for. Calls that the app makes at the same time count together, because Prisma could batch them. Calls of which each waits for the one before don't, because Prisma can't know what comes next. We tested the rule on the patterns, on the category page and on three others:
+The spec compares Prisma's SQL with SQL that a developer would write to return exactly what the app's calls ask for. Calls that the app makes at the same time count together, because Prisma could batch them. Calls of which each waits for the one before don't, because Prisma can't know what comes next. We tested the rule on the patterns, on the category page, on a prepared query and on three others:
 
 | Pattern | Would hand-written SQL do clearly less work for the same calls? | Has Prisma a better call, or is an index missing? | Cause |
 |---|---|---|---|
@@ -106,6 +106,7 @@ The spec compares Prisma's SQL with SQL that a developer would write to return e
 | Latest 3 orders of many customers, Prisma 7 | yes, for a single call, with the index on customer and order id | | Prisma 7 is inefficient |
 | Nested create | yes, 5 queries and not 43, for a single call | | Prisma is inefficient |
 | Total of a list filtered by a many-to-many relation | yes, for a single call: counting the links reads 3 pages of the database and not over 80 | yes, a count of the links, unless the relation is implicit in Prisma 7 | Prisma is inefficient |
+| Prepared query with a constant for which there is a partial index, Prisma 8 | yes, for a single call: with the constant in the SQL, PostgreSQL can use the index | yes, the same call without preparing | Prisma 8 is inefficient |
 | Adding up orders by day in the app | no, all orders were asked for | yes, SQL that groups. The ORM itself has no call for it | the app. Prisma 7 also lacks a feature |
 | **Transaction that waits for another service** | no | no | **the rule gives a wrong answer:** "Prisma lacks a feature" |
 | *Not in the spec:* only the latest order (`distinct`), Prisma 7 | yes, for a single call | | Prisma 7 is inefficient |
@@ -135,9 +136,33 @@ In GraphQL, each resolver knows only its own record, so a call with a list of id
 - **Prisma 8's list is slower on later pages,** because PostgreSQL also reads the pictures of the products that the offset skips: those of 60 products for page 3. Reading the links first and then their products avoids that (0.37 ms for page 3, in one try), but the second call has to wait for the first.
 - **A whole request** took less time with Prisma 7 in both tries (1.02 instead of 1.25 ms, and 0.83 instead of 1.18). With Prisma 8, it took less in one and more in the other (1.22 instead of 1.62, and 1.74 instead of 1.61), so that proves nothing. The nightly run measures it.
 - **In a short run of the shop, the same page took three times as long in the database** (3.3 to 3.8 ms, see [the two sizes](#the-two-sizes-of-the-data)). That was at 10 requests per second and after other requests had changed products. Changed products can explain a part: after the stock of each of the 5,000 products that the traffic asks for had changed once, without a vacuum, page 1 took 1.9 to 2.2 ms with both versions of Prisma, and 0.3 to 0.4 with the links counted, because a checkout doesn't change the links. We don't know how many products had changed in the short run, nor what explains the difference there.
+- **PostgreSQL can also choose another plan for the count.** After 10,000 checkouts and a vacuum, it looked up each of the 499 products of the category instead of reading the index of all products. That read 1,046 pages instead of 83, and took 0.5 ms instead of 1.0, in one try.
 - **An index on category and product isn't the cure.** With it, the shop's way still took 0.9 to 1.0 ms.
 - **With a condition on the price,** which three quarters of the products met, both ways read all products of the shop, and took about as long.
 - **`_count` on the category** counts the links in Prisma 7, but its statements wait for each other. With an implicit relation, it goes through the products again.
+
+## A prepared query that is slower
+
+[The spec](spec.md#3-pg-and-prisma-7-beside-every-result) says whom this can meet and what to do. The query finds the oldest open order for "Take the next order to pack":
+
+```ts
+const next = await db.prepare({}, () =>
+  Order.where({ status: 'open' }).orderBy((o) => o.id.asc()).forUpdate({ skipLocked: true }).prepared.first(),
+);
+```
+
+We tried it with Prisma 8.0.1, Node 24.24.0 and PostgreSQL 18.7 in the grown shop, once on a shared machine, with 150 calls of the task one after the other on one connection:
+
+| | Calls 2 to 5 | From call 6 on |
+|---|---:|---:|
+| Not prepared | 5 to 7 ms | 5 ms, falling to 2.5 |
+| Prepared | 4 to 7 ms | 45 to 80 ms, and it stays so |
+| Prepared, and PostgreSQL told to plan each run anew (`plan_cache_mode=force_custom_plan`) | 4 to 5 ms | 6 ms, falling to 2.2 |
+
+- **Why:** the shop has an index of only the open orders. Prisma sends `'open'` as `$1`, although it can't change in this prepared query. A plan for all values of `$1` can't use that index. So PostgreSQL reads the orders from the oldest on, and passes over 525,450 that aren't open. `EXPLAIN` shows 0.02 ms for the first five runs, and 43 to 61 ms afterwards.
+- **What the setting costs:** PostgreSQL then plans every query each time, and saving that is a part of what preparing is for. So we don't use it.
+- **Why the whole traffic sends it plain:** with every read prepared, by calculation, this task took about half of the database time of the whole traffic, although it is 2% of the requests. Preparing had halved the app's CPU time for each request, but the throughput rose by only 15%, because the database was busy with this query. That was one run with steps of one second, so the figures are rough.
+- **`pg` can have a similar fault:** with a name, our statement for all orders was slower than without, because one condition served both the first page and the later ones (`$1::int is null or id < $1`). So it is two statements.
 
 ## Conditions
 
@@ -235,7 +260,7 @@ One client after the other, on Node and on Bun, in a new random order each night
 
 **The category page with its links counted** runs in the same steps as a task alone, on the servers of Prisma with ordinary calls. That takes 72 s more for each.
 
-**Left out, as the spec says:** the three faster ways run only with as many requests as possible, and at 10 requests per second. Prisma 7 with `relationJoins` also runs the cases of the latest 3 orders.
+**Left out, as the spec says:** the three faster ways run only the steps with as many requests as possible and those at 10 requests per second. Prisma 7 with `relationJoins` also runs the cases of the latest 3 orders.
 
 - **Why four minutes of warm-up:** in an earlier trial, Prisma 8 needed up to three minutes of load until its CPU time per request stopped falling. We record this course for each client. From it follows how long a new server takes to reach its normal speed.
 - **Why the two shops alternate:** at 10 requests per second, Node throws away optimised code after a while. If the young shop always came last, that would look like an effect of the data. Before this step, the app opens a second client to the young shop, and gets the mix there for 10 s, which doesn't count.
@@ -347,7 +372,7 @@ Nothing is repeated, and everything else is published, also when it is surprisin
 
 ## When results are missing
 
-A small daily workflow on GitHub looks at the date of the newest results, and opens an issue in `prisma/benchmarks` if they are over two days old. It runs there because the machine itself may have failed. The issue is assigned to the login in the variable `NIGHTLY_ASSIGNEE`, as today.
+The program that publishes runs every morning on another machine, because the one that measures may have failed. It opens an issue in `prisma/benchmarks` if a night is missing, ended early or has wrong answers, and closes it when a later night is as it should be. If this program itself stops, a small daily workflow on GitHub has to notice: it opens an issue if the newest results are over two days old. That workflow doesn't exist yet. The issue is assigned to the login in the variable `NIGHTLY_ASSIGNEE`, as today.
 
 ## Where the tests run
 
@@ -358,8 +383,14 @@ A small daily workflow on GitHub looks at the date of the newest results, and op
 | 4 virtual CPU cores | one for the app, two for PostgreSQL, one for the load generator, the runner and the system |
 | 12 GB of memory (calculated) | the web server up to 2 GB; PostgreSQL's files 3 to 4 GB, as the originals of both shops and one copy of each exist at a time; its buffers 1 GB; all else about 2 GB. That is about 9 GB. The test of memory runs eight servers at once, but on one database, and needs about as much |
 | 50 GB of disk | builds of Prisma, containers, results |
-| Root | adding the distance to the database with `tc netem`, as in the trial |
-| Outgoing internet | installing builds and publishing results |
+| Root | setting the machine up, and a small service that cuts off the internet for the tests. Nothing that is installed or measured runs as root |
+| Outgoing internet | installing the builds. It is cut off before the measuring begins |
+
+**Nothing of a night runs as root,** because it runs the newest builds of many packages by others. They all belong to a user without administrator rights: the installing, the servers, and PostgreSQL in a container of Podman. This user can also add the distance to the database, with `tc netem` in the network of that container. The machine has no key and publishes nothing. Another one fetches the results, checks them and publishes them.
+
+**The price is a proxy between the tools and PostgreSQL,** which Podman needs without root (`slirp4netns`). We compared one short run with three under Docker, with the first three tasks. In the median, the maximum throughputs were 7% lower. `pg` lost more, up to 26% with the whole traffic on Node. So Prisma looks better beside `pg` than it is, and every comparison with `pg` from this machine has to say so. How much `pg` really loses, one short run can't tell. Podman's other network, `pasta`, held back answers of 16 KB or more for 41 ms in the version of Ubuntu 24.04, so we don't use it.
+
+**Runs with different container engines or networks never go into one median,** because that changes the results, and not for all tools alike. Each run stores both. If one of them changes, the lines in the charts begin anew. Each step also stores how busy the core of the load generator was with everything that ran on it, because the proxy may run there, too, and hold a tool back.
 
 **How many nights a comparison needs** follows from the nights themselves. For versions that haven't changed, we work out how far the ratio of two tools still varies if it comes from the medians of three, seven or fourteen nights. The site shows a comparison from the number at which its difference is larger than that. The seven nights of the charts are where we start, and may change. Nothing else waits for this.
 
@@ -376,7 +407,7 @@ A small daily workflow on GitHub looks at the date of the newest results, and op
 | Installing, seeding, checking | 25 min |
 | **All** | **about 9 h 30 min** |
 
-**Nothing else runs in the virtual machine beside the tests,** and updates of the system are made by hand, one at a time. The chart marks each. Each result names the processor, kernel, runtime, PostgreSQL and settings.
+**Nothing else runs in the virtual machine beside the tests,** and updates of the system are made by hand, one at a time. The chart marks each. Each result names the processor, kernel, runtime, PostgreSQL, its settings, and the engine and network of its container.
 
 **No code from outsiders runs on the machine.** Anybody can open a pull request in this public repository, so its checks run on GitHub, and of this repository, the machine runs only what has been merged. The tools are measured without access to the internet.
 
@@ -398,7 +429,7 @@ It needs a pinned version of Bun, a way to start each app with it, and memory an
 
 ## Files
 
-The results are public files with a fixed address, one set for each night. **What a record holds is described in one place, [results.md](results.md),** and the tests deliver exactly that. The records are kept for good, because a night can't be measured again. How they are stored and queried for the page is designed together with the page. The branch `nightly` stays as it is, because the present check reads its files there and fails on others.
+The results are public files with a fixed address, one set for each night. **What a record holds is described in one place, [results.md](results.md),** and the tests deliver exactly that. The records are kept for good, because a night can't be measured again. How they are stored and queried for the page is designed together with the page. The branch `nightly` stays as it is, because the present check reads its files there and fails on others. The trial nights of the shop have a branch of their own, `shop-nights`.
 
 By calculation, a night has about 1,500 records and a few megabytes.
 

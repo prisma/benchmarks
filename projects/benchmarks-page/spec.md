@@ -110,6 +110,14 @@ The rule doesn't fit the long-running transaction, because its SQL is fine. What
 
 **Every tool does the same task:** both versions of Prisma as their documentation teaches ([an example](../../trials/prisma-8-first-results/README.md#one-call-50-customers-with-their-latest-3-orders)), except that Prisma 7 reads a page and its total [without a transaction](architecture.md#clients), and `pg` with the SQL that an experienced developer would write. A tool that returns wrong data for a request gets no result for it, nor for the traffic as a whole. Plain calls come first. Beside them stand `relationJoins` in Prisma 7, and prepared queries in Prisma 8 (only reads) and `pg`, which are built once and then reused. We measure these at 10 requests per second and at maximum throughput.
 
+**Preparing makes one query of Prisma 8 much slower:** the one that finds the next order to pack. In a try in the grown shop, this task took 2.5 to 7 ms with the plain call. Prepared, it took 45 to 80 ms from the sixth time on that a connection ran it.
+
+- **Whom it can meet:** every app that prepares a query with a constant in its filter, here `status: 'open'`, and has a partial index for just this constant, here one of only the open orders.
+- **How to recognise it:** the first five runs on each connection are fast, and the later ones slow.
+- **Cause:** Prisma 8 is inefficient. It sends the constant as a parameter, and from the sixth run on, PostgreSQL may use one plan for all values. That plan can't use the index of the open orders. With `pg`, the constant stands in the SQL, and a prepared statement stays fast.
+- **What to do:** don't prepare such a query. Prisma's documentation offers preparing for a query that runs [many times with different values](https://www.prisma.io/docs/orm/reference/transactions-and-runtime#prepared-statements-postgresql), and this one has no value that changes. But one of its examples has none either, and it doesn't warn of this.
+- **How we measure it:** prepared, as this task alone, beside the plain call. In the whole traffic with prepared queries, this query stays plain, and that result says so. Otherwise, this one query would hide what the others gain ([more](architecture.md#a-prepared-query-that-is-slower)).
+
 **If an everyday task takes far longer with Prisma than with `pg`, the result says why:** what causes it, by [the rule for the patterns](#2-thirteen-patterns-that-make-an-app-slow), and what to write instead, if there is a better way. That way is measured beside the task, at 10 requests per second and at maximum throughput. The category page is the first task that we have looked into. The others follow after the first full measurement.
 
 **What we compare for this is the response time:** the median of the task alone, at 10 requests per second in the grown shop, because that is what the users of an app wait for. How it is divided then shows where the difference comes from: more round trips, more time in the database, or Prisma's own work in the app's process. From which difference on a task counts as far is decided with the first full measurement.
@@ -172,7 +180,7 @@ Every result is published, with its date, versions, conditions, code and SQL. Th
 
 One command repeats the test of the shop on Node in about an hour. It needs Linux, four CPU cores, and Docker or Podman. Options add Bun and the other tests.
 
-Ours run every night on an ordinary virtual machine that shares its processor with other programs. Each tool runs once a night, one after the other, in a new random order. Only memory is measured for all at the same time.
+Ours run every night on an ordinary virtual machine that shares its processor with other programs. There, a proxy stands between each tool and PostgreSQL, so that nothing has to run as root. It slows `pg` down the most, so Prisma looks better beside `pg` than it is, and the results say so ([more](architecture.md#where-the-tests-run)). Each tool runs once a night, one after the other, in a new random order. Only memory is measured for all at the same time.
 
 ## 7. What isn't measured
 
