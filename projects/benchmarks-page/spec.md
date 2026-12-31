@@ -9,18 +9,17 @@ The results feed the page that replaces [benchmarks.prisma.io](https://benchmark
 | Test | What we measure | What a developer learns |
 |---|---|---|
 | The shop under load | response time, maximum throughput, CPU time, memory, cold start | what to expect from an app with similar tasks |
-| Ten patterns that make an app slow, such as N+1 queries | response time, number of queries and their time, rows that the database scans and sends | what each costs, how to recognise it, what to write instead, and whether the app or Prisma causes it |
+| Thirteen patterns that make an app slow, such as N+1 queries | response time, number of queries and their time, rows that the database scans and sends | what each costs, how to recognise it, what to write instead, and whether the app or Prisma causes it |
 | Single calls without a web server | CPU time, duration, number of queries and rows | how much of a request's time a call takes |
 
 ## 1. An online shop under load
 
-The shop's traffic consists of nine tasks. From "Add to cart" on, each also checks who is logged in.
+The shop's traffic consists of eight tasks. From "Add to cart" on, each also checks who is logged in.
 
 | Task | Why a shop needs it | What it does | Share of traffic |
 |---|---|---|---:|
-| Open a product page | shoppers decide here | reads a product with its stored rating, its pictures and the latest 5 reviews | 30% |
-| List the products of a category | shoppers browse | reads 20 products, each with its main picture, and their total number | 25% |
-| Search for products | shoppers look for something definite | the same, for a word in the name and a price range | 25% |
+| Open a product page | shoppers decide here | reads a product with its stored rating, its pictures and the latest 5 reviews | 50% |
+| List the products of a category | shoppers browse | reads 20 products that are in the category, each with its main picture, and their total number. A product can be in several categories | 30% |
 | Add to cart | shoppers choose what to buy | reads the product, updates the cart, reads the cart | 6% |
 | List my orders | customers check what they bought | reads the latest 10 orders with their items and products, and their total number | 6% |
 | Check out | shoppers buy | in one transaction: creates an order with 1 to 5 items, reduces the stock, empties the cart | 2% |
@@ -28,9 +27,9 @@ The shop's traffic consists of nine tasks. From "Add to cart" on, each also chec
 | List customers with what they spent | staff see who buys | reads 50 customers, each with the number and the sum of their orders | 2% |
 | Take the next order to pack | two packers mustn't take the same order | locks the oldest open order that nobody else has locked | 2% |
 
-**We choose tasks by what a shop's customers and staff need,** and not because Prisma does them well. Our sources are [shops and other apps on many tools](../../trials/application-queries/README.md). The shares are our choice, in the order of magnitude that a bookstore published in 1999, and for staff a guess. Each task also has its own result, so nobody has to accept them.
+**We choose tasks by what a shop's customers and staff need.** Our sources are [shops and other apps on many tools](../../trials/application-queries/README.md). The shares are our choice, in the order of magnitude that a bookstore published in 1999, and for staff a guess. The product page has the largest share, because many people come straight to it, by a link or a search engine. Search in the shop is left for later, as a subject of its own, because it brings full-text search with it.
 
-**The shop is written as one would write it on Prisma 8 today,** also where Prisma 7 can't do the same, because better idioms are a reason to move. Only Prisma 8 has one call for what customers spent, and one that locks the next order to pack. Neither version has one for a page of a list with its total number.
+**The shop is written as one would write it on Prisma 8 today.** Only Prisma 8 has one call for what customers spent, and one that locks the next order to pack. Neither version has one for a page of a list with its total number.
 
 **Two more everyday tasks of the staff are measured only alone:** list all orders, and find an order by its tracking number.
 
@@ -57,7 +56,10 @@ The shop's traffic consists of nine tasks. From "Add to cart" on, each also chec
 | Web server | one CPU core and 2 GB of memory | the default of Vercel |
 | Database connections | 10 | the default of all three tools |
 | Network round trip to the database | 1 ms, added artificially. For the maximum throughput of the whole traffic, and for patterns with many queries, also 5 ms | as within a data centre, and as between two |
-| Rows in the database | 500,000 orders of 50,000 customers in 58 tables. At 10 requests per second, also a tenth of the rows | 58 is the median of [the 19 apps](../../trials/app-query-patterns/README.md#1-which-queries-are-common). The second size shows what growth does |
+| Data | a shop that has been running for three years: 10,000 customers with 50 orders each on average, 500,000 in all, and 5,000 products, in 58 tables. For each task at 10 requests per second, also the same shop when it was young: 5,000 customers with 10 orders each, and 1,000 products | a shop with hundreds of requests per second has customers with long histories. 58 is the median of [the 19 apps](../../trials/app-query-patterns/README.md#1-which-queries-are-common) |
+| Indexes | those on foreign keys, which Prisma 8 creates by itself in a new app, and one for each filter that would otherwise scan a whole table | what a new app has whose developer follows the documentation. An index made for the order of one query is measured as an improvement. An app that comes from Prisma 7 keeps its old indexes, and may have none on a foreign key, which is measured as a pattern |
+
+**"More data" means more records and longer histories.** An app that runs for some years has more customers, and each of them has more orders. Longer histories slow down the tasks that read them: in [a try](architecture.md#the-two-sizes-of-the-data), Prisma 7 took 7 ms for the customers with their latest orders when each had 10, and 15 ms when each had 50.
 
 **What carries over to an app of your own.** A real app does more in each request than ours, which has no web framework, validation or rendering. That takes the same time with each tool, so the tools lie closer together than here. For example, if a request takes 2 ms of CPU time with one tool and 4 with another, the second reaches half the throughput. With 2 ms of your own code in both, it reaches two thirds (invented figures).
 
@@ -72,9 +74,9 @@ The shop's traffic consists of nine tasks. From "Add to cart" on, each also chec
 
 That a similar app performs similarly is our assumption. If your database is further away, each sequential query takes longer by the difference: with a round trip of 5 ms instead of 1, a task with three of them takes 12 ms longer. Our connection isn't encrypted, and the database files are in memory. What encryption and a disk change, which may differ between the tools, is [measured once](architecture.md#conditions).
 
-## 2. Ten patterns that make an app slow
+## 2. Thirteen patterns that make an app slow
 
-We measure each pattern beside the better way, on small and on large data. We chose the patterns by [the code of real apps](../../trials/app-query-patterns/README.md#4-common-mistakes) and by [what users report](../../trials/prisma-pitfalls/README.md). The last four tasks are here only for their patterns. Adding products, loading a price list and importing a customer are done now and then. So they have a median and p95, but no results under load.
+We measure each pattern beside the better way, most of them on small and on large data. We chose the patterns by [the code of real apps](../../trials/app-query-patterns/README.md#4-common-mistakes) and by [what users report](../../trials/prisma-pitfalls/README.md). The last five tasks are here only for their patterns. Adding products, loading a price list, importing a customer and sales by day are done now and then. So they have a median and p95, but no results under load.
 
 | Task | Pattern, and what happens in Prisma 7.10.1 and 8.0.1 | How to recognise it | Cause | Better way |
 |---|---|---|---|---|
@@ -84,16 +86,21 @@ We measure each pattern beside the better way, on small and on large data. We ch
 | List all orders | **Offset pagination:** for a later page, the database reads all rows before that page, too | a large `OFFSET`; later pages take longer | the app | cursor pagination: the page after the last row seen |
 | | **50 concurrent lookups,** of the customer of each order: 50 queries in Prisma 8. Prisma 7 batches them into one | the log shows the same statement many times at one moment | Prisma 8 lacks batching, which Prisma 7 has | one call that includes the customers |
 | Find an order by its tracking number | **Missing index:** the database scans the whole table | `EXPLAIN` shows a sequential scan of a large table | the database schema | an index |
+| List customers with their latest orders | **Missing index on a foreign key.** An app that comes from Prisma 7 may lack it: Prisma 8's code adds none for an old schema, which we have read and not tried. For customers with 50 orders each, Prisma 8 took 554 ms and Prisma 7 31, in a try on a shared machine | a list with related records is slow with every length of history. `EXPLAIN` shows many "Rows Removed by Filter" for the foreign key, also below an index scan on the primary key | the database schema, and Prisma 8's query: it searches the orders once for each customer. A statement that reads those of all 50 at once took 29 ms with `pg` | an index on the customer |
+| List customers with their latest orders | **An index without the column that sorts:** it finds a customer's orders, but the database has to read and sort them all for the latest 3. With 1,000 orders each, Prisma 8 took 51 ms in a try on a shared machine, and 6 with the better index | `EXPLAIN` shows a sort below the limit; answers slow down as histories grow | the database schema. Prisma 8 creates only the index on the customer | an index on customer and order id |
 | Check out with a payment | **Long-running transaction** that waits for the payment service: it holds one of the 10 connections meanwhile. When all are taken, every other request waits | requests wait for a connection or fail, while the database has little to do | the app | reserve the stock and create the order in a short transaction, call the service, and confirm or cancel the order in a second one |
 | Add 100 new products | **N+1 queries that write:** a create for each, 100 in both | the log repeats an `INSERT` | the app | one bulk create |
 | Load a supplier's price list | **Bulk upsert,** creating or updating 100 products in a transaction: 102 queries in both | the log repeats an `INSERT ... ON CONFLICT` | Prisma 7 and 8 lack a call for it | no call in Prisma yet. One SQL statement, sent through Prisma |
 | Import a customer with 20 orders of one item each | **Nested create,** in one call: a query for each order and item, 44 in Prisma 7, 43 in Prisma 8, 5 with `pg` | one `INSERT` for each order and item | Prisma 7 and 8 are inefficient | one create and two bulk creates |
+| Sales by day: the number and sum of the orders of each of the last 30 days, as for a chart | **Adding up in the app:** all 14,400 orders of these days are read, for 30 rows | a statement that returns thousands of rows for a small answer | the app. Prisma 7 also lacks a call that groups by day, which Prisma 8 has in its SQL query builder | group in the database: Prisma 8's SQL query builder with a raw expression for the day, raw SQL in Prisma 7 |
 
 **Who causes it?** Developers may expect an ORM to choose an efficient query for their call. So we compare the SQL that Prisma sends with SQL that an experienced developer would write to return exactly what the call asks for. For the nested create, that is 5 queries instead of 43, so the cause is Prisma.
 
 1. **If the developer's SQL does clearly less work,** the cause is Prisma. For a single call, it does something inefficient. Concurrent calls are judged together, because Prisma could batch them. If it sends one query for each, it lacks a feature. Sequential calls, as in a loop, are judged one by one, because Prisma can't know what comes next.
 2. **If it doesn't, but Prisma has a better call, or an index is missing,** the cause is the app or its schema.
 3. **If it doesn't, and Prisma has no better call,** Prisma lacks a feature.
+
+Two causes can come together, as with the missing index on a foreign key: with it, even an inefficient query is fast.
 
 The rule doesn't fit the long-running transaction, because its SQL is fine. What happens while it holds a connection is the app's choice. So we measure how long other requests wait, and how many fail. By default, Prisma 7 ends a transaction after 5 seconds, and Prisma 8 doesn't.
 
@@ -105,7 +112,7 @@ The rule doesn't fit the long-running transaction, because its SQL is fine. What
 
 **For each task alone at 10 requests per second, the response time is divided** between the network, the database, the app's process, and a rest that these don't explain.
 
-**If the app isn't what limits `pg`,** but the database or the connections, its maximum throughput is marked "at least". Prisma is then further behind than the percentage shows. The CPU time for each request still compares them.
+**If the app isn't what limits a tool,** but the database or the connections, its maximum throughput is marked "at least", and the result says beside each percentage which way it errs. For example, if the database limits Prisma 7 and not Prisma 8, Prisma 8 looks better than it is. The CPU time for each request still compares them.
 
 ## 4. Single calls without a web server
 
@@ -137,7 +144,7 @@ Ours run every night on an ordinary virtual machine that shares its processor wi
 
 PostgreSQL comes first. MongoDB, MySQL, MariaDB and SQLite follow once each has its own raw driver and version of the shop. Until then, the results name them as not measured. Other ORMs could be added later by the same rules.
 
-These problems that users report aren't measured either: a new connection for each request on serverless hosts, full-text search, very large writes, and slow type checking.
+These problems that users report aren't measured either: a new connection for each request on serverless hosts, search, very large writes, and slow type checking.
 
 ## 8. Alternatives that we rejected
 
@@ -148,11 +155,11 @@ These problems that users report aren't measured either: a new connection for ea
 
 ## 9. Decisions, open choices, and assumptions
 
-- **Decided** are the points of the brief, the tasks and their shares, and with them related records, calls that Prisma 7 lacks, N+1 queries, the latest three orders, single calls, nightly charts and an ordinary virtual machine. Only the rule for search can still change the shares (see "Not tried yet").
+- **Decided** are the points of the brief, the tasks and their shares, and with them related records, calls that Prisma 7 lacks, N+1 queries, the latest three orders, single calls, nightly charts and an ordinary virtual machine.
 - **Open to change** is everything else, such as the loads, the other patterns and the acceptance limits.
 - **Decided later:** before the new page goes live, its name and address, and where links to the old results lead. Whether anything changes about the old results is decided only after our own measurements.
 - **The assumption that would sink the work** is that an app with similar queries under similar conditions performs similarly. We don't test it. Developers who measure their own app will show it.
-- **Not tried yet,** and therefore first: how steady the results are, and whether search belongs in the traffic. It leaves the traffic if it makes the database the limit for Prisma 7 or 8, because that hides the difference between them. It then keeps its own result, and its share goes to the category. We [settle this](architecture.md#why-these-tasks) before the first published night.
+- **Not tried yet,** and therefore first: how steady the results are.
 
 ## 10. Acceptance criteria
 

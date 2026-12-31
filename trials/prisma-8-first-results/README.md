@@ -68,6 +68,7 @@ order by c.id
 | The same, 1,000 orders | 10.2 | 62 | 91 | 13.9 |
 | The same as a loop, 5 and 1,000 orders | 127, 127 | 133, 133 | | 136, 135 |
 
+- **The orders of each customer lay together on the disk here,** which makes the index on the customer look better than it is for orders that come in over time. In [a later try](../../projects/benchmarks-page/architecture.md#the-indexes) of the same versions, on a shared machine and with orders mixed as in an app, the 50 customers with 1,000 orders each took 55 ms with `pg`, 112 with Prisma 7, 194 with `relationJoins` and 51 with Prisma 8. With the index on customer and order id, it makes no difference.
 - **The loop** reads the customers, and then the latest 3 orders of each, one query after the other. With the index on customer and order id, it costs more than any difference between the tools. With the index on the customer only and 1,000 orders, `relationJoins` and Prisma 7's default lose about as much against `pg`.
 - **By default, Prisma 7 gets slow** as customers order more, because it reads all their orders. With `relationJoins` and the index on customer and order id, it is faster than Prisma 8. With the index on the customer only, `relationJoins` is still faster than Prisma 8 with 5 orders, but the slowest single call with 1,000.
 - **Prisma 8 does well here, and still has less throughput** than Prisma 7. We think that this is because a single call mostly waits for the network and the database, while on a busy server, CPU time decides.

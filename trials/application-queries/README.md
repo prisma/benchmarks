@@ -53,6 +53,34 @@ We found 3,966 calls (the earlier count had 3,821, by a stricter method), 1,233 
 
 We found no use of TypedSQL. Five apps use Kysely or Knex beside Prisma, and ten extend the client.
 
+## How many foreign keys have no index
+
+**About a quarter of the foreign keys in the 19 Prisma apps have no index: 534 of 2,202 (24%). But the apps rarely load the latest few children of several parents over one of them.** We counted this because a list of customers with their latest orders was [18 times slower on Prisma 8 than on Prisma 7](../../projects/benchmarks-page/architecture.md) without that index, in a rough trial. An app that moves from Prisma 7 keeps only the indexes it has: we read that in the code of Prisma 8.0.1, and haven't tried a real upgrade yet.
+
+The share differs widely, from none in two apps to 59%, with a median of 25%. A missing index isn't necessarily a mistake: it can be a decision, for example on a small table, because every index makes writes slower. The code doesn't show which it is.
+
+1,646 have an index in the schema, 4 only in the SQL migrations, and 18 only an index with a `WHERE`, which serves some queries.
+
+**Which of them does an app load as children?** A relation counts once for each app, however often it is loaded.
+
+| Children loaded by `include` or `select` | Relations | Without an index |
+|---|---:|---:|
+| of several parents, with `take`, as in the trial | 52 | **3** |
+| of several parents, with or without `take` | 259 | 30, in 11 apps |
+| of one parent or several, with `take` | 100 | 8 |
+
+For one of the three, an index on one of the key's two columns should do. We expect the tables of the other two to be small, but can't see it. Among the 30 are some that can grow, such as the comments of a note. Whether Prisma 8 also gets slower than Prisma 7 for children without `take`, we haven't tested.
+
+**How we counted:** [foreign_keys.py](foreign_keys.py) reads the schemas and prints the figures of each app, at the commits in [count.py](count.py). A foreign key is a relation field with `fields:`. It has an index if one begins with its columns, in any order: `@@index`, `@@unique`, `@unique`, `@id` or `@@id`, as a B-tree or hash index. Then it replays the SQL migrations of the 18 apps that have some. The children are from the calls of [the earlier count](../app-query-patterns/README.md), whose code we read again: 1,701 of 1,703 could be followed.
+
+**Limits:**
+
+- **24% is slightly too high.** For 16 of the 534, one of several columns is indexed, and should be enough by itself.
+- **We see code, not databases.** An index that somebody created by hand is missing here. The replay finds 1,533 of the 1,591 indexes that it should. The other 58 are in civitai and formbricks, where some tables aren't in the migrations that we read. dub has no migrations.
+- **Another 105 have the columns in a later place of an index.** We count them as without, although PostgreSQL 18 can sometimes use such an index.
+- **We don't know the size of the tables,** nor how often a call runs. Children that an app loads by a query of their own, in SQL, or through a selection built at run time, aren't in the second table.
+- **These apps are large and well kept.** Smaller ones may have fewer indexes.
+
 ## What shops need in one request
 
 From the code of [Spree](https://github.com/spree/spree/tree/4d7c62bf57), [Saleor](https://github.com/saleor/saleor/tree/30e96205b5) with [its storefront](https://github.com/saleor/storefront/tree/e6d340a517), and [Bagisto](https://github.com/bagisto/bagisto/tree/e216711132), with [Solidus](https://github.com/solidusio/solidus/tree/1b847ce6b1) and [WooCommerce](https://github.com/woocommerce/woocommerce/tree/e51cc2edb9) for single points.
