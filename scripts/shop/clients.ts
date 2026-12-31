@@ -121,7 +121,9 @@ export async function prepareClients(
 export const withLimits = (memoryGb: number, host = '127.0.0.1'): string[] => [
   ...['systemd-run', '--user', '--scope', '--quiet', '--collect'],
   ...['--property', `MemoryMax=${memoryGb}G`, '--property', 'MemorySwapMax=0'],
-  ...['--property', 'IPAddressDeny=any', '--property', `IPAddressAllow=localhost ${host}`],
+  ...['IPAddressDeny=any', 'IPAddressAllow=localhost', `IPAddressAllow=${host}`].flatMap(
+    (address) => ['--property', address],
+  ),
 ];
 
 export interface Reply {
