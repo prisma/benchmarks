@@ -120,7 +120,7 @@ A rule may change later, and must then hold for past nights, too. Ratios, median
 ## What a person writes
 
 - **That a record is withdrawn,** with the date and the reason.
-- **Who causes a slow query,** also in an everyday task that takes far longer with Prisma than with `pg`, with the date and the SQL that they judged. If a new version sends other SQL, somebody has to judge again.
+- **Who causes a slow query,** also in an everyday task whose response time is far longer with Prisma than with `pg`, with the date and the SQL that they judged. If a new version sends other SQL, somebody has to judge again.
 - **A description of each task by which developers recognise it in their own app:** what it reads or writes, whether it loads related records, and how many rows come back.
 
 ## A missing figure has a reason
