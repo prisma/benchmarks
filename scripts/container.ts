@@ -71,11 +71,13 @@ export function startPostgres({
 
 /** What PostgreSQL runs in, such as `podman 4.9.3`, and the kind of network that leads to it. */
 export function containerOfPostgres(): { engine: string; network: string } {
-  const engine = findEngine();
-  const { stdout } = spawnSync(engine, ['--version'], { encoding: 'utf8' });
-  const version = /\d[\w.-]*/.exec(stdout)?.[0] ?? 'unknown';
+  // On some systems, the command `docker` is Podman, so the name comes from its answer, too.
+  const { stdout } = spawnSync(findEngine(), ['--version'], { encoding: 'utf8' });
+  const [, name, version] = /^(\w+) version ([\w.-]+)/i.exec(stdout) ?? [];
+  if (name === undefined)
+    throw new Error(`The version of the container engine is not known: ${stdout}`);
   return {
-    engine: `${engine} ${version}`,
+    engine: `${name.toLowerCase()} ${version}`,
     network: inspectPostgres('{{.HostConfig.NetworkMode}}'),
   };
 }
