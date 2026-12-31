@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { type Missing, type Run, writeRun } from '../results.ts';
+import { measurementsWithoutFigures } from '../steps.ts';
+import { clients, measured, missing, night, plan, without } from './example.ts';
+import { isComplete, lastNightProblem, nightProblemsOf, page } from './page.ts';
+import { isShort, quoted, readUntrustedRun } from './untrusted-run.ts';
+
+const [latest, dev] = clients;
+const good = night([...measured(latest), ...measured(dev)]);
+const morning = new Date('2026-01-02T06:00:00Z');
+
+test('a night in which all was measured has no problem, also if a tool failed at some load', () => {
+  assert.equal(lastNightProblem(good, morning), undefined);
+  const [first, ...others] = good.measurements;
+  assert(first);
+  const { figures: _, ...step } = first;
+  const failed = { ...step, missing: missing('the tool failed') };
+  assert.equal(lastNightProblem(night([failed, ...others]), morning), undefined);
+});
+
+test('a missing night, one that ended early, and none at all are noticed', () => {
+  assert.match(
+    lastNightProblem(good, new Date('2026-01-03T06:00:00Z')) ?? '',
+    /No results .* 2026-01-01 at 21:00 UTC/,
+  );
+  assert.deepEqual(nightProblemsOf(night(measured(latest))), [
+    'it ended early: 1 of 2 servers were measured',
+  ]);
+  assert.match(lastNightProblem(undefined, morning) ?? '', /no results of a night/);
+});
+
+test('a build that could not be installed is named, and what it wrote notifies nobody', () => {
+  const broken = without(dev, missing('not installed', 'It failed: `@somebody`\nmore'));
+  const run = night([...measured(latest), ...broken]);
+  const expected = "Prisma 8 dev on Node 1 has no figures: `It failed: '@somebody'`";
+  assert.deepEqual(nightProblemsOf(run), [expected]);
+  assert.match(page([{ file: 'one.json', run }]), /has no figures: `It failed/);
+});
+
+test('the page shows the last night, and links to all', () => {
+  const older = night(good.measurements, '2025-12-31T21:00:00.000Z');
+  const text = page([
+    { file: '2026-01-01-new.json', run: good },
+    { file: '2025-12-31-old.json', run: older },
+    { file: '2025-12-30-older.json' },
+  ]);
+  assert.match(text, /not to be cited/);
+  assert.match(text, /2025-12-30 \| in an older format/);
+  assert.match(
+    text,
+    /2026-01-01 \| as it should be \| \[data\]\(results\/2026-01-01-new\.json\)[\s\S]*2025-12-31 \| as it should be/,
+  );
+});
+
+test('nothing that a tool wrote gets out of its quotes', () => {
+  for (const [text, shown] of [
+    ['failed\r\r@somebody', '`failed`'],
+    ['failed\u2028@somebody', '`failed`'],
+    ['`@a` | [b](https://c)', "`'@a' / [b](https://c)`"],
+    ['\r\n  failed', '`failed`'],
+    ['``', "`''`"],
+    ['\u00e9', 'without a message that can be shown'],
+    ['', 'without a message that can be shown'],
+  ] as const) {
+    assert.equal(quoted(text), shown);
+  }
+  assert.match(quoted('x'.repeat(300)), /^`x{200}`$/);
+});
+
+test('two measurements in one cell of a table are an error', () => {
+  assert.throws(
+    () => page([{ file: '', run: night([...good.measurements, ...good.measurements]) }]),
+    /measured twice/,
+  );
+});
+
+test('a short trial is no night', () => {
+  assert.ok(!isShort(good));
+  const [client] = clients;
+  assert(client);
+  const short = { ...plan, warmUpSeconds: 10 };
+  const measurements = measurementsWithoutFigures(client, short, '', missing('not measured'));
+  assert.ok(isShort(night(measurements)));
+});
+
+test('two builds count as two, also if their versions are the same or not known', () => {
+  const same = clients.map((client) => ({
+    ...client,
+    tool: { ...client.tool, version: 'unknown' },
+  }));
+  assert.ok(isComplete(night(same.flatMap(measured))));
+});
+
+test('a file with a link, a mention or a table where a version should stand is refused', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'nights-'));
+  const file = join(folder, 'night.json');
+  const read = (run: Run) => {
+    writeRun(file, run);
+    return readUntrustedRun(file);
+  };
+  try {
+    const intel = { ...good.machine, processor: 'Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz' };
+    assert.equal(read({ ...good, machine: intel }).measurements.length, good.measurements.length);
+    for (const text of [
+      '1 @somebody',
+      '[a](b)',
+      'https://a.b',
+      'www.a.b',
+      'a | b',
+      '#12',
+      'GH-12',
+      '1\n2',
+      '`',
+    ]) {
+      const [first, ...others] = good.measurements;
+      assert(first);
+      const planted = { ...first, tool: { ...first.tool, version: text } };
+      assert.throws(() => read(night([planted, ...others])), /tool\.version is/, text);
+      assert.throws(() => read({ ...good, machine: { ...good.machine, system: text } }), /system/);
+    }
+    assert.throws(() => read({ ...good, start: 'soon' }));
+    assert.throws(() => read({ ...good, start: '2099-01-01T21:00:00.000Z' }), /in the future/);
+    const wrong = { reason: 'not installed', details: 5 } as unknown as Missing;
+    assert.throws(() => read(night(without(dev, wrong))), /details is not a text/);
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+});

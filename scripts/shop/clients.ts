@@ -1,11 +1,19 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type Apps, packagesOf, prepareBuilds, readManifest, root } from '../builds.ts';
+import {
+  type Apps,
+  type FailedBuild,
+  output,
+  packagesOf,
+  prepareBuilds,
+  readManifest,
+  root,
+} from '../builds.ts';
 import { startApp } from '../clients.ts';
 import { packagesIn } from '../lockfiles.ts';
 import { run } from '../processes.ts';
 import { pinnedVersion } from '../tools.ts';
-import type { FailedRequests } from './results.ts';
+import { type FailedRequests, toolNameOf } from './results.ts';
 
 /** `pg`, Prisma 7, or a build of Prisma 8. */
 export interface Tool {
@@ -29,6 +37,8 @@ export interface Client {
   /** Its name and version. */
   readonly runtime: string;
   readonly command: string[];
+  /** Why it can't be started: its build could not be installed. */
+  readonly installError?: string;
 }
 
 const SHOP_APPS: Apps = {
@@ -38,12 +48,25 @@ const SHOP_APPS: Apps = {
   buildsFolder: 'shop',
 };
 
-/** `pg`, Prisma 7 and the named builds of Prisma 8, each on Node and on Bun. */
-export async function prepareClients(builds: string[]): Promise<Client[]> {
+/**
+ * `pg`, Prisma 7 and the named builds of Prisma 8, each on Node and on Bun. With `keepGoing`, a build that
+ * can't be installed is among them, too, so that the others can still be measured.
+ */
+export async function prepareClients(
+  builds: string[],
+  { keepGoing = false } = {},
+): Promise<Client[]> {
   const { dependencies } = readManifest(root);
   await run(['pnpm', 'prisma', 'generate', '--schema', 'shop/prisma7/schema.prisma'], root);
   const packages = packagesIn(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8'));
-  const tools: { tool: Tool; app: string }[] = [
+  const code = 'shop/prisma8/calls.ts';
+  const failed: FailedBuild[] = [];
+  const installed = await prepareBuilds(
+    builds,
+    SHOP_APPS,
+    keepGoing ? (each) => failed.push(each) : undefined,
+  );
+  const tools: { tool: Tool; app: string; installError?: string }[] = [
     {
       tool: { name: 'pg', version: dependencies.pg, code: 'shop/pg/calls.ts', packages },
       app: join(root, 'shop/pg/app.ts'),
@@ -57,17 +80,25 @@ export async function prepareClients(builds: string[]): Promise<Client[]> {
       },
       app: join(root, 'shop/prisma7/app.ts'),
     },
-    ...(await prepareBuilds(builds, SHOP_APPS)).map((build) => ({
+    ...installed.map((build) => ({
       tool: {
         name: 'Prisma 8',
         version: build.version,
         build: build.name,
         commit: build.commit,
         buildFolder: build.folder,
-        code: 'shop/prisma8/calls.ts',
+        code,
         packages: packagesOf(build),
       },
       app: join(build.folder, 'shop/prisma8/app.ts'),
+    })),
+    ...failed.map(({ name, version = 'unknown', commit, error }) => ({
+      tool: {
+        ...{ name: 'Prisma 8', version, build: name, ...(commit && { commit }), code },
+        packages: [],
+      },
+      app: '',
+      installError: error.message,
     })),
   ];
   const runtimes = [
@@ -75,22 +106,31 @@ export async function prepareClients(builds: string[]): Promise<Client[]> {
     // Not `.bin/bun`: that is a script which starts Bun, and stopping it would leave Bun running.
     { name: `Bun ${pinnedVersion('bun')}`, program: join(root, 'node_modules/bun/bun') },
   ];
-  return tools.flatMap(({ tool, app }) =>
+  return tools.flatMap(({ tool, app, installError }) =>
     runtimes.map((runtime) => ({
-      name: `${tool.name.replace(/ \d+$/, '')} ${tool.version} on ${runtime.name}`,
+      name: `${toolNameOf(tool)} on ${runtime.name}`,
       tool,
       runtime: runtime.name,
       command: [runtime.program, app],
+      ...(installError && { installError }),
     })),
   );
 }
+
+const PREPARED = join(output, 'shop-clients.json');
+
+export const writePreparedClients = (clients: Client[]): void =>
+  writeFileSync(PREPARED, JSON.stringify(clients));
+
+export const readPreparedClients = (): Client[] => JSON.parse(readFileSync(PREPARED, 'utf8'));
 
 /**
  * Runs a command in a control group of its own. Both runtimes adapt their garbage collection to its
  * memory, and Linux counts the CPU time of all that runs in it. The command keeps its process id.
  */
 export const withMemoryLimit = (memoryGb: number): string[] => [
-  ...['systemd-run', '--user', '--scope', '--quiet', '--collect'],
+  // The slice lets nights/run.sh find what an earlier run left behind.
+  ...['systemd-run', '--user', '--scope', '--quiet', '--collect', '--slice', 'shop-servers'],
   ...['--property', `MemoryMax=${memoryGb}G`, '--property', 'MemorySwapMax=0'],
 ];
 

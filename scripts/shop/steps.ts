@@ -10,7 +10,7 @@ import { measureRoundTrip } from './network.ts';
 import { DELAY_THRESHOLD_MS, pausesOf } from './pauses.ts';
 import type { FailedRequests, Figures, Measurement, Missing, Step } from './results.ts';
 import { type Load, REQUESTS, type RequestKind, randomOf, trafficOf } from './traffic.ts';
-import { cpuReaderOf, highestMemoryOf, isRunning, stolenMs } from './usage.ts';
+import { coreBusyMs, cpuReaderOf, highestMemoryOf, isRunning, stolenMs } from './usage.ts';
 
 export const SERVER_MEMORY_GB = 2;
 /** The default of all three tools. */
@@ -243,7 +243,7 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
 
     const read = () => ({
       ...{ at: Date.now(), server: readServer(), database: readDatabase() },
-      ...{ own: process.cpuUsage(), stolen: stolenMs() },
+      ...{ own: process.cpuUsage(), stolen: stolenMs(), onLoadCore: coreBusyMs(loadCore) },
     });
     const course = [read()];
     const timer = setInterval(() => {
@@ -290,6 +290,7 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
           server: (last.server - first.server) / passed,
           database: (last.database - first.database) / passed,
           loadGenerator: (sent.generatorCpuMs + (own.user + own.system) / 1000) / passed,
+          onLoadCore: (last.onLoadCore - first.onLoadCore) / passed,
         },
         stolenCores: (last.stolen - first.stolen) / passed,
         ...(connections && { connections }),
@@ -319,8 +320,16 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
     const [whole, ...within] = describe(planned, load, client, plan, database.version);
     const skip = (missing: Missing) =>
       measurements.push(...[whole, ...within].map((each) => ({ ...each, missing })));
+    const isIdle = await waitUntilIdle(shop);
     if (!isRunning(shop.pid)) {
       skip({ reason: 'not measured', details: 'The server had ended in an earlier step.' });
+      continue;
+    }
+    if (!isIdle) {
+      skip({
+        reason: 'not measured',
+        details: 'The server was still busy with the requests of an earlier step.',
+      });
       continue;
     }
     if (!isKnown(load)) {
@@ -366,6 +375,29 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
 /** For our own question about the connections: only the requests of the shop decide whether a tool failed. */
 function ignoreToolFailed(error: unknown): undefined {
   if (!(error instanceof ToolFailed)) throw error;
+}
+
+/**
+ * Waits until the server has no more work with the database, and returns whether that came. After a step with
+ * more requests than it could answer, it goes on with those that nobody waits for any more, and the next step
+ * would be measured beside them.
+ */
+export async function waitUntilIdle(
+  shop: Pick<ShopServer, 'ask'>,
+  { seconds = 60, everyMs = 50 } = {},
+): Promise<boolean> {
+  const end = Date.now() + seconds * 1000;
+  let timesIdle = 0;
+  while (Date.now() < end) {
+    const reply = await shop.ask('GET', '/pool').catch(ignoreToolFailed);
+    const state = reply?.body as { inUse: number; waiting: number } | null | undefined;
+    const isBusy = reply === undefined || (state && state.inUse + state.waiting > 0);
+    timesIdle = isBusy ? 0 : timesIdle + 1;
+    // One request may be between two queries.
+    if (timesIdle === 5) return true;
+    await setTimeout(everyMs);
+  }
+  return false;
 }
 
 /** Asks the server again and again how many of its connections are in use, until it is stopped. */

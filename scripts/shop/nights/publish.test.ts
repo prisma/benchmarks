@@ -1,0 +1,165 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { type TestContext, test } from 'node:test';
+import { type Run, writeRun } from '../results.ts';
+import { clients, measured, missing, night, without } from './example.ts';
+
+const [latest, dev] = clients;
+const good = [...measured(latest), ...measured(dev)];
+const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+const fileOf = ({ start }: Run) => `${start.replace(/[:.]/g, '-')}.json`;
+
+/** `ssh` runs the command here. `gh` keeps the text of one issue, and notes what it was asked. */
+const SSH = `#!/usr/bin/env bash
+cd "$STANDINS" && eval "\${@: -1}"
+`;
+const GH = `#!/usr/bin/env bash
+cd "$STANDINS"
+sent=$([[ " $* " == *" --input "* ]] && cat)
+echo "$3 $4 $sent" >> asked
+case "$3 $4" in
+  "GET "*) cat issue 2> /dev/null || echo '[]' ;;
+  "POST "*/issues) echo "[\${sent%?},\\"number\\":7,\\"state\\":\\"open\\"}]" > issue; echo '{"number":7}' ;;
+  "PATCH "*) if [[ $sent == *'"closed"'* ]]; then rm issue; else echo "[\${sent%?},\\"number\\":7}]" > issue; fi; echo '{}' ;;
+  *) echo '{}' ;;
+esac
+`;
+
+/** A machine that measures, a remote and GitHub, all in a folder of this computer. */
+function standIns(t: TestContext) {
+  const folder = mkdtempSync(join(tmpdir(), 'publish-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const results = join(folder, 'benchmarks/.builds/shop-results');
+  const remote = join(folder, 'remote.git');
+  mkdirSync(results, { recursive: true });
+  mkdirSync(join(folder, 'bin'));
+  for (const [name, text] of Object.entries({ ssh: SSH, gh: GH })) {
+    writeFileSync(join(folder, 'bin', name), text);
+    chmodSync(join(folder, 'bin', name), 0o755);
+  }
+  const person = { NAME: 'Test', EMAIL: 'test@example.com' };
+  const env = {
+    ...process.env,
+    ...{ PATH: `${join(folder, 'bin')}:${process.env['PATH']}`, STANDINS: folder },
+    ...{ NIGHTS_REMOTE: remote, NIGHTS_SSH_ARGS: '-i key nights@secret-name.internal' },
+    ...{ GIT_CONFIG_GLOBAL: '/dev/null', NIGHTLY_ASSIGNEE: '' },
+    ...{ GIT_AUTHOR_NAME: person.NAME, GIT_AUTHOR_EMAIL: person.EMAIL },
+    ...{ GIT_COMMITTER_NAME: person.NAME, GIT_COMMITTER_EMAIL: person.EMAIL },
+  };
+  const git = (...args: string[]) => spawnSync('git', args, { env, encoding: 'utf8' }).stdout;
+  git('init', '--quiet', '--bare', remote);
+  const asked = join(folder, 'asked');
+  return {
+    remote,
+    add: (run: Run, name = fileOf(run)) => writeRun(join(results, name), run),
+    /** Returns the exit code, what GitHub was asked to change, and the files of the branch. */
+    publish() {
+      rmSync(asked, { force: true });
+      const script = join(import.meta.dirname, 'publish.ts');
+      const { status, stderr } = spawnSync(process.execPath, [script], { env, encoding: 'utf8' });
+      const changes = readFileSync(asked, 'utf8')
+        .split('\n')
+        .filter((line) => /^P/.test(line));
+      const files = git('--git-dir', remote, 'ls-tree', '-r', '--name-only', 'shop-nights');
+      return { status, stderr, changes: changes.join('\n'), files: files.split('\n') };
+    },
+    page: () => git('--git-dir', remote, 'show', 'shop-nights:README.md'),
+    hasIssue: () => existsSync(join(folder, 'issue')),
+  };
+}
+
+test('a good night is published once, and closes the issue', (t) => {
+  const { add, publish, page, hasIssue } = standIns(t);
+  assert.match(publish().changes, /POST .*There are no results of a night yet/);
+  assert.ok(hasIssue());
+  const run = night(good, hoursAgo(9));
+  add(run);
+  const { status, files, stderr } = publish();
+  assert.equal(status, 0, stderr);
+  assert.ok(files.includes(`results/${fileOf(run)}`));
+  assert.match(page(), /as it should be/);
+  assert.ok(!hasIssue());
+  assert.equal(publish().changes, '');
+});
+
+test('a night that ended early is published, and an issue says so, with a comment only when it changes', (t) => {
+  const { add, publish } = standIns(t);
+  add(night(measured(latest), hoursAgo(33)));
+  assert.match(publish().changes, /No results have come since/);
+  add(night(measured(latest), hoursAgo(9)));
+  assert.match(publish().changes, /comments .*1 of 2 servers/);
+  add(night(measured(latest), hoursAgo(8)));
+  assert.doesNotMatch(publish().changes, /comments/);
+});
+
+test('a night that may still go on, and a short trial, are left where they are', (t) => {
+  const { add, publish } = standIns(t);
+  add(night(measured(latest), hoursAgo(1)));
+  const short = good.map((each) => ({ ...each, ...(each.step === 'warm-up' && { seconds: 10 }) }));
+  add(night(short, hoursAgo(9)));
+  const { files, stderr, changes } = publish();
+  assert.deepEqual(files, [''], stderr);
+  assert.match(changes, /There are no results/);
+});
+
+test('a file that names the machine is left out alone, and nothing public names it', (t) => {
+  const { add, publish, page } = standIns(t);
+  const failed = (text: string) => without(dev, missing('not installed', text));
+  for (const [i, text] of ['no route to 10.1.2.3', 'lost secret-name'].entries()) {
+    const planted = night([...measured(latest), ...failed(text)], hoursAgo(9 - i));
+    add(planted);
+    const { changes, files } = publish();
+    assert.match(changes, new RegExp(`The results ${fileOf(planted)} could not be fetched`));
+    assert.doesNotMatch(changes, /10\.1\.2\.3|secret-name/);
+    assert.deepEqual(files, ['']);
+  }
+  const later = night([...measured(latest), ...failed('no route to 10.0.2.100')], hoursAgo(7));
+  add(later);
+  const { changes, files } = publish();
+  assert.doesNotMatch(changes, /could not be fetched/);
+  assert.match(changes, /has no figures: `no route to 10\.0\.2\.100`/);
+  assert.equal(files.filter((file) => file.startsWith('results/')).length, 1);
+  assert.doesNotMatch(page(), /secret-name/);
+});
+
+test('a file whose name is not its start is refused, and one from the future is not named for good', (t) => {
+  const { add, publish } = standIns(t);
+  add(night(good, hoursAgo(9)), '2099-01-01T21-00-00-000Z.json');
+  add(night(good, hoursAgo(9)), '2026-01-01T21-00-00-000Z.json');
+  const { changes, files, stderr } = publish();
+  assert.deepEqual(files, ['']);
+  assert.match(stderr, /Not published: 2099/);
+  assert.match(changes, /results 2026-01-01T21-00-00-000Z\.json could not be fetched/);
+  assert.doesNotMatch(changes, /2099/);
+});
+
+test('what a tool wrote stays in its quotes, in the issue and on the page', (t) => {
+  const { add, publish, page } = standIns(t);
+  const text = 'failed\r\r@somebody [x](https://evil.example)';
+  add(night([...measured(latest), ...without(dev, missing('not installed', text))], hoursAgo(9)));
+  assert.doesNotMatch(publish().changes, /somebody|evil/);
+  assert.doesNotMatch(page(), /somebody|evil/);
+});
+
+test('results that cannot be pushed are a problem', (t) => {
+  const { add, publish, remote } = standIns(t);
+  add(night(good, hoursAgo(9)));
+  const hook = join(remote, 'hooks/pre-receive');
+  mkdirSync(join(remote, 'hooks'), { recursive: true });
+  writeFileSync(hook, '#!/bin/sh\nexit 1\n');
+  chmodSync(hook, 0o755);
+  const { status, changes } = publish();
+  assert.equal(status, 1);
+  assert.match(changes, /POST .*could not be published/);
+});

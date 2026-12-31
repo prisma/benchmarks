@@ -14,6 +14,7 @@ import {
   missingAfter,
   missingForKind,
   requireFewFailed,
+  waitUntilIdle,
   withoutWrongFigures,
 } from './steps.ts';
 import { bottleneckOf, tablesOf } from './tables.ts';
@@ -49,6 +50,7 @@ const run: Omit<Run, 'format'> = {
   benchmarkCommit: 'abc',
   machine: { processor: 'x', cores: 4, memoryGb: 12, system: 'Linux' },
   databaseSettings: {},
+  databaseContainer: { engine: 'docker 1', network: 'bridge' },
   clientOrder: [client.name],
   packages: {},
   measurements,
@@ -132,7 +134,7 @@ test('the course of the CPU time counts the answers between two readings', () =>
 
 test('the limit is the app, then the database, then the connections, and otherwise not known', () => {
   const machine = (server: number, database: number, timesAllInUse: number) => ({
-    ...{ busyCores: { server, database, loadGenerator: 0.1 }, stolenCores: 0 },
+    ...{ busyCores: { server, database, loadGenerator: 0.1, onLoadCore: 0.1 }, stolenCores: 0 },
     ...{ measuredRoundTripMs: [1, 1] as [number, number] },
     connections: {
       timesAsked: 100,
@@ -179,4 +181,16 @@ test('up to 1% of failed requests are stored beside the figures, and more are a 
 
 test('a tool that could not be measured has the conditions of one that was, so that its failure is found', () => {
   for (const { conditions } of measurements) assert.equal(conditions.database, 'PostgreSQL 1.0');
+});
+
+test('the next step waits until the server has done its old work, but not for ever', async () => {
+  const busy = { inUse: 10, waiting: 3 };
+  const idle = { inUse: 0, waiting: 0 };
+  const states = [busy, busy, idle, busy, idle, idle, idle, idle, idle, busy];
+  let asked = 0;
+  const ask = async () => ({ status: 200, body: states[asked++] });
+  assert.equal(await waitUntilIdle({ ask }, { everyMs: 0 }), true);
+  assert.equal(asked, 9);
+  const always = { ask: async () => ({ status: 200, body: busy }) };
+  assert.equal(await waitUntilIdle(always, { seconds: 0.05, everyMs: 5 }), false);
 });

@@ -8,13 +8,21 @@ import { answersOf, problemsOf, requireNoneUnexpected } from './answers.ts';
 import {
   type Client,
   prepareClients,
+  readPreparedClients,
   type ShopServer,
   startShop,
   withMemoryLimit,
 } from './clients.ts';
 import { GROWN, ordersIn, POSTGRES_SETTINGS, prepareMeasuredDatabase, YOUNG } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
-import { type Measurement, readRun, writeRun } from './results.ts';
+import {
+  FULL_WARM_UP_SECONDS,
+  type Measurement,
+  type Missing,
+  readRun,
+  toolNameOf,
+  writeRun,
+} from './results.ts';
 import {
   measurementsWithoutFigures,
   measureSteps,
@@ -29,7 +37,12 @@ import { isRunning } from './usage.ts';
 /** Seconds for each step, and the size of the shop. */
 const PLANS = {
   full: {
-    ...{ warmUpSeconds: 240, maximumSeconds: 12, trafficSeconds: 60, aloneSeconds: 30 },
+    ...{
+      warmUpSeconds: FULL_WARM_UP_SECONDS,
+      maximumSeconds: 12,
+      trafficSeconds: 60,
+      aloneSeconds: 30,
+    },
     // `pg` would use up about 52,000 carts and 68,000 open orders in a full run, calculated from a short one.
     size: { ...GROWN, openCarts: 200_000, cartsToCheckOut: 150_000, openOrders: 150_000 },
   },
@@ -47,11 +60,32 @@ async function requireMemoryLimit(): Promise<void> {
   });
 }
 
+/**
+ * In a night, the tools are installed before the internet is cut off, and must not reach it afterwards. This
+ * tries to connect as a server would, because the internet is cut off separately for them and for this process.
+ */
+async function requireNoInternet(): Promise<void> {
+  const connect = `const socket = require('node:net').connect(443, '1.1.1.1');
+    socket.on('connect', () => { console.log('reached'); process.exit(); });
+    socket.on('error', () => process.exit());
+    setTimeout(() => process.exit(), 3000);`;
+  const command = [...withMemoryLimit(SERVER_MEMORY_GB), process.execPath, '-e', connect];
+  if ((await runProgram(command, root)) !== '') {
+    throw new Error(
+      'Nothing was measured, because the servers can reach the internet, at 1.1.1.1. With --offline they must not. On the machine of the nights, the service shop-offline cuts it off.',
+    );
+  }
+}
+
 await main(async () => {
   requireNode();
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { short: { type: 'boolean', default: false } },
+    options: {
+      short: { type: 'boolean', default: false },
+      // Measures what nights/prepare.ts installed, and only without internet.
+      offline: { type: 'boolean', default: false },
+    },
   });
   const plan = values.short ? PLANS.short : PLANS.full;
   const [serverCore, databaseCore, secondDatabaseCore, loadCore] = allowedCores;
@@ -67,19 +101,22 @@ await main(async () => {
   }
   await requireOnlyRun();
   await requireMemoryLimit();
+  if (values.offline) await requireNoInternet();
   // This process sends the load generator its requests, so it stays away from the other cores.
   const [pin, pinArgs] = onCores([loadCore], []);
   await runProgram([pin, '--all-tasks', '--pid', ...pinArgs.slice(1), String(process.pid)], root);
 
   const generator = await prepareLoadGenerator();
-  const clients = await prepareClients(positionals.length > 0 ? positionals : ['latest']);
+  const clients = values.offline
+    ? readPreparedClients()
+    : await prepareClients(positionals.length > 0 ? positionals : ['latest']);
   const [reference] = clients;
   if (reference === undefined) throw new Error('There is nothing to measure.');
   console.error(
     `Filling the shop with ${plan.size.customers} customers and ${ordersIn(plan.size)} orders`,
   );
   const database = await prepareMeasuredDatabase(plan.size, [databaseCore, secondDatabaseCore]);
-  const { withFreshDatabase, network } = database;
+  const { withFreshDatabase, network, container } = database;
   network.setRoundTrip(1);
 
   const start = new Date().toISOString();
@@ -97,10 +134,9 @@ await main(async () => {
       system: `Linux ${release()}`,
     },
     databaseSettings: POSTGRES_SETTINGS,
+    databaseContainer: container,
     clientOrder: order.map(({ name }) => name),
-    packages: Object.fromEntries(
-      clients.map(({ tool }) => [`${tool.name} ${tool.version}`, tool.packages]),
-    ),
+    packages: Object.fromEntries(clients.map(({ tool }) => [toolNameOf(tool), tool.packages])),
   };
 
   const serve = (client: Client, url: string) =>
@@ -136,10 +172,13 @@ await main(async () => {
     console.error(`${i + 1} of ${order.length}: ${client.name}, about ${minutes} min`);
     let shop: ShopServer | undefined;
     try {
+      if (client.installError) throw new Error('It is not installed.');
       shop = await withFreshDatabase(({ url }) => serve(client, url));
       measurements.push(...(await measure(client, shop)));
     } catch (error) {
-      const missing = missingAfter(error);
+      const missing: Missing = client.installError
+        ? { reason: 'not installed', details: client.installError }
+        : missingAfter(error);
       console.error(`  ${missing.details}`);
       measurements.push(...measurementsWithoutFigures(client, plan, database.version, missing));
     } finally {
@@ -153,7 +192,7 @@ await main(async () => {
   const withFigures = new Set(
     measurements
       .filter(({ figures }) => figures)
-      .map(({ tool, conditions }) => `${tool.name} ${tool.version} ${conditions.runtime}`),
+      .map(({ tool, conditions }) => `${toolNameOf(tool)} ${conditions.runtime}`),
   );
   const refused = measurements.filter(
     ({ missing }) => missing?.reason === 'wrong answers' || missing?.reason === 'the test failed',

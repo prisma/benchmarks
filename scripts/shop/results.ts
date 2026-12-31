@@ -7,6 +7,9 @@ import type { Load } from './traffic.ts';
 /** The version of the file's format. Raise it when `readRun` can no longer read older files. */
 const FORMAT = 1;
 
+/** How long the warm-up of a full run takes. A shorter one shows that a run was made with `--short`. */
+export const FULL_WARM_UP_SECONDS = 240;
+
 /** The cores that PostgreSQL has to itself. */
 export const DATABASE_CORES = 2;
 
@@ -24,12 +27,21 @@ export interface Run {
     readonly system: string;
   };
   readonly databaseSettings: Readonly<Record<string, string>>;
+  /**
+   * What PostgreSQL ran in, such as `podman 4.9.3` and `slirp4netns`. Some networks slow the connections
+   * down, so runs with different ones don't belong into one median.
+   */
+  readonly databaseContainer: { readonly engine: string; readonly network: string };
   /** The names of tools and runtimes, in the random order in which they were measured. */
   readonly clientOrder: string[];
   /** All packages of each tool, by its name and version. */
   readonly packages: Record<string, string[]>;
   readonly measurements: Measurement[];
 }
+
+/** Two builds may have the same version, or none that is known, so the name says which build it was. */
+export const toolNameOf = ({ name, version, build }: Measurement['tool']): string =>
+  `${name} ${version}${build !== undefined && build !== version ? ` (${build})` : ''}`;
 
 export type Step =
   | 'warm-up'
@@ -94,7 +106,9 @@ export interface Missing {
     | 'wrong answers'
     | 'the tool failed'
     | 'the test failed'
-    | 'not measured';
+    | 'not measured'
+    /** The build could not be installed. The cause may be the tool, the registry or us. */
+    | 'not installed';
   readonly details: string;
   readonly failedRequests?: FailedRequests;
 }
@@ -131,6 +145,11 @@ export interface Figures {
       readonly server: number;
       readonly database: number;
       readonly loadGenerator: number;
+      /**
+       * All that ran on the core of the load generator. Podman's proxy, through which the connections to
+       * PostgreSQL go, may be there, too, and slow a tool down if this is near 1.
+       */
+      readonly onLoadCore: number;
     };
     /**
      * How many cores on average the host of a virtual machine took away while it had work for them. It may

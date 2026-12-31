@@ -7,10 +7,11 @@ import {
   type Measurement,
   type Missing,
   type Run,
+  toolNameOf,
 } from './results.ts';
 
 const toolOf = ({ tool, conditions }: Measurement) =>
-  `${tool.name} (${tool.version}), ${conditions.runtime.split(' ')[0]}`;
+  `${toolNameOf(tool)}, ${conditions.runtime.split(' ')[0]}`;
 
 function loadLabel({ load, conditions, step }: Measurement): string {
   if ('shareOfMaximum' in load) return `${load.shareOfMaximum * 100}% of its maximum`;
@@ -54,6 +55,7 @@ const NO_FIGURES: Record<Missing['reason'], string> = {
   'the tool failed': 'the tool failed',
   'the test failed': 'the benchmark itself failed',
   'not measured': 'not measured',
+  'not installed': 'not installed',
 };
 
 /** In Markdown. The first cell of each row names it. */
@@ -81,7 +83,12 @@ function table(
   const cells = [...rows].map(([name, each]) => [
     name,
     ...tools.map((tool) => {
-      const found = each.find((one) => toolOf(one) === tool);
+      const [found, another] = each.filter((one) => toolOf(one) === tool);
+      if (another) {
+        throw new Error(
+          `"${name}" was measured twice with ${tool}, for example in two shops, and this table can't show the difference.`,
+        );
+      }
       if (found?.figures)
         return `${show(found.figures, found.seconds) ?? ''}${failedNote(found.figures)}${lateNote(found.figures)}`;
       return found?.missing ? NO_FIGURES[found.missing.reason] : '';
