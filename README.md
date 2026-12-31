@@ -188,7 +188,7 @@ The command starts one web server after the other, for every tool on both runtim
 
 All but the first two also look up the session, in a query of its own. At the end, the command shows how many statements each request sends to PostgreSQL. If a product is already in the cart, Prisma 8 sends one more than for a new one, because its `upsert()` can't add to the quantity, so the shop needs two calls.
 
-- **`shop/schema.sql`** makes 58 tables. The requests use 11 of them. The others are there because an app has many more tables than one request needs, and an ORM loads the description of all. All tools use the same tables, so whoever changes one also changes `prisma7/schema.prisma` and `prisma8/contract.prisma`. The check compares the three with `prisma db verify`.
+- **`shop/schema.sql`** makes 58 tables. The requests use 11 of them. The others are there because an app has many more tables than one request needs, and an ORM loads the description of all. All tools use the same tables, so whoever changes one also changes `prisma7/schema.prisma` and `prisma8/contract.prisma`. The check compares the three with `prisma db verify`. `scripts/shop/descriptions.ts` names the few differences that it lets pass, such as an index that Prisma 7 can only describe with a preview feature.
 - **The indexes** are those that a new app has: one on each foreign key, which Prisma 8 creates by itself, and one for each filter that would otherwise read a whole table.
 - **`shop/seed.sql`** fills them, for a young or a grown shop. Some customers order more than others: one in ten has no orders, and one in ten 3.5 times the average. The grown shop also has 50 customers with 1,000 orders each and a category of 2,000 products. No request of the traffic asks for those.
 
@@ -204,7 +204,7 @@ All but the first two also look up the session, in a query of its own. At the en
 ### Measure it
 
 ```bash
-pnpm shop:measure            # about 17 minutes for each tool on each runtime, so 1 3/4 hours in all
+pnpm shop:measure            # by calculation, 17 minutes for each tool on each runtime, so 1 3/4 hours in all
 pnpm shop:measure --short    # the young shop and short steps: to try it out, and not for its numbers
 pnpm shop:show <file>        # the tables of an earlier run
 ```

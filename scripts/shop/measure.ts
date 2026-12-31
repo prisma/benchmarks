@@ -30,7 +30,7 @@ import { isRunning } from './usage.ts';
 const PLANS = {
   full: {
     ...{ warmUpSeconds: 240, maximumSeconds: 12, trafficSeconds: 60, aloneSeconds: 30 },
-    // More than `pg` uses up in a full run.
+    // About three times as many as `pg` would use up in a full run, calculated from a short one.
     size: { ...GROWN, openCarts: 200_000, carts: 150_000, openOrders: 150_000 },
   },
   short: {

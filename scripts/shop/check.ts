@@ -22,7 +22,7 @@ await main(async () => {
       );
     }
   }
-  console.log('shop/schema.sql and the descriptions for Prisma 7 and Prisma 8 say the same.');
+  console.log('The descriptions for Prisma 7 and Prisma 8 match shop/schema.sql.');
 
   let expected: Answers | undefined;
   const queries = new Map<string, Record<string, number>>();
