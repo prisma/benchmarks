@@ -1,62 +1,43 @@
-*Draft of the text of the front page. The figures are examples from first trials under different conditions, and no results of the nightly tests.*
+*Draft of the text of the front page. The figures come from different first trials, and from none of the nightly tests.*
 
 # Welcome to Prisma Performance
 
-See how fast an app runs on Prisma ORM, and how to write one that stays fast.
+This site shows you how Prisma ORM performs, and what to expect from it in your own app. To find out, we built an online shop and measure it.
 
-*Measured every night by the team that makes Prisma. Updated 31 December 2026.*
+## The shop does what most apps do
 
-## [Chart] Maximum requests per second
+People search for products, fill their carts and check out. Staff look up customers and pack orders. Behind it is a PostgreSQL database.
 
-*Bars: handwritten SQL 2,660 · Prisma 7 1,410 · Prisma 8 780*
+*[What people do, and what the code does]* · About the test app
 
-An online shop on one CPU core. More is better. **Prisma 8 under load →**
+## This is how fast it runs on Prisma 8
 
-## [Chart] Response time as traffic grows
+On a quiet server, responses take 3 ms. On a busy one, the shop handles 780 requests per second on one CPU core. With handwritten SQL and no ORM, it handles 2,660.
 
-*Lines from 10 to 400 requests per second: handwritten SQL, Prisma 7, Prisma 8*
+*[Chart]* · All benchmarks
 
-The two versions of Prisma are close until the server gets busy. **Compare every query →**
+## How you write a query can make it 30 times faster
 
-## [Chart] One query or 51
+This loads 50 customers with their latest orders. In a loop, that takes 51 queries. In one call, it takes one.
 
-*Bars: one call 5 ms · a loop 145 ms*
+*[Slow and fast code: 146 ms, 5 ms]* · All best practices · Find the cause by symptom
 
-The same list of 50 customers with their latest orders, written in two ways. **Avoid N+1 queries →**
+## Upgrading from Prisma 7 makes some queries faster and others slower
 
-## Explore
+*[Four queries on both versions]* · Everything that changes
 
-### Benchmarks
-How fast common queries are on Prisma 8.
-- Under load
-- Memory use
-- Slow in Prisma itself
+## We are working on making Prisma 8 faster
 
-### Best practices
-Slow code, fast code, and the time of both.
-- Find out why your app is slow
-- N+1 queries
-- Missing indexes
+Prisma 8.0.1 needs more CPU time than Prisma 7. A build that isn't released yet needed about as much.
 
-### Upgrading from Prisma 7
-What gets faster, and what gets slower.
-- Every query on both versions
-- New in Prisma 8
-- No longer in Prisma 8
+*[Chart]* · Progress by release
 
-### Progress
-Whether Prisma gets faster with each release.
-- Release by release
-- The next release
+## You can check all of this
 
-### How we measure
-Check our results, or run the tests yourself.
-- The test app
-- What the results mean for your app
-- Why other benchmarks disagree
+Run the tests yourself, or find out why another benchmark says something else.
+
+Run it yourself · Why benchmarks disagree
 
 ---
-
-*Prisma 8.0.1 and 7.10.1 · PostgreSQL 18 · Node.js 24 · Bun. Other databases and ORMs aren't measured.*
 
 All results · Markdown · JSON

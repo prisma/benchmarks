@@ -67,16 +67,24 @@ The numbers in brackets are the [questions](questions.md) that a page answers. E
 
 *Rejected:* an introduction that explains the test before the first chart. It was clear, and an essay.
 
-## 3. The front page
+## 3. The front page tells one story
 
-From top to bottom:
+The site shows how Prisma ORM performs, and what to expect from it in an app of one's own. It does so by one example, an online shop that we build and measure. Each step follows from the one before, shows one picture or table, and leads to a section:
 
-1. **What the site is,** in one sentence, who makes it, and when it was updated.
-2. **Three charts:** the maximum throughput and the response time at rising load, for Prisma 8, Prisma 7 and the raw driver, `pg`, and one common mistake beside the better way. So both halves of the site's purpose are visible at once. Each leads to the page that explains it.
-3. **Five cards.** Each has a name, a line on what one finds there, and two or three entries. The entries are links.
-4. **A line for the rest:** versions and databases, all results, Markdown, JSON.
+| | What it says | Leads to |
+| --- | --- | --- |
+| 1 | The shop does what most apps do | the test app |
+| 2 | This is how fast it runs on Prisma 8 | Benchmarks |
+| 3 | How you write a query can make it many times faster: the slow and the fast code, side by side | Best practices, and the causes by symptom |
+| 4 | Upgrading from Prisma 7 makes some queries faster and others slower | Upgrading |
+| 5 | We are working on making Prisma 8 faster | Progress |
+| 6 | You can check all of this | How we measure |
 
-"If your app is slow" is the first entry on the card of Best practices, because these people are in the greatest hurry.
+**The headings alone tell the story,** to somebody who only scans. Where a heading states a result, it follows from the newest figures, and changes with them.
+
+**The story goes on in the sections.** Each opens with a sentence that takes it up, such as "The same shop can be fast or slow, depending on how its queries are written", and ends with a link to the next.
+
+*Rejected:* a front page of questions, one block for each. It answered them, but nothing connected the blocks.
 
 ## 4. The sections
 
