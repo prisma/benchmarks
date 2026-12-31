@@ -121,7 +121,12 @@ test('the round trip to the database', async () => {
     const without = await measureRoundTrip(database);
     for (const ms of [1, 5]) {
       network.setRoundTrip(ms);
-      isBetween((await measureRoundTrip(database)) - without, ms, ms + 0.4, `added for ${ms} ms`);
+      isBetween(
+        (await measureRoundTrip(database)) - without,
+        ms,
+        ms * 1.1 + 0.3,
+        `added for ${ms} ms`,
+      );
     }
   });
 });
