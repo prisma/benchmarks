@@ -39,11 +39,14 @@ done
 loginctl enable-linger "$user"
 
 # Whoever may log in as root may fetch the results as this user, so that nobody follows this user's links as
-# root. For the same reason, the keys aren't in their home folder.
-install -m 644 /root/.ssh/authorized_keys "/etc/ssh/authorized_keys_$user"
-printf 'Match User %s\n  AuthorizedKeysFile /etc/ssh/authorized_keys_%s\n' "$user" "$user" > /etc/ssh/sshd_config.d/shop-nights.conf
-sshd -t
-systemctl reload ssh
+# root. For the same reason, the keys aren't in their home folder. They allow commands, and no forwarding.
+sed -E 's/^(ssh-|ecdsa-|sk-)/restrict \1/' /root/.ssh/authorized_keys > "/etc/ssh/authorized_keys_$user"
+chmod 644 "/etc/ssh/authorized_keys_$user"
+ssh_settings=/etc/ssh/sshd_config.d/shop-nights.conf
+printf 'Match User %s\n  AuthorizedKeysFile /etc/ssh/authorized_keys_%s\n' "$user" "$user" > "$ssh_settings"
+# A mistake here could lock everybody out.
+sshd -t || { rm "$ssh_settings"; echo "sshd refuses $ssh_settings, so it was removed again" >&2; exit 1; }
+systemctl try-reload-or-restart ssh
 
 runuser -u "$user" -- env HOME="$home" bash -c "
   set -e
