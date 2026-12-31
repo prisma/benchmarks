@@ -1,9 +1,53 @@
 import pg from 'pg';
-import { type Calls, CheckoutRefused, databaseUrl } from '../server.ts';
+import { CATEGORY_PAGE, type Calls, CheckoutRefused, databaseUrl } from '../server.ts';
 
 const pool = new pg.Pool({ connectionString: databaseUrl, max: 10 });
 // Without a listener, an idle connection that breaks would end the process. The pool opens a new one.
 pool.on('error', (error) => console.error(error.message));
+
+const PRODUCT = `
+  select *,
+    (select coalesce(json_agg(p order by position), '[]') from "Picture" p where "productId" = $1) pictures,
+    (select coalesce(json_agg(r), '[]') from (
+      select * from "Review" where "productId" = $1 order by id desc limit 5
+    ) r) reviews
+  from "Product" where id = $1`;
+
+const CATEGORY = `
+  with member as materialized (
+    select "productId" id from "ProductCategory" where "categoryId" = $1
+  ), page as (
+    select id, name, "priceCents", rating, "reviewCount", (
+      select coalesce(json_agg(json_build_object('url', url, 'alt', alt)), '[]')
+      from "Picture" where "productId" = "Product".id and position = 1
+    ) pictures
+    from (select id from member order by id desc limit $2 offset $3) m join "Product" using (id)
+  )
+  select (select count(*)::int from member) total,
+    (select coalesce(json_agg(page order by id desc), '[]') from page) products`;
+
+const ADD_TO_CART = `
+  insert into "CartItem" ("cartId", "productId", quantity)
+  select $1, id, 1 from "Product" where id = $2
+  on conflict ("cartId", "productId") do update set quantity = "CartItem".quantity + 1`;
+
+const CART = `
+  select i.*, json_build_object('name', p.name, 'priceCents', p."priceCents") product
+  from "CartItem" i join "Product" p on p.id = i."productId"
+  where i."cartId" = $1 order by p.id`;
+
+const MY_ORDERS = `
+  select (select count(*)::int from "Order" where "customerId" = $1) total,
+    o.*, items.items
+  from (select * from "Order" where "customerId" = $1 order by id desc limit 10) o
+  cross join lateral (
+    select coalesce(json_agg(json_build_object(
+      'productId', i."productId", 'quantity', i.quantity, 'priceCents', i."priceCents",
+      'product', json_build_object('name', p.name)
+    ) order by i.id), '[]') items
+    from "OrderItem" i join "Product" p on p.id = i."productId" where i."orderId" = o.id
+  ) items
+  order by o.id desc`;
 
 const CUSTOMER_LIST = `
   select c.*, latest.orders
@@ -38,14 +82,55 @@ const CHECKOUT = `
   )
   select * from placed`;
 
+const SPENDING = `
+  select c.*, json_build_object('count', count, 'cents', cents) orders
+  from (select * from "Customer" where id > $1 order by id limit 50) c
+  cross join lateral (
+    select count(*), coalesce(sum("totalCents"), 0) cents from "Order" where "customerId" = c.id
+  ) total
+  order by c.id`;
+
+// Someone who packs skips the order that a colleague is taking, and doesn't wait for it.
+const NEXT_TO_PACK = `
+  update "Order" set status = 'packing'
+  where id = (
+    select id from "Order" where status = 'open' order by id limit 1 for update skip locked
+  )
+  returning *`;
+
+const ALL_ORDERS = `
+  select o.*, json_build_object('name', c.name, 'email', c.email) customer
+  from (
+    select * from "Order" where $1::int is null or id < $1 order by id desc limit 20
+  ) o join "Customer" c on c.id = o."customerId"
+  order by o.id desc`;
+
 export const calls: Calls = {
   async product(id) {
-    const { rows } = await pool.query('select * from "Product" where id = $1', [id]);
-    return rows[0] ?? null;
+    const { rows } = await pool.query(PRODUCT, [id]);
+    const [product] = rows;
+    if (product === undefined) return null;
+    for (const review of product.reviews) review.createdAt = new Date(review.createdAt);
+    return product;
+  },
+  async category(id, page) {
+    const { rows } = await pool.query(CATEGORY, [id, CATEGORY_PAGE, (page - 1) * CATEGORY_PAGE]);
+    return rows[0];
   },
   async session(token) {
     const { rows } = await pool.query('select * from "Session" where token = $1', [token]);
     return rows[0] ?? null;
+  },
+  async addToCart(cartId, productId) {
+    const { rowCount } = await pool.query(ADD_TO_CART, [cartId, productId]);
+    if (rowCount === 0) return null;
+    const { rows } = await pool.query(CART, [cartId]);
+    return rows;
+  },
+  async myOrders(customerId) {
+    const { rows } = await pool.query(MY_ORDERS, [customerId]);
+    const orders = rows.map(({ total: _, ...order }) => order);
+    return { orders, total: rows[0]?.total ?? 0 };
   },
   async customerList(after) {
     const { rows } = await pool.query(CUSTOMER_LIST, [after]);
@@ -58,5 +143,23 @@ export const calls: Calls = {
     const { rows } = await pool.query(CHECKOUT, [cartId, customerId]);
     if (rows.length === 0) throw new CheckoutRefused();
     return rows[0];
+  },
+  async spending(after) {
+    const { rows } = await pool.query(SPENDING, [after]);
+    return rows;
+  },
+  async nextToPack() {
+    const { rows } = await pool.query(NEXT_TO_PACK);
+    return rows[0] ?? null;
+  },
+  async allOrders(before) {
+    const { rows } = await pool.query(ALL_ORDERS, [before]);
+    return rows;
+  },
+  async orderByTracking(trackingNumber) {
+    const { rows } = await pool.query('select * from "Order" where "trackingNumber" = $1', [
+      trackingNumber,
+    ]);
+    return rows[0] ?? null;
   },
 };

@@ -4,7 +4,7 @@ import { shuffled } from '../tools.ts';
 import type { Problem } from './answers.ts';
 import { type Client, REQUEST_LIMIT_SECONDS, type ShopServer, ToolFailed } from './clients.ts';
 import { countsOf } from './counts.ts';
-import type { FreshDatabase, MeasuredDatabase } from './database.ts';
+import type { FreshDatabase, MeasuredDatabase, Size } from './database.ts';
 import { type Sent, send } from './load.ts';
 import { measureRoundTrip } from './network.ts';
 import { DELAYED_BY_MS, pausesOf } from './pauses.ts';
@@ -52,8 +52,7 @@ export function failedOf(
 
 /** The size of the shop, and how many seconds the steps take. */
 export interface Plan {
-  readonly customers: number;
-  readonly carts: number;
+  readonly size: Size;
   readonly warmUp: number;
   readonly maximum: number;
   readonly traffic: number;
@@ -71,7 +70,7 @@ interface PlannedStep {
 
 /** The steps through which each server runs, in this order. */
 export function stepsOf(plan: Plan): PlannedStep[] {
-  const whole = { requests: REQUESTS, roundTripMs: 1 };
+  const whole = { requests: REQUESTS.filter(({ share }) => share > 0), roundTripMs: 1 };
   const alone = () =>
     shuffled(REQUESTS).map((request) => ({ requests: [request], roundTripMs: 1 }));
   const maximum = { load: AS_MANY_AS_POSSIBLE, seconds: plan.maximum };
@@ -102,7 +101,7 @@ function describe(
   { step, requests, seconds, roundTripMs }: PlannedStep,
   load: Measurement['load'],
   { tool, runtime }: Client,
-  { customers }: Plan,
+  { size: { name: shop, customers, ordersEach, products, reviewsEach } }: Plan,
   database: string,
 ): [Description, ...Description[]] {
   const { name, version, build, commit, code } = tool;
@@ -110,7 +109,8 @@ function describe(
     way: { role: 'main', code } as const,
     tool: { name, version, ...(build && { build }), ...(commit && { commit }) },
     conditions: {
-      ...{ runtime, database, customers, orders: customers * 10, roundTripMs },
+      ...{ runtime, database, roundTripMs, indexes: 'those of the shop' as const },
+      shop: { name: shop, customers, ordersEach, products, reviewsEach },
       ...{ connections: CONNECTIONS, serverCores: 1, serverMemoryGb: SERVER_MEMORY_GB },
       requestLimitSeconds: REQUEST_LIMIT_SECONDS,
     },
@@ -171,12 +171,19 @@ export async function measureSteps(setting: Setting): Promise<Measurement[]> {
   const about = await databaseOf(fresh.database);
   const readServer = cpuReaderOf(shop.pid);
   const readDatabase = cpuReaderOf(database.pid);
+  const { size } = plan;
   let carts = 0;
+  let packed = 0;
   const stock = {
-    customers: plan.customers,
+    size,
     nextCart() {
-      if (carts === plan.carts) throw new Error(`All ${plan.carts} carts have been checked out.`);
+      if (carts === size.carts) throw new Error(`All ${size.carts} carts have been checked out.`);
       return ++carts;
+    },
+    packOrder() {
+      if (packed === size.openOrders)
+        throw new Error(`All ${size.openOrders} open orders have been packed.`);
+      packed++;
     },
   };
 
@@ -424,7 +431,9 @@ export function withoutProblems(
   for (const { question, reason, details } of [...failed, ...wrong]) {
     const found = REQUESTS.filter(({ answers }) => answers.test(question));
     // One that nobody can place may concern them all.
-    for (const { name } of [WHOLE_TRAFFIC, ...(found.length > 0 ? found : REQUESTS)]) {
+    const concerned = found.length > 0 ? found : REQUESTS;
+    const whole = concerned.some(({ share }) => share > 0) ? [WHOLE_TRAFFIC] : [];
+    for (const { name } of [...whole, ...concerned]) {
       if (!missing.has(name)) missing.set(name, { reason, details });
     }
   }

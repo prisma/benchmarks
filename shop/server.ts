@@ -3,14 +3,36 @@ import { poolState } from './pool.ts';
 
 export const databaseUrl = process.env['SHOP_DATABASE_URL'] ?? '';
 
+export const CATEGORY_PAGE = 20;
+
 /** What each tool has to do. The answers of all tools have the same fields. */
 export interface Calls {
+  /** A product with its pictures and the latest 5 reviews. */
   product(id: number): PromiseLike<object | null>;
-  session(token: string): PromiseLike<{ customerId: number; expiresAt: Date } | null>;
-  /** 50 customers after an id, each with the latest 3 orders. */
-  customerList(after: number): PromiseLike<object[]>;
+  /** A page of a category's products, the newest first, each with its main picture, and how many there are. */
+  category(id: number, page: number): Promise<{ products: object[]; total: number }>;
+  session(token: string): PromiseLike<Session | null>;
+  /** Puts one more of a product into a cart, and returns what is in the cart, or null if there is no such product. */
+  addToCart(cartId: number, productId: number): Promise<object[] | null>;
+  /** The latest 10 orders of a customer with their items and products, and how many there are. */
+  myOrders(customerId: number): Promise<{ orders: object[]; total: number }>;
   /** Turns a customer's cart into an order, and returns the order. Throws `CheckoutRefused`. */
   checkout(customerId: number, cartId: number): PromiseLike<object>;
+  /** 50 customers after an id, each with the latest 3 orders. */
+  customerList(after: number): PromiseLike<object[]>;
+  /** 50 customers after an id, each with how many orders they placed, and what they spent. */
+  spending(after: number): PromiseLike<object[]>;
+  /** Marks the oldest open order that nobody else is taking as being packed, and returns it. */
+  nextToPack(): PromiseLike<object | null>;
+  /** The latest 20 orders, or those before an order, each with its customer. */
+  allOrders(before?: number): PromiseLike<object[]>;
+  orderByTracking(trackingNumber: string): PromiseLike<object | null>;
+}
+
+interface Session {
+  customerId: number;
+  cartId: number;
+  expiresAt: Date;
 }
 
 /** The customer has no such cart, or it is empty, or it has changed since the checkout read it. */
@@ -38,34 +60,53 @@ interface ShopRequest {
   readonly authorization: string | null | undefined;
 }
 
-async function customerIdOf(calls: Calls, { authorization }: ShopRequest) {
+async function sessionOf(calls: Calls, { authorization }: ShopRequest) {
   const token = authorization?.replace('Bearer ', '');
   const session = token ? await calls.session(token) : null;
-  return session !== null && session.expiresAt > new Date() ? session.customerId : undefined;
+  return session !== null && session.expiresAt > new Date() ? session : undefined;
 }
 
 type Answer = readonly [status: number, body: unknown];
 
+const found = (body: object | null): Answer => (body === null ? [404, 'Not found'] : [200, body]);
+
 async function route(calls: Calls, request: ShopRequest): Promise<Answer> {
   const { pathname, searchParams } = new URL(request.url ?? '/', 'http://localhost');
-  const [, kind, id] = pathname.split('/');
+  const [, kind, id = ''] = pathname.split('/');
+  const numberOf = (name: string) => Number(searchParams.get(name) ?? undefined);
   const page = `${request.method} ${kind}`;
 
-  if (page === 'GET products') {
-    const product = await calls.product(Number(id));
-    return product === null ? [404, 'No such product'] : [200, product];
-  }
-
+  if (page === 'GET products') return found(await calls.product(Number(id)));
+  if (page === 'GET categories') return [200, await calls.category(Number(id), numberOf('page'))];
   if (page === 'GET pool') return [200, poolState()];
 
-  const customerId = await customerIdOf(calls, request);
-  if (customerId === undefined) return [401, 'Not logged in'];
+  const session = await sessionOf(calls, request);
+  if (session === undefined) return [401, 'Not logged in'];
+  const { customerId, cartId } = session;
 
-  if (page === 'GET customers') {
-    return [200, await calls.customerList(Number(searchParams.get('after')))];
+  switch (page) {
+    case 'POST cart':
+      return found(await calls.addToCart(cartId, Number(id)));
+    case 'GET orders':
+      return [200, await calls.myOrders(customerId)];
+    case 'POST checkout':
+      return [201, await calls.checkout(customerId, Number(id))];
+    case 'GET customers':
+      return [200, await calls.customerList(numberOf('after'))];
+    case 'GET spending':
+      return [200, await calls.spending(numberOf('after'))];
+    case 'POST packing':
+      return found(await calls.nextToPack());
+    case 'GET all-orders':
+      return [
+        200,
+        await calls.allOrders(searchParams.has('before') ? numberOf('before') : undefined),
+      ];
+    case 'GET tracking':
+      return found(await calls.orderByTracking(id));
+    default:
+      return [404, 'Not found'];
   }
-  if (page === 'POST checkout') return [201, await calls.checkout(customerId, Number(id))];
-  return [404, 'No such page'];
 }
 
 async function answer(calls: Calls, request: ShopRequest): Promise<Answer> {
@@ -115,8 +156,11 @@ function serveOnBun(calls: Calls, bun: Bun): void {
 
 /**
  * Serves the shop on a free port, which it prints, with the web server that each runtime has:
- *   GET /products/<id>, GET /customers?after=<id> and POST /checkout/<cart id>.
- * All but the first need a session, as `authorization: Bearer <token>`.
+ *   GET /products/<id>, GET /categories/<id>?page=<from 1>,
+ *   POST /cart/<product id>, GET /orders, POST /checkout/<cart id>,
+ *   and for the staff GET /customers?after=<id>, GET /spending?after=<id>, POST /packing,
+ *   GET /all-orders?before=<id> and GET /tracking/<tracking number>.
+ * All but the first two need a session, as `authorization: Bearer <token>`. Who belongs to the staff isn't checked.
  * GET /pool isn't part of the shop: it tells the measurement how busy the connections are.
  */
 export function serve(calls: Calls): void {

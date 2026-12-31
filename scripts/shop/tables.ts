@@ -39,6 +39,12 @@ const lateOf = ({ sentLate }: Figures) =>
 const failedOf = ({ failed }: Figures) =>
   failed ? ` (${((100 * failed.requests) / failed.of).toFixed(2)}% failed)` : '';
 
+/** In Markdown. The first cell of each row names it. */
+export function tableOf(title: string, columns: string[], rows: string[][]): string {
+  const lines = [['', ...columns], ['---', ...columns.map(() => '---:')], ...rows];
+  return `${title}\n\n${lines.map((line) => `| ${line.join(' | ')} |`).join('\n')}`;
+}
+
 /** A row for each task and load, and a column for each tool on each runtime. */
 function table(
   title: string,
@@ -63,8 +69,7 @@ function table(
       return found?.missing?.reason ?? '';
     }),
   ]);
-  const lines = [['', ...tools], ['---', ...tools.map(() => '---:')], ...cells];
-  return `${title}\n\n${lines.map((line) => `| ${line.join(' | ')} |`).join('\n')}`;
+  return tableOf(title, tools, cells);
 }
 
 export function tablesOf(run: Run): string {

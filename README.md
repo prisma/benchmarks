@@ -162,7 +162,7 @@ To work on the benchmark itself, run `pnpm lint`, `pnpm test` and `pnpm typechec
 
 ## The shop: a second benchmark, being built
 
-The benchmark above measures the CPU time of single calls. We are building another one, which will show whether an app is fast enough on Prisma 8: an online shop under load, on `pg`, Prisma 7 and Prisma 8, each on Node and on Bun. So far, it has three requests, and nothing runs every night yet.
+The benchmark above measures the CPU time of single calls. We are building another one, which will show whether an app is fast enough on Prisma 8: an online shop under load, on `pg`, Prisma 7 and Prisma 8, each on Node and on Bun. So far, nothing runs every night yet.
 
 ### Check that all tools do the same work
 
@@ -171,30 +171,47 @@ pnpm shop:check              # with the last release of Prisma 8
 pnpm shop:check latest dev   # or with any builds that pnpm compare takes
 ```
 
-The command starts one web server after the other, for every tool on both runtimes. Each gets a fresh copy of the same database. Its answers, and the rows that it stored, have to equal those of `pg` on Node. Otherwise the command shows what differs, and fails. It takes less than a minute, and needs Docker or Podman. Node and Bun come with `pnpm install`, in the versions that `package.json` names. On Node, the servers use `node:http`, and on Bun `Bun.serve`. All else is the same code.
+The command starts one web server after the other, for every tool on both runtimes. Each gets a fresh copy of the same database. Its answers, and the rows that it stored, have to equal those of `pg` on Node. Otherwise the command shows what differs, and fails. It takes a few minutes, and needs Docker or Podman. Node and Bun come with `pnpm install`, in the versions that `package.json` names. On Node, the servers use `node:http`, and on Bun `Bun.serve`. All else is the same code.
 
-| Request | What it does |
-|---|---|
-| `GET /products/<id>` | reads a product |
-| `GET /customers?after=<id>` | checks the session, and reads 50 customers, each with the latest 3 orders |
-| `POST /checkout/<cart id>` | checks the session. Then, in one transaction, creates an order from a cart with 1 to 5 items, reduces the stock, and empties the cart |
+| Task | Request | What it does | Share of the traffic |
+|---|---|---|---:|
+| Product page | `GET /products/<id>` | reads a product with its pictures and the latest 5 reviews | 50% |
+| Category | `GET /categories/<id>?page=<n>` | reads 20 products of a category, each with its main picture, and how many there are | 30% |
+| Add to cart | `POST /cart/<product id>` | looks up the product, puts one more of it into the cart, and reads the cart | 6% |
+| My orders | `GET /orders` | reads a customer's latest 10 orders with their items and products, and how many there are | 6% |
+| Checkout | `POST /checkout/<cart id>` | in one transaction, creates an order from a cart with 1 to 5 items, reduces the stock, and empties the cart | 2% |
+| Customers with their latest orders | `GET /customers?after=<id>` | reads 50 customers, each with the latest 3 orders | 2% |
+| Customers with what they spent | `GET /spending?after=<id>` | reads 50 customers, each with the number of their orders and the sum | 2% |
+| Next order to pack | `POST /packing` | takes the oldest open order that nobody else is taking, and marks it | 2% |
+| All orders | `GET /all-orders?before=<id>` | reads 20 orders, each with its customer | measured alone |
+| Order by tracking number | `GET /tracking/<number>` | reads one order | measured alone |
 
-- **`shop/schema.sql` and `shop/seed.sql`** make the tables and fill them. All tools use the same tables, so whoever changes one also changes `prisma7/schema.prisma` and `prisma8/contract.prisma`. The number of customers sets the size: the check uses 5,000 with 50,000 orders, and 50,000 customers get 500,000 orders. The number of carts is set apart, because every checkout uses one up.
+All but the first two also look up the session, in a query of its own. At the end, the command shows how many statements each request sends to PostgreSQL.
+
+- **`shop/schema.sql`** makes 58 tables. The requests use 11 of them. The others are there because an app has many more tables than one request needs, and an ORM loads the description of all. All tools use the same tables, so whoever changes one also changes `prisma7/schema.prisma` and `prisma8/contract.prisma`. The check compares the three with `prisma db verify`.
+- **The indexes** are those that a new app has: one on each foreign key, which Prisma 8 creates by itself, and one for each filter that would otherwise read a whole table.
+- **`shop/seed.sql`** fills them, for a young or a grown shop. Some customers order more than others: one in ten has no orders, and one in ten 3.5 times the average. The grown shop also has 50 customers with 1,000 orders each and a category of 2,000 products. No request of the traffic asks for those.
+
+| | Customers | Orders | Products | Reviews of each product |
+|---|---:|---:|---:|---:|
+| Young shop | 5,000 | 50,000 (10 each on average) | 1,000 | 10 on average |
+| Grown shop | 10,050 | 550,000 (50 each on average, without the 50 customers) | 7,000 | 50 on average, none in the large category |
+
 - **`shop/<tool>/calls.ts`** has the database calls of a tool. To add a request, add its call to `Calls` in `shop/server.ts`, write it for each tool, give it a route there, and ask for it in `scripts/shop/answers.ts`.
 - **Write each call as a user of the tool would,** and as its documentation teaches. For `pg`, write good SQL by hand, in one statement where that works, because `pg` shows how fast the work can be without an ORM.
-- **`pnpm shop:test-check`** shows that the check works: it plants a wrong answer, a wrong stored row and a failure for each tool, and expects that they are found. Run it when you change the check.
+- **`pnpm shop:test-check`** shows that the check works: it plants a wrong answer to each request, a wrong stored row for each one that writes, and a failure, for each tool, and expects that they are found. Run it when you change the check.
 
 ### Measure it
 
 ```bash
-pnpm shop:measure            # about 11 minutes for each tool on each runtime, so over an hour in all
-pnpm shop:measure --short    # a tenth of the rows and short steps: to try it out, and not for its numbers
+pnpm shop:measure            # about 17 minutes for each tool on each runtime, so 1 3/4 hours in all
+pnpm shop:measure --short    # the young shop and short steps: to try it out, and not for its numbers
 pnpm shop:show <file>        # the tables of an earlier run
 ```
 
 It needs Linux with systemd and `tc`, four processor cores, and Docker or Podman. With Docker, it asks for administrator rights, to delay the network of PostgreSQL's container. With Podman without such rights, it needs none. It builds the program that sends the requests in a container, and so downloads the image of Go the first time.
 
-One server after the other, in random order, goes through these steps:
+One server after the other, in random order, goes through these steps, in the grown shop:
 
 | Step | What is sent | Seconds |
 |---|---|---:|
@@ -211,5 +228,5 @@ One server after the other, in random order, goes through these steps:
 - **A request fails** if it gets another answer than it should, or none within 10 seconds. If up to 1% of the requests of a step fail, their number stands beside the figures. Above that, the result of this step is that the tool failed. A step in which nothing was sent, because of what happened in an earlier one, is marked as not measured. An error of the measurement itself is marked as such, and says nothing about the tool.
 - **"Sent late"** beside a response time means that the program that sends the requests was over 5 ms late with 5% of them. Its delay is part of the response time then.
 - **The results** are in `.builds/shop-results`, one file for each run. `scripts/shop/results.ts` says what they hold. All response times are kept as counts for ranges of 1%, so that any percentile can be worked out later.
-- **The requests and their shares of the traffic** are in `scripts/shop/traffic.ts`, and nowhere else. The shares are provisional.
+- **The requests and their shares of the traffic** are in `scripts/shop/traffic.ts`, and nowhere else.
 - **`pnpm shop:test-measure`** shows that the numbers are true. It measures a server whose delay, stops and CPU time are known, and a known round trip. Run it when you change how something is measured.

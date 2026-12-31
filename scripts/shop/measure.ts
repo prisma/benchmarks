@@ -6,7 +6,7 @@ import { run as runProgram } from '../processes.ts';
 import { allowedCores, main, onCores, requireNode, requireOnlyRun, shuffled } from '../tools.ts';
 import { answersOf, problemsOf, requireExpected } from './answers.ts';
 import { type Client, inGroupOf, prepareClients, type ShopServer, startShop } from './clients.ts';
-import { MEASURED_SETTINGS, prepareMeasuredDatabase } from './database.ts';
+import { GROWN, MEASURED_SETTINGS, ordersIn, prepareMeasuredDatabase, YOUNG } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
 import { type Measurement, readRun, writeRun } from './results.ts';
 import {
@@ -23,12 +23,12 @@ import { isRunning } from './usage.ts';
 const PLANS = {
   full: {
     ...{ warmUp: 240, maximum: 12, traffic: 60, alone: 30 },
-    // More than twice as many carts as `pg` checked out in a full run on an AMD EPYC 9254.
-    ...{ customers: 50_000, carts: 500_000 },
+    // More than `pg` uses up in a full run.
+    size: { ...GROWN, carts: 250_000, openOrders: 150_000 },
   },
   short: {
     ...{ warmUp: 10, maximum: 2, traffic: 5, alone: 3 },
-    ...{ customers: 5_000, carts: 100_000 },
+    size: { ...YOUNG, carts: 50_000, openOrders: 25_000 },
   },
 };
 
@@ -64,8 +64,10 @@ await main(async () => {
   const clients = await prepareClients(positionals.length > 0 ? positionals : ['latest']);
   const [reference] = clients;
   if (reference === undefined) throw new Error('There is nothing to measure.');
-  console.error(`Filling the shop with ${plan.customers} customers and ${plan.carts} carts`);
-  const database = await prepareMeasuredDatabase(plan, [databaseCore, secondDatabaseCore]);
+  console.error(
+    `Filling the shop with ${plan.size.customers} customers and ${ordersIn(plan.size)} orders`,
+  );
+  const database = await prepareMeasuredDatabase(plan.size, [databaseCore, secondDatabaseCore]);
   const { withFreshDatabase, network } = database;
   network.setRoundTrip(1);
 

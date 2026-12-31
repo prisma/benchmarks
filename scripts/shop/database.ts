@@ -11,20 +11,48 @@ const sql = (file: string) => readFileSync(join(root, 'shop', file), 'utf8');
 export interface FreshDatabase {
   readonly url: string;
   readonly database: pg.Client;
-  readonly customers: number;
+  readonly size: Size;
 }
 
-interface Size {
+/** How much the shop holds. `each` is an average (see shop/seed.sql). */
+export interface Size {
+  readonly name: 'young' | 'grown';
   readonly customers: number;
+  readonly ordersEach: number;
+  readonly products: number;
+  readonly reviewsEach: number;
+  /** Customers with 1,000 orders each, whom no request of the traffic asks for. */
+  readonly longHistories: number;
+  /** What a run uses up: carts to check out, and orders to pack. */
   readonly carts: number;
+  readonly openOrders: number;
 }
+
+/** A shop soon after it opened, and one that has grown. */
+export const YOUNG = {
+  name: 'young',
+  ...{ customers: 5_000, ordersEach: 10, products: 1_000, reviewsEach: 10, longHistories: 0 },
+} as const;
+export const GROWN = {
+  name: 'grown',
+  ...{ customers: 10_000, ordersEach: 50, products: 5_000, reviewsEach: 50, longHistories: 50 },
+} as const;
+
+/** The number of orders, which is also the id of the latest one. */
+export const ordersIn = ({ customers, ordersEach, longHistories }: Size) =>
+  customers * ordersEach + longHistories * 1000;
 
 /** Calls `use` with a fresh copy of the shop, so that every client finds the same rows and the same next ids. */
 export type WithFreshDatabase = <T>(use: (fresh: FreshDatabase) => Promise<T>) => Promise<T>;
 
-/** Starts PostgreSQL, and fills the shop with this many customers and carts. */
+/** Starts PostgreSQL, so that it can count statements (see queries.ts), and fills the shop. */
 export const prepareDatabase = (size: Size): Promise<WithFreshDatabase> =>
-  fill(startPostgres(), size);
+  fill(
+    startPostgres({
+      command: ['postgres', '-c', 'shared_preload_libraries=pg_stat_statements'],
+    }),
+    size,
+  );
 
 /** How PostgreSQL runs while it is measured. The results name these settings. */
 export const MEASURED_SETTINGS = {
@@ -62,14 +90,21 @@ export async function prepareMeasuredDatabase(
   return { withFreshDatabase: await fill(url.href, size), network, pid };
 }
 
-async function fill(url: string, { customers, carts }: Size): Promise<WithFreshDatabase> {
+async function fill(url: string, size: Size): Promise<WithFreshDatabase> {
   const admin = await connectWhenReady(url);
   const urlOf = (name: string) => Object.assign(new URL(url), { pathname: name }).href;
 
   await admin.query('create database seeded');
   const seeded = await connect(urlOf('seeded'));
   await seeded.query(sql('schema.sql'));
-  await seeded.query(`set shop.customers = ${customers}; set shop.carts = ${carts}`);
+  const settings = {
+    ...{ customers: size.customers, orders_each: size.ordersEach, products: size.products },
+    ...{ reviews_each: size.reviewsEach, long_histories: size.longHistories },
+    ...{ carts: size.carts, open_orders: size.openOrders },
+  };
+  for (const [name, value] of Object.entries(settings)) {
+    await seeded.query(`set shop.${name} = ${value}`);
+  }
   await seeded.query(sql('seed.sql'));
   await seeded.query('vacuum analyze');
   await seeded.end();
@@ -79,7 +114,7 @@ async function fill(url: string, { customers, carts }: Size): Promise<WithFreshD
     await admin.query('create database shop template seeded');
     const database = await connect(urlOf('shop'));
     try {
-      return await use({ url: urlOf('shop'), database, customers });
+      return await use({ url: urlOf('shop'), database, size });
     } finally {
       await database.end();
     }

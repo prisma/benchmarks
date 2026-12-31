@@ -3,23 +3,29 @@ import type pg from 'pg';
 import { type Answers, differences, whereTheyDiffer } from '../check.ts';
 import { connect } from '../database.ts';
 import { REQUEST_LIMIT_SECONDS, type ShopServer, ToolFailed } from './clients.ts';
-import type { FreshDatabase } from './database.ts';
-import { tokenOf } from './traffic.ts';
+import { type FreshDatabase, ordersIn, type Size, YOUNG } from './database.ts';
+import { productToAdd, tokenOf, trackingNumberOf } from './traffic.ts';
 
 /** The smallest shop in which every request below finds what it asks for. */
-export const CUSTOMER_COUNT = 5_000;
+export const CHECKED: Size = { ...YOUNG, carts: YOUNG.customers, openOrders: 1000 };
 
 /**
- * Carts of all sizes, 1 to 5 items. In the smallest shop, carts 1 and 501 hold the same products, because
- * the seed picks them by the cart's id and there are 500. So their checkouts compete for the stock. Cart n
+ * Carts of all sizes, 1 to 5 items. In the smallest shop, carts 1 and 1001 hold the same products, because
+ * the seed picks them by the cart's id and there are 1,000. So their checkouts compete for the stock. Cart n
  * belongs to customer n.
  */
-const CARTS = [0, 500].flatMap((from) => Array.from({ length: 20 }, (_, i) => from + i + 1));
+const CARTS = [0, 1000].flatMap((from) => Array.from({ length: 20 }, (_, i) => from + i + 1));
 const CART_SENT_TWICE = 24;
 const CART_OF_ANOTHER_CUSTOMER = 25;
 /** The customer changes these two while they are checked out. */
 const CART_WITH_ADDED_PRODUCT = 28;
 const CART_WITH_CHANGED_QUANTITY = 29;
+
+/** These add products to their own carts, which have 1 to 5 lines, and the last one adds the same product 10 times at once. */
+const ADDING = [1, 2, 3, 4, 5];
+const ADDING_AT_ONCE = 6;
+const ADDING_DURING_CHECKOUT = 7;
+const PACKED_AT_ONCE = 20;
 
 /** Stands where the answer would, so that one bad answer doesn't hide the others. */
 interface Unexpected {
@@ -77,7 +83,7 @@ export function withoutNewValues(order: StoredOrder, answer: unknown = order): u
  */
 async function storedRows(
   database: pg.Client,
-  customers: number,
+  lastOrder: number,
 ): Promise<{ orders: StoredOrder[]; [other: string]: unknown }> {
   const { rows } = await database.query(
     `select
@@ -93,11 +99,24 @@ async function storedRows(
         'Product', (select count(*) from "Product"), 'Cart', (select count(*) from "Cart"),
         'CartItem', (select count(*) from "CartItem"), 'Order', (select count(*) from "Order"),
         'OrderItem', (select count(*) from "OrderItem"))) counts`,
-    [customers * 10, [...CARTS, CART_SENT_TWICE, CART_OF_ANOTHER_CUSTOMER]],
+    [lastOrder, [...CARTS, CART_SENT_TWICE, CART_OF_ANOTHER_CUSTOMER]],
   );
   const { orders, ...rest } = rows[0];
   for (const order of orders) order.placedAt = new Date(order.placedAt).toISOString();
   return { orders, ...rest };
+}
+
+/** Returns when so many wait for a lock, or when `isOver` says that one of those that should wait has ended. */
+async function waitForLocks(database: pg.Client, count: number, isOver: () => boolean) {
+  // Longer than the server has to answer, so that a server that hangs isn't taken for an error of ours.
+  const deadline = Date.now() + REQUEST_LIMIT_SECONDS * 1500;
+  for (;;) {
+    const { rows } = await database.query('select from pg_locks where not granted');
+    if (rows.length >= count || isOver()) return;
+    if (Date.now() > deadline)
+      throw new Error('Nothing waited for the rows that the check locked.');
+    await setTimeout(10);
+  }
 }
 
 /**
@@ -108,7 +127,7 @@ async function storedRows(
  */
 async function changeDuringCheckout(
   ask: Ask,
-  { url, database, customers }: FreshDatabase,
+  { url, database, size }: FreshDatabase,
   cart: number,
   sql: string,
   statuses: number[],
@@ -118,20 +137,7 @@ async function changeDuringCheckout(
   const noteEnd = () => {
     isOver = true;
   };
-  /** Returns when so many wait for a lock, or when one of the two that should wait has ended. */
-  const waiting = async (count: number) => {
-    // Longer than the server has to answer, so that a server that hangs isn't taken for an error of ours.
-    const deadline = Date.now() + REQUEST_LIMIT_SECONDS * 1500;
-    for (;;) {
-      const { rows } = await database.query('select from pg_locks where not granted');
-      if (rows.length >= count || isOver) return;
-      if (Date.now() > deadline)
-        throw new Error(
-          `Cart ${cart} could not be changed during its checkout, because nothing waited for the locked products`,
-        );
-      await setTimeout(10);
-    }
-  };
+  const waiting = (count: number) => waitForLocks(database, count, () => isOver);
   try {
     await database.query('begin');
     await database.query(
@@ -153,12 +159,84 @@ async function changeDuringCheckout(
       `select "productId", quantity from "CartItem" where "cartId" = $1 union all
        select "productId", quantity from "OrderItem" i join "Order" o on o.id = i."orderId"
        where o."customerId" = $1 and o.id > $2 order by "productId"`,
-      [cart, customers * 10],
+      [cart, ordersIn(size)],
     );
     return { changed: rowCount === 1, lines };
   } finally {
     await customer.end();
   }
+}
+
+/** Adds products to carts that have them and to others that don't, some at the same time. */
+async function answersToAdding(ask: Ask, fresh: FreshDatabase): Promise<Answers> {
+  const { database, size } = fresh;
+  const answers: Answers = {};
+  const add = async (customer: number, product: number, status = 200) =>
+    (await ask([status], 'POST', `/cart/${product}`, tokenOf(customer))).body;
+  for (const customer of ADDING) {
+    for (const line of [1, 5]) {
+      const product = productToAdd(size, customer, line);
+      answers[`POST /cart/${product} for customer ${customer}`] = await add(customer, product);
+    }
+  }
+  answers['POST /cart/999999, which does not exist'] = await add(1, 999_999, 404);
+  // Which of them sees which quantity is chance.
+  const product = productToAdd(size, ADDING_AT_ONCE, 5);
+  const atOnce = await Promise.all(Array.from({ length: 10 }, () => add(ADDING_AT_ONCE, product)));
+  answers[`POST /cart/${product} ten times at once`] = atOnce.find(isUnexpected) ?? 'all answered';
+  answers['POST /cart while the cart is emptied'] = await answerToAddingDuringCheckout(ask, fresh);
+  const { rows } = await database.query(
+    `select
+      (select json_agg(i order by "cartId", "productId") from "CartItem" i
+       where "cartId" = any(select "cartId" from "Session" where "customerId" = any($1))) carts,
+      (select count(*) from "CartItem") lines, (select sum(quantity) from "CartItem") quantity`,
+    [[...ADDING, ADDING_AT_ONCE, ADDING_DURING_CHECKOUT]],
+  );
+  answers['stored lines of carts to which products were added, and how many there are in all'] =
+    rows[0];
+  return answers;
+}
+
+/**
+ * Empties a cart while a product that it has is added to it. A lock on the line holds up whatever changes it,
+ * so a tool that has looked for the line already finds it gone.
+ */
+async function answerToAddingDuringCheckout(ask: Ask, { database, size }: FreshDatabase) {
+  const customer = ADDING_DURING_CHECKOUT;
+  const lines =
+    '"CartItem" where "cartId" = (select "cartId" from "Session" where "customerId" = $1)';
+  let isOver = false;
+  await database.query('begin');
+  await database.query(`select from ${lines} for update`, [customer]);
+  const path = `/cart/${productToAdd(size, customer, 1)}`;
+  const added = ask([200], 'POST', path, tokenOf(customer)).finally(() => {
+    isOver = true;
+  });
+  await waitForLocks(database, 1, () => isOver);
+  await database.query(`delete from ${lines}`, [customer]);
+  await database.query('commit');
+  return (await added).body;
+}
+
+/** Takes the oldest open orders, first while a colleague is taking the oldest one, and then many at once. */
+async function answersToPacking(ask: Ask, { database }: FreshDatabase): Promise<Answers> {
+  const pack = async (status = 200) => (await ask([status], 'POST', '/packing', tokenOf(1))).body;
+  await database.query('begin');
+  await database.query(`select from "Order" where status = 'open' order by id limit 1 for update`);
+  const besideColleague = await pack().finally(() => database.query('commit'));
+  const atOnce = await Promise.all(Array.from({ length: PACKED_AT_ONCE }, () => pack()));
+  const { rows } = await database.query(
+    `select (select json_agg(o order by id) from "Order" o where status = 'packing') packing,
+      (select json_object_agg(status, count order by status) from (
+        select status, count(*) from "Order" group by status) by_status) counts`,
+  );
+  return {
+    'POST /packing while a colleague takes the oldest order': besideColleague,
+    'POST /packing many times at once: the orders':
+      atOnce.find(isUnexpected) ??
+      atOnce.sort((a, b) => (a as StoredOrder).id - (b as StoredOrder).id),
+    'stored packing orders, and how many have each status': rows[0],
+  };
 }
 
 /** A client's answers to every request, and the rows that it stored. */
@@ -169,16 +247,34 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
     const name = `GET ${path}${token === undefined ? '' : ` with the session token ${token}`}`;
     answers[name] = (await ask([expected], 'GET', path, token)).body;
   };
+  const { size } = fresh;
+  const lastOrder = ordersIn(size);
+  const lastSent = lastOrder - size.openOrders;
   await Promise.all([
     ...[1, 5, 50, 499].map((id) => read(200, `/products/${id}`)),
     read(404, '/products/999999'),
-    ...[0, 77, 2500, fresh.customers - 20, fresh.customers].map((after) =>
-      read(200, `/customers?after=${after}`, tokenOf(1)),
+    // The last page of a category is full, and the next one empty.
+    ...['1?page=1', '1?page=2', '7?page=3', '20?page=5', '20?page=6', '999?page=1'].map((page) =>
+      read(200, `/categories/${page}`),
     ),
-    read(401, '/customers?after=0'),
-    read(401, '/customers?after=0', 'unknown'),
-    read(401, '/customers?after=0', 'expired'),
+    // They have no orders, 5 on average, and 35 on average.
+    ...[1, 5, 10].map((customer) => read(200, '/orders', tokenOf(customer))),
+    ...['/customers', '/spending'].flatMap((list) =>
+      [0, 77, 2500, size.customers - 20, size.customers].map((after) =>
+        read(200, `${list}?after=${after}`, tokenOf(1)),
+      ),
+    ),
+    read(200, '/all-orders', tokenOf(1)),
+    ...[lastSent, 11, 1].map((before) => read(200, `/all-orders?before=${before}`, tokenOf(1))),
+    ...[1, lastSent].map((order) => read(200, `/tracking/${trackingNumberOf(order)}`, tokenOf(1))),
+    read(404, '/tracking/unknown', tokenOf(1)),
+    ...['/orders', '/customers?after=0', '/spending?after=0', '/all-orders', '/tracking/1'].map(
+      (path) => read(401, path),
+    ),
+    read(401, '/orders', 'unknown'),
+    read(401, '/orders', 'expired'),
   ]);
+  Object.assign(answers, await answersToAdding(ask, fresh), await answersToPacking(ask, fresh));
 
   const checkOut = (cart: number) => `/checkout/${cart}`;
   const placed = await Promise.all(
@@ -194,7 +290,7 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
     await ask([409], 'POST', checkOut(CART_OF_ANOTHER_CUSTOMER), tokenOf(1))
   ).body;
 
-  const { orders, ...rest } = await storedRows(fresh.database, fresh.customers);
+  const { orders, ...rest } = await storedRows(fresh.database, lastOrder);
   for (const [i, cart] of CARTS.entries()) {
     const stored = orders.find(({ customerId }) => customerId === cart);
     const answer = placed[i]?.body;
@@ -239,6 +335,14 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
     : changed.changed === (changed.lines[0]?.quantity === 9)
       ? 'kept'
       : lost(changed.lines);
+
+  const replaceStatus = (from: string, to: string) =>
+    fresh.database.query('update "Order" set status = $2 where status = $1', [from, to]);
+  await replaceStatus('open', 'set aside');
+  answers['POST /packing when no order is open'] = (
+    await ask([404], 'POST', '/packing', tokenOf(1))
+  ).body;
+  await replaceStatus('set aside', 'open');
   return answers;
 }
 

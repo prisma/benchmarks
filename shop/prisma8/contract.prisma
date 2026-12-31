@@ -6,16 +6,25 @@ capabilities {
 }
 
 model Customer {
-  id        Int       @id @default(autoincrement())
-  email     String    @unique
-  name      String
-  phone     String?
-  city      String
-  country   String
-  createdAt DateTime  @default(now())
-  sessions  Session[]
-  carts     Cart[]
-  orders    Order[]
+  id          Int      @id @default(autoincrement())
+  email       String   @unique
+  name        String
+  phone       String?
+  city        String
+  country     String
+  createdAt   DateTime @default(now())
+  sessions    Session[]
+  carts       Cart[]
+  orders      Order[]
+  reviews     Review[]
+  addresses   Address[]
+  groups      CustomerGroup[]
+  wishlists   Wishlist[]
+  points      PointsEntry[]
+  notes       CustomerNote[]
+  questions   Question[]
+  reviewVotes ReviewVote[]
+  redemptions CouponRedemption[]
 }
 
 model Session {
@@ -23,34 +32,96 @@ model Session {
   token      String   @unique
   customerId Int
   customer   Customer @relation(fields: [customerId], references: [id])
+  // The cart that the shop fills when this customer adds a product.
+  cartId     Int
+  cart       Cart     @relation(fields: [cartId], references: [id])
   expiresAt  DateTime
-
-  @@index([customerId])
 }
 
 model Product {
-  id          Int         @id @default(autoincrement())
-  sku         String      @unique
-  name        String
-  description String
-  priceCents  Int
-  stock       Int
-  weightGrams Int?
-  attributes  Json(storage: jsonb)
-  published   Boolean     @default(true)
-  createdAt   DateTime    @default(now())
-  cartItems   CartItem[]
-  orderItems  OrderItem[]
+  id             Int      @id @default(autoincrement())
+  sku            String   @unique
+  name           String
+  description    String
+  priceCents     Int
+  stock          Int
+  weightGrams    Int?
+  attributes     Json(storage: jsonb)
+  // Stored with the product, and worked out again when a review is added.
+  rating         Float?
+  reviewCount    Int      @default(0)
+  createdAt      DateTime @default(now())
+  categories     Category[]
+  pictures       Picture[]
+  reviews        Review[]
+  cartItems      CartItem[]
+  orderItems     OrderItem[]
+  tags           Tag[]
+  collections    Collection[]
+  documents      ProductDocument[]
+  questions      Question[]
+  priceChanges   PriceChange[]
+  offers         SupplierOffer[]
+  stockLevels    StockLevel[]
+  stockMovements StockMovement[]
+  purchaseItems  PurchaseItem[]
+  wishlistItems  WishlistItem[]
+  discounts      Discount[]
+
+  // Refuses a checkout that would sell more than there is.
+  @@check(expression: sql`(stock >= 0)`, name: "product_stock")
+}
+
+model Category {
+  id       Int        @id @default(autoincrement())
+  slug     String     @unique
+  name     String
+  parentId Int?
+  parent   Category?  @relation("Tree", fields: [parentId], references: [id])
+  children Category[] @relation("Tree")
+  products Product[]
+}
+
+model ProductCategory {
+  productId  Int
+  product    Product  @relation(fields: [productId], references: [id])
+  categoryId Int
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  @@id([productId, categoryId])
+}
+
+model Picture {
+  id        Int     @id @default(autoincrement())
+  productId Int
+  product   Product @relation(fields: [productId], references: [id])
+  // The main picture has the position 1.
+  position  Int
+  url       String
+  alt       String
+}
+
+model Review {
+  id         Int      @id @default(autoincrement())
+  productId  Int
+  product    Product  @relation(fields: [productId], references: [id])
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  author     String
+  stars      Int
+  title      String
+  body       String
+  createdAt  DateTime @default(now())
+  votes      ReviewVote[]
 }
 
 model Cart {
-  id         Int        @id @default(autoincrement())
+  id         Int      @id @default(autoincrement())
   customerId Int
-  customer   Customer   @relation(fields: [customerId], references: [id])
-  createdAt  DateTime   @default(now())
+  customer   Customer @relation(fields: [customerId], references: [id])
+  createdAt  DateTime @default(now())
   items      CartItem[]
-
-  @@index([customerId])
+  sessions   Session[]
 }
 
 model CartItem {
@@ -61,30 +132,485 @@ model CartItem {
   quantity  Int
 
   @@id([cartId, productId])
-  @@index([productId])
 }
 
 model Order {
-  id         Int         @id @default(autoincrement())
-  customerId Int
-  customer   Customer    @relation(fields: [customerId], references: [id])
-  status     String      @default("open")
-  totalCents Int
-  placedAt   DateTime    @default(now())
-  items      OrderItem[]
+  id             Int      @id @default(autoincrement())
+  customerId     Int
+  customer       Customer @relation(fields: [customerId], references: [id])
+  // open, packing, shipped or delivered
+  status         String   @default("open")
+  totalCents     Int
+  trackingNumber String?
+  placedAt       DateTime @default(now())
+  items          OrderItem[]
+  events         OrderEvent[]
+  payments       Payment[]
+  shipments      Shipment[]
+  returns        Return[]
+  invoices       Invoice[]
+  redemptions    CouponRedemption[]
 
-  @@index([customerId, id])
+  @@index([trackingNumber])
+  @@index([placedAt])
+  @@index([id], where: sql`(status = 'open'::text)`, name: "order_open")
 }
 
 model OrderItem {
-  id         Int     @id @default(autoincrement())
-  orderId    Int
-  order      Order   @relation(fields: [orderId], references: [id])
-  productId  Int
-  product    Product @relation(fields: [productId], references: [id])
-  quantity   Int
-  priceCents Int
+  id            Int     @id @default(autoincrement())
+  orderId       Int
+  order         Order   @relation(fields: [orderId], references: [id])
+  productId     Int
+  product       Product @relation(fields: [productId], references: [id])
+  quantity      Int
+  priceCents    Int
+  shipmentItems ShipmentItem[]
+  returnItems   ReturnItem[]
+}
 
-  @@index([orderId])
-  @@index([productId])
+// The benchmark doesn't use the tables below. They are here because an app has many more tables than one
+// request needs, and an ORM loads the description of all of them.
+
+model Tag {
+  id       Int    @id @default(autoincrement())
+  name     String @unique
+  products Product[]
+}
+
+model ProductTag {
+  productId Int
+  product   Product @relation(fields: [productId], references: [id])
+  tagId     Int
+  tag       Tag     @relation(fields: [tagId], references: [id])
+
+  @@id([productId, tagId])
+}
+
+model Collection {
+  id       Int    @id @default(autoincrement())
+  slug     String @unique
+  name     String
+  startsAt DateTime?
+  endsAt   DateTime?
+  products Product[]
+}
+
+model CollectionProduct {
+  collectionId Int
+  collection   Collection @relation(fields: [collectionId], references: [id])
+  productId    Int
+  product      Product    @relation(fields: [productId], references: [id])
+
+  @@id([collectionId, productId])
+}
+
+model ProductDocument {
+  id        Int     @id @default(autoincrement())
+  productId Int
+  product   Product @relation(fields: [productId], references: [id])
+  title     String
+  url       String
+}
+
+model Question {
+  id         Int      @id @default(autoincrement())
+  productId  Int
+  product    Product  @relation(fields: [productId], references: [id])
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  body       String
+  createdAt  DateTime @default(now())
+  answers    Answer[]
+}
+
+model Answer {
+  id         Int      @id @default(autoincrement())
+  questionId Int
+  question   Question @relation(fields: [questionId], references: [id])
+  employeeId Int
+  employee   Employee @relation(fields: [employeeId], references: [id])
+  body       String
+  createdAt  DateTime @default(now())
+}
+
+model ReviewVote {
+  reviewId   Int
+  review     Review   @relation(fields: [reviewId], references: [id])
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  helpful    Boolean
+
+  @@id([reviewId, customerId])
+}
+
+model PriceChange {
+  id        Int      @id @default(autoincrement())
+  productId Int
+  product   Product  @relation(fields: [productId], references: [id])
+  oldCents  Int
+  newCents  Int
+  changedAt DateTime @default(now())
+}
+
+model Address {
+  id         Int      @id @default(autoincrement())
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  name       String
+  street     String
+  postalCode String
+  city       String
+  country    String
+  isDefault  Boolean  @default(false)
+  shipments  Shipment[]
+}
+
+model CustomerGroup {
+  id        Int    @id @default(autoincrement())
+  name      String @unique
+  customers Customer[]
+  discounts Discount[]
+}
+
+model CustomerGroupMember {
+  customerId Int
+  customer   Customer      @relation(fields: [customerId], references: [id])
+  groupId    Int
+  group      CustomerGroup @relation(fields: [groupId], references: [id])
+
+  @@id([customerId, groupId])
+}
+
+model Wishlist {
+  id         Int      @id @default(autoincrement())
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  name       String
+  createdAt  DateTime @default(now())
+  items      WishlistItem[]
+}
+
+model WishlistItem {
+  wishlistId Int
+  wishlist   Wishlist @relation(fields: [wishlistId], references: [id])
+  productId  Int
+  product    Product  @relation(fields: [productId], references: [id])
+  addedAt    DateTime @default(now())
+
+  @@id([wishlistId, productId])
+}
+
+model PointsEntry {
+  id         Int      @id @default(autoincrement())
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  points     Int
+  reason     String
+  createdAt  DateTime @default(now())
+}
+
+model CustomerNote {
+  id         Int      @id @default(autoincrement())
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  employeeId Int
+  employee   Employee @relation(fields: [employeeId], references: [id])
+  body       String
+  createdAt  DateTime @default(now())
+}
+
+model Subscriber {
+  id          Int      @id @default(autoincrement())
+  email       String   @unique
+  confirmedAt DateTime?
+  createdAt   DateTime @default(now())
+  deliveries  NewsletterDelivery[]
+}
+
+model Newsletter {
+  id         Int @id @default(autoincrement())
+  subject    String
+  body       String
+  sentAt     DateTime?
+  deliveries NewsletterDelivery[]
+}
+
+model NewsletterDelivery {
+  newsletterId Int
+  newsletter   Newsletter @relation(fields: [newsletterId], references: [id])
+  subscriberId Int
+  subscriber   Subscriber @relation(fields: [subscriberId], references: [id])
+  openedAt     DateTime?
+
+  @@id([newsletterId, subscriberId])
+}
+
+model Supplier {
+  id        Int @id @default(autoincrement())
+  name      String
+  email     String
+  country   String
+  offers    SupplierOffer[]
+  purchases Purchase[]
+}
+
+model SupplierOffer {
+  supplierId   Int
+  supplier     Supplier @relation(fields: [supplierId], references: [id])
+  productId    Int
+  product      Product  @relation(fields: [productId], references: [id])
+  costCents    Int
+  deliveryDays Int
+
+  @@id([supplierId, productId])
+}
+
+model Purchase {
+  id          Int       @id @default(autoincrement())
+  supplierId  Int
+  supplier    Supplier  @relation(fields: [supplierId], references: [id])
+  warehouseId Int
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+  status      String    @default("ordered")
+  orderedAt   DateTime  @default(now())
+  items       PurchaseItem[]
+}
+
+model PurchaseItem {
+  id         Int      @id @default(autoincrement())
+  purchaseId Int
+  purchase   Purchase @relation(fields: [purchaseId], references: [id])
+  productId  Int
+  product    Product  @relation(fields: [productId], references: [id])
+  quantity   Int
+  costCents  Int
+}
+
+model Warehouse {
+  id             Int    @id @default(autoincrement())
+  code           String @unique
+  name           String
+  country        String
+  stockLevels    StockLevel[]
+  stockMovements StockMovement[]
+  purchases      Purchase[]
+  shipments      Shipment[]
+}
+
+model StockLevel {
+  warehouseId Int
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+  productId   Int
+  product     Product   @relation(fields: [productId], references: [id])
+  quantity    Int
+  shelf       String?
+
+  @@id([warehouseId, productId])
+}
+
+model StockMovement {
+  id          Int       @id @default(autoincrement())
+  warehouseId Int
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+  productId   Int
+  product     Product   @relation(fields: [productId], references: [id])
+  change      Int
+  reason      String
+  createdAt   DateTime  @default(now())
+}
+
+model OrderEvent {
+  id        Int      @id @default(autoincrement())
+  orderId   Int
+  order     Order    @relation(fields: [orderId], references: [id])
+  kind      String
+  details   Json(storage: jsonb)
+  createdAt DateTime @default(now())
+}
+
+model Payment {
+  id          Int      @id @default(autoincrement())
+  orderId     Int
+  order       Order    @relation(fields: [orderId], references: [id])
+  method      String
+  status      String   @default("pending")
+  amountCents Int
+  createdAt   DateTime @default(now())
+  refunds     Refund[]
+}
+
+model Refund {
+  id          Int      @id @default(autoincrement())
+  paymentId   Int
+  payment     Payment  @relation(fields: [paymentId], references: [id])
+  amountCents Int
+  reason      String
+  createdAt   DateTime @default(now())
+}
+
+model Invoice {
+  id       Int      @id @default(autoincrement())
+  number   String   @unique
+  orderId  Int
+  order    Order    @relation(fields: [orderId], references: [id])
+  issuedAt DateTime @default(now())
+}
+
+model Carrier {
+  id            Int    @id @default(autoincrement())
+  name          String @unique
+  trackingUrl   String
+  shipments     Shipment[]
+  shippingRates ShippingRate[]
+}
+
+model Shipment {
+  id          Int       @id @default(autoincrement())
+  orderId     Int
+  order       Order     @relation(fields: [orderId], references: [id])
+  warehouseId Int
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+  carrierId   Int
+  carrier     Carrier   @relation(fields: [carrierId], references: [id])
+  addressId   Int
+  address     Address   @relation(fields: [addressId], references: [id])
+  shippedAt   DateTime?
+  items       ShipmentItem[]
+}
+
+model ShipmentItem {
+  shipmentId  Int
+  shipment    Shipment  @relation(fields: [shipmentId], references: [id])
+  orderItemId Int
+  orderItem   OrderItem @relation(fields: [orderItemId], references: [id])
+  quantity    Int
+
+  @@id([shipmentId, orderItemId])
+}
+
+model Return {
+  id        Int      @id @default(autoincrement())
+  orderId   Int
+  order     Order    @relation(fields: [orderId], references: [id])
+  status    String   @default("announced")
+  createdAt DateTime @default(now())
+  items     ReturnItem[]
+}
+
+model ReturnItem {
+  returnId    Int
+  return      Return    @relation(fields: [returnId], references: [id])
+  orderItemId Int
+  orderItem   OrderItem @relation(fields: [orderItemId], references: [id])
+  quantity    Int
+  reason      String
+
+  @@id([returnId, orderItemId])
+}
+
+model ShippingZone {
+  id        Int    @id @default(autoincrement())
+  name      String @unique
+  countries Json(storage: jsonb)
+  rates     ShippingRate[]
+}
+
+model ShippingRate {
+  id         Int          @id @default(autoincrement())
+  zoneId     Int
+  zone       ShippingZone @relation(fields: [zoneId], references: [id])
+  carrierId  Int
+  carrier    Carrier      @relation(fields: [carrierId], references: [id])
+  upToGrams  Int
+  priceCents Int
+}
+
+model TaxRate {
+  id      Int @id @default(autoincrement())
+  country String
+  name    String
+  percent Float
+
+  @@unique([country, name])
+}
+
+model Discount {
+  id        Int            @id @default(autoincrement())
+  name      String
+  percent   Int
+  productId Int?
+  product   Product?       @relation(fields: [productId], references: [id])
+  groupId   Int?
+  group     CustomerGroup? @relation(fields: [groupId], references: [id])
+  startsAt  DateTime?
+  endsAt    DateTime?
+}
+
+model Coupon {
+  id          Int    @id @default(autoincrement())
+  code        String @unique
+  amountCents Int
+  expiresAt   DateTime?
+  redemptions CouponRedemption[]
+}
+
+model CouponRedemption {
+  id         Int      @id @default(autoincrement())
+  couponId   Int
+  coupon     Coupon   @relation(fields: [couponId], references: [id])
+  orderId    Int
+  order      Order    @relation(fields: [orderId], references: [id])
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  redeemedAt DateTime @default(now())
+}
+
+model Employee {
+  id           Int     @id @default(autoincrement())
+  email        String  @unique
+  name         String
+  active       Boolean @default(true)
+  roles        Role[]
+  answers      Answer[]
+  notes        CustomerNote[]
+  auditEntries AuditEntry[]
+}
+
+model Role {
+  id          Int    @id @default(autoincrement())
+  name        String @unique
+  permissions Json(storage: jsonb)
+  employees   Employee[]
+}
+
+model EmployeeRole {
+  employeeId Int
+  employee   Employee @relation(fields: [employeeId], references: [id])
+  roleId     Int
+  role       Role     @relation(fields: [roleId], references: [id])
+
+  @@id([employeeId, roleId])
+}
+
+model AuditEntry {
+  id         Int      @id @default(autoincrement())
+  employeeId Int
+  employee   Employee @relation(fields: [employeeId], references: [id])
+  action     String
+  details    Json(storage: jsonb)
+  createdAt  DateTime @default(now())
+}
+
+model Page {
+  id        Int      @id @default(autoincrement())
+  slug      String   @unique
+  title     String
+  body      String
+  published Boolean  @default(false)
+  updatedAt DateTime @default(now())
+}
+
+model Setting {
+  key   String @id
+  value Json(storage: jsonb)
 }
