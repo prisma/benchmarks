@@ -96,25 +96,25 @@ Ten kinds of requests to a web server with one CPU core, with a 1 ms network rou
 
 <!-- /actions -->
 
-## The same call can take 9 ms or 354, by the length of the histories and the index
+## Without an index on the relation, a list with the latest few of each takes 693 ms on Prisma 8, and 36 on Prisma 7
 
-With an index on the customer, all ways get slow once customers have long histories, handwritten SQL, too. With the order id in the index, all but Prisma 7's default stay fast. The whole cause isn't clear yet.
+In a new app, Prisma 8 creates this index, and the list takes 9.6 ms. An upgrade from Prisma 7 adds none, so check your schema before you move. Prisma 8 searches the orders once for each customer, and Prisma 7 once for all of them. With the order id in the index, too, the list takes 5.8 ms.
 
-<!-- chart: three groups of bars, one for each column. The middle group has a scale of its own, with a break that one sees, because its bars are up to 60 times as long -->
+<!-- chart: three groups of bars, one for each column. The first group has a scale of its own, with a break that one sees, because its bars are up to about 100 times as long -->
 
-**Median response time of 50 customers with their latest three orders**
+**Median response time of 50 customers with their latest three orders, 50 orders each on average**
 
-| | 50 orders each, index on the customer | 1,000 orders each, index on the customer | 1,000 orders each, index on customer and order id |
+| | No index on the relation | Index on the customer | Index on customer and order id |
 | --- | ---: | ---: | ---: |
-| Prisma 8 | 8.5 ms | 354 ms | 6 ms |
-| Prisma 7 | 14.8 ms | 121 ms | 107 ms |
-| Prisma 7 with its preview feature `relationJoins` | 14.5 ms | 317 ms | 5 ms |
-| SQL without an ORM | 6.8 ms | 313 ms | 4 ms |
+| Prisma 8 | 693 ms | 9.6 ms | 5.8 ms |
+| Prisma 7 | 36 ms | 16 ms | 15 ms |
+| Prisma 7 with its preview feature `relationJoins` | 584 ms | 14 ms | 4.8 ms |
+| SQL without an ORM | 68 ms | 7.4 ms | 3.5 ms |
 
 <!-- sign: calls -->
 <details><summary>Try, not the shop: single calls on a shared machine</summary>
 
-Median of calls one after the other, with a 2.5 ms network round trip to the database, on a machine that others used at the same time. The orders of all customers lie mixed in the table, as they come in over time. Prisma 8.0.1 and 7.10.1, PostgreSQL 18, December 2026. The shop will measure the same, and these figures can still change.
+Median of calls one after the other, with a 2.5 ms network round trip to the database, on a machine that others used at the same time. The orders of all customers lie mixed in the table, as they come in over time. Prisma 8.0.1 and 7.10.1, PostgreSQL 18, December 2026. 10,000 customers with 50 orders each on average, and 50 more with 1,000 each. Without an index, only 12 calls. For SQL without an index, we show one statement that reads the orders of all customers at once. One that searches them for each customer took 684 ms. The shop will measure the same, and these figures can still change.
 
 </details>
 
@@ -168,7 +168,7 @@ The start and the end of the transaction count as queries. Rougher than the othe
 
 ## Upgrading from Prisma 7 means rewriting your queries, and three defaults change
 
-Prisma 8 doesn't batch lookups by id that run at the same time, has no transaction timeout, and waits 20 seconds for a connection instead of 2.
+An upgrade adds no indexes, and a list whose relation has none can get 19 times slower. Prisma 8 doesn't batch lookups by id that run at the same time, has no transaction timeout, and waits 20 seconds for a connection instead of 2.
 
 <!-- actions -->
 
@@ -226,7 +226,7 @@ pnpm compare 8.0.1
 
 ---
 
-**Not measured yet:** Bun, memory, and databases other than PostgreSQL. We don't compare Prisma with other ORMs.
+**Not measured yet:** Bun, memory, search, and databases other than PostgreSQL. We don't compare Prisma with other ORMs.
 
 By the team that develops [Prisma ORM ↗](https://www.prisma.io/docs/orm). Prisma 8 is the current version. SQL without an ORM, sent through the `pg` driver, shows how fast the same work can be.
 

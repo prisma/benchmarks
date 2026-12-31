@@ -20,7 +20,6 @@ Titles without "speed" read like tutorials, and those with only the shop's examp
 | f0 | Nora 3 | What Prisma does slowly for a reason of its own: every query on a busy server, because each needs more CPU time than on Prisma 7, and three kinds of queries that it multiplies: nested creates, concurrent lookups by id and bulk upserts | Queries that Prisma itself runs slowly |
 | b5 | Nora 1 | Speed of reading a product with its pictures and latest reviews | One record with several relations: query speed |
 | b6 | Nora 1 | Speed of reading 20 products of a category, of which each product can have several, and their total number | Pagination with total count: query speed |
-| b7 | Nora 1 | Speed of finding products by a word in the name and a price range | Text search with a price filter: query speed |
 | b8 | Nora 1 | Speed of reading the latest 10 orders with their items and products | Nested relations: query speed |
 | b9 | Nora 1 | Speed of reading 50 customers, each with the latest 3 orders | Latest related records of each row: query speed |
 | b10 | Nora 1 | Speed of reading 50 customers, each with the number and the sum of their orders | Counts and sums of related records: query speed |

@@ -80,11 +80,11 @@ He finds what to repair in the answers to 2 and 3, where Prisma is the cause, an
 
 **The site shows how Prisma performs, and Nora judges whether that is fast enough.** It doesn't turn her visitors into requests per second, or advise on the size of a server. It does explain what a rate means: 10 requests per second are 36,000 in an hour. *Rejected:* a verdict such as "fast enough for 5,000 visitors a day", because it is about her app and her server, and not about Prisma.
 
-**A better way can be slow itself.** Guides replace a loop by `include`, mostly without a limit. If a customer has thousands of orders, that reads them all. So this way is measured with 50 and with 1,000 orders for each customer. A slow way can also stay hidden for long: without the sort column in the index, a list of the latest records is fast at first, and slow once histories are long.
+**A better way can be slow itself.** Guides replace a loop by `include`, mostly without a limit. If a customer has thousands of orders, that reads them all. So this way is measured with 50 and with 1,000 orders for each customer. A slow way can also stay hidden until an upgrade: without an index on the relation, a list of the latest records took 36 ms on Prisma 7, and 693 on Prisma 8. An upgrade adds no index.
 
 ## What we don't measure
 
-People report these causes, too, and an answer to 2 has to name them, so that nobody looks for them in our results: the settings of a host, a new connection for each request on serverless hosts, full-text search, very large writes, and slow type checking.
+People report these causes, too, and an answer to 2 has to name them, so that nobody looks for them in our results: the settings of a host, a new connection for each request on serverless hosts, a search for words in a text, very large writes, and slow type checking.
 
 ## Which of them have been asked
 

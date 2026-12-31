@@ -5,16 +5,16 @@ search-title: "The example app: an online shop with the queries that most apps h
 for: Everybody who sees a result and asks what it is about, whatever app they build. Nora and Daniel first
 question: 11
 promise: You recognize the queries of your own app, and know which of them may get slow, under which condition, and who causes it
-missing: The shop. Its server has the list of customers, the checkout, and a product without pictures and reviews. The rest of the code is a draft from spec.md, and so are the shares and the number of records. It has no user interface, so the screens are drawings
+missing: The shop. Its server has the list of customers, the checkout, and a product without pictures and reviews. The rest of the code is a draft from spec.md, and so is the number of records. The shares of the requests, until spec.md has them for eight tasks. Search, which comes later. It has no user interface, so the screens are drawings
 ---
 
 # What the example app shares with yours
 
 **Find the queries of your own app, and see which may get slow, and whose fault that is.**
 
-We chose an online shop, because it has so many of them: lists, searches, changes, a queue. Pick the kind of app that is closest to yours, or look only at the kinds of query. Then open a request.
+We chose an online shop, because it has so many of them: lists, totals, changes, a queue. Pick the kind of app that is closest to yours, or look only at the kinds of query. Then open a request.
 
-We are still building the shop. So far, its server can list customers and check out. The other code is a draft, and the screens are drawings. Two queries have results, from trials: [a list with the latest few of each](#customers), and [a new record with two levels below it](#import).
+We are still building the shop. So far, its server can list customers and check out. Search comes later. The other code is a draft, and the screens are drawings. Two queries have results, from trials: [a list with the latest few of each](#customers), and [a new record with two levels below it](#import).
 
 <!-- actions -->
 
@@ -23,7 +23,7 @@ We are still building the shop. So far, its server can list customers and check 
 
 <!-- /actions -->
 
-<!-- map: the screens of one app at a time, chosen by a switch with the names of the last five columns. A screen that an app doesn't have at all, with a dash in bold place, isn't drawn. Shows first: Online shop. A row in bold is a screen, and the rows below it are its requests, each of which opens. The kind of query stands with the name of the request, in all apps. A dash means that this app has nothing with the same query: its place stays empty. A row "Not in the shop" names what such an app has on this screen and the shop hasn't. It stands on the screen without a sign, and doesn't open. Ways: Category and Search lead to Product, Product to Cart, Cart to My orders, Customers and Orders to each other. The first five screens belong to the first group of people, the others to the second. Signs, number of queries and shares come from the table at the end. The legend stands above the map. A request with a result (column "Result") looks different from one that is only expected. The shares are shown for the online shop only -->
+<!-- map: the screens of one app at a time, chosen by a switch with the names of the last five columns. A screen that an app doesn't have at all, with a dash in bold place, isn't drawn. Shows first: Online shop. A row in bold is a screen, and the rows below it are its requests, each of which opens. The kind of query stands with the name of the request, in all apps. A dash means that this app has nothing with the same query: its place stays empty. A row "Not in the shop" names what such an app has on this screen and the shop hasn't. It stands on the screen without a sign, and doesn't open. Ways: Category leads to Product (in the dashboard, which has no such screen, Reports leads to Event), Product to Cart, Cart to My orders, Customers and Orders to each other. The first four screens belong to the first group of people, the others to the second. Signs and number of queries come from the table at the end. The legend stands above the map. A request with a result (column "Result") looks different from one that is only expected. -->
 
 **What we expect on Prisma 8**
 
@@ -41,8 +41,6 @@ We are still building the shop. So far, its server can list customers and check 
 | | **Category** | **Rooms by feature** | **Tag** | **Label** | – |
 | [A page of a list, with the total](#category) · Pagination with total count | Browse a category | Browse the rooms with a balcony | Browse the articles with a tag | Browse the tasks with a label | – |
 | *Not in the shop* | – | Rooms that are free between two dates | – | Tasks in a period | – |
-| | **Search** | **Search** | **Search** | **Search** | **Events** |
-| [A search by a word, with a filter](#search) · Text search with a filter | Search for a product, up to a price | Search for a room, up to a price | Search for an article, since a date | Search for a task, due by a date | Search the events of a period, with a word in them |
 | | **Product** | **Room** | **Article** | **Task** | **Event** |
 | [One record and what belongs to it](#product) · One record with relations | Open a product | Open a room, with its reviews | Open an article, with its comments | Open a task, with its comments | Open an event, with its comments |
 | *Not in the shop* | Sizes with a stock of their own | – | Replies to replies | – | – |
@@ -60,6 +58,7 @@ We are still building the shop. So far, its server can list customers and check 
 | [A list with one related record each](#all-orders) · List with a to-one relation | Page through all orders | Page through all bookings | Page through all comments | Page through all timesheets | Page through all events, each with its user |
 | [One record by a code or a slug](#find) · Lookup by an indexed column | Find an order by its tracking number | Find a booking by its number | Find an article by its slug | Find a task by its number | Find an event by its external id |
 | [Totals by day, for a chart](#by-day) · Totals grouped by day | See the sales by day | See the bookings by day | See the comments by day | See the hours by day | See the events by day |
+| *Not in the shop* | – | – | – | – | Events of a period, with a word in them |
 | | **Products** | **Prices** | **Articles** | **Tasks** | **Incoming events** |
 | [Many new records at once](#new-products) · Bulk create | Add 100 products | Add the prices of 100 nights | Add 100 articles | Add 100 tasks from a template | Store 100 events that came in |
 | [Many records, some new and some not](#price-list) · Bulk upsert | Load a price list | Load the new prices of a season | Update articles from a feed | Update tasks from a spreadsheet | Update the users from another system |
@@ -91,31 +90,6 @@ await inCategory.aggregate((a) => ({ total: a.count() })); // 2
 - **Any tool:** for the list, the database can stop after 20 rows. For the total, it has to go through all that match.
 
 Your users wait longer for the total than for the list.
-
-<!-- part: search -->
-
-### A search by a word, with a filter
-
-[Text search with a filter](orm/product-search.md). In the shop, this is *Search for a product*: a word in the name (1), a price range (2), 20 products (3), and how many there are (4).
-
-```ts
-const hits = db.orm.public.Product
-  .where((p) => p.name.ilike(`%${word}%`))           // 1
-  .where((p) => p.priceCents.gte(min))               // 2
-  .where((p) => p.priceCents.lte(max));              // 2
-await hits
-  .orderBy((p) => p.id.asc())                        // 3
-  .limit(20)                                         // 3
-  .include('pictures', (pictures) =>                 // 3
-    pictures.where({ main: true }))                  // 3
-  .all();
-await hits.aggregate((a) => ({ total: a.count() })); // 4
-```
-
-- **Any tool:** for the total, the database has to find every hit.
-- **Your schema:** an ordinary index doesn't find a word inside a text. Without a trigram index, the database reads every row (a sequential scan).
-
-Your users notice it with each search, and most in a large table.
 
 <!-- part: product -->
 
@@ -229,25 +203,25 @@ await db.orm.public.Customer
 ```
 
 - **Prisma 7:** by default, it also fetches the whole history of all 50 rows into the app.
-- **Not clear yet:** with an index on the relation only, here the customer, every way got slow once the histories were long, handwritten SQL, too. **What cures it:** an index that also has the column that you sort by.
+- **Your schema, and Prisma 8:** without an index on the relation, here the customer, Prisma 8 searches the orders once for each row, and Prisma 7 once for all of them. In a new app, Prisma 8 creates this index. An upgrade adds none. An index that also has the column that you sort by makes the list faster still.
 
-Your users notice nothing at first, and wait a third of a second once the histories are long.
+Your users wait 0.7 seconds without the index, and about 10 ms with it.
 
-<!-- chart: two bars for each tool and length of the history, one for each index. The amounts of data are those of the try -->
+<!-- chart: three groups of bars, one for each column. The first group has a scale of its own, with a break that one sees, because its bars are up to about 100 times as long -->
 
-**Median response time by the index: on the customer, and on customer and order id**
+**Median response time by the index, 50 orders each on average**
 
-| | 50 orders each | 1,000 orders each |
-| --- | ---: | ---: |
-| Prisma 8 | 8.5 → 5.7 ms | 354 → 6 ms |
-| Prisma 7 | 14.8 → 12.9 ms | 121 → 107 ms |
-| Prisma 7 with its preview feature `relationJoins` | 14.5 → 4.0 ms | 317 → 5 ms |
-| SQL without an ORM | 6.8 → 3.7 ms | 313 → 4 ms |
+| | No index on the relation | Index on the customer | Index on customer and order id |
+| --- | ---: | ---: | ---: |
+| Prisma 8 | 693 ms | 9.6 ms | 5.8 ms |
+| Prisma 7 | 36 ms | 16 ms | 15 ms |
+| Prisma 7 with its preview feature `relationJoins` | 584 ms | 14 ms | 4.8 ms |
+| SQL without an ORM | 68 ms | 7.4 ms | 3.5 ms |
 
 <!-- sign: calls -->
 <details><summary>Try, not the shop: single calls on a shared machine</summary>
 
-Median of calls one after the other, with a 2.5 ms network round trip to the database, on a machine that others used at the same time. The orders of all customers lie mixed in the table, as they come in over time. Prisma 8.0.1 and 7.10.1, PostgreSQL 18, December 2026. The shop will measure the same, and these figures can still change.
+Median of calls one after the other, with a 2.5 ms network round trip to the database, on a machine that others used at the same time. The orders of all customers lie mixed in the table, as they come in over time. Prisma 8.0.1 and 7.10.1, PostgreSQL 18, December 2026. 10,000 customers with 50 orders each on average, and 50 more with 1,000 each. Without an index, only 12 calls. For SQL without an index, we show one statement that reads the orders of all customers at once. One that searches them for each customer took 684 ms. The shop will measure the same, and these figures can still change.
 
 </details>
 
@@ -400,7 +374,7 @@ await db.query(
 
 - **Prisma 7 and 8:** the ORM has no call that groups by day. On Prisma 8, its SQL query builder has one, with a raw expression for the day. Prisma 7 needs raw SQL.
 - **Any tool:** the database reads all orders of these days, so that should be most of the work, and the tool should hardly matter.
-- **Your code:** if you add up in the app instead, 43,200 orders travel there for 30 numbers. Days without orders are missing from the result.
+- **Your code:** if you add up in the app instead, 14,400 orders travel there for 30 numbers. Days without orders are missing from the result.
 
 Your users wait longer for the chart, the more happens in a day.
 
@@ -442,31 +416,30 @@ Your users wait longer with every row of the file.
 
 <!-- /walk -->
 
-<!-- labels: no table on the page. Its rows feed the map and the request that is open: the sign, the queries as dots, the share as a number for the online shop only, and what the database does as a list. The sign and its condition are for the call shown on Prisma 8, and speak of rows and records, so that they hold in every app. The condition stands beside the sign with its version, where it names one. "Result" says whether a time was measured, in a trial, or is only expected. "Counted" isn't shown: "yes" was counted in a trial, "no" follows from the documentation, and the first run of the shop has to confirm it -->
+<!-- labels: no table on the page. Its rows feed the map and the request that is open: the sign, the queries as dots, and what the database does as a list. The sign and its condition are for the call shown on Prisma 8, and speak of rows and records, so that they hold in every app. The condition stands beside the sign with its version, where it names one. "Result" says whether a time was measured, in a trial, or is only expected. "Counted" isn't shown: "yes" was counted in a trial, "no" follows from the documentation, and the first run of the shop has to confirm it -->
 
 **The work of the database, on Prisma 8**
 
-| Request | Sign | Condition | Queries | What the database does | Planned share | Counted | Result |
-| --- | --- | --- | ---: | --- | ---: | --- | --- |
-| Browse a category | Data | the total | 2 | reads 20 rows by a related record, each with one related record, and counts all that match | 25% | no | expected |
-| Search for a product | Data | the total, also with a trigram index | 2 | reads 20 hits, each with one related record, and counts all hits | 25% | no | expected |
-| Open a product | If | with a limit | 1 | reads 1 row, all its records of one relation, and the latest 5 of another | 30% | no | expected |
-| Add to the cart | If | with a database nearby | 4 | checks the login, reads 1 row, writes 1, and reads 1 with its related records | 6% | no | expected |
-| Check out | Prisma | one for each row that changes | 12, with 3 such rows | checks the login, reads the draft, creates 1 row with 3 related ones, changes 3 rows, and deletes 3 | 2% | no | expected |
-| Look at my orders | If | with a limit | 3 | checks the login, reads 10 rows with two levels of related records, and counts all mine | 6% | no | expected |
-| Look through customers | If | with the sort column in the index. On Prisma 7, also with `relationJoins` | 2 | checks the login, reads 50 rows, and returns the latest 3 related records of each | 2% | yes | trial |
-| See what customers spent | Data | the sum | 2 | checks the login, reads 50 rows, and adds up all related records of each | 2% | no | expected |
-| Import a customer | Prisma | one for each record on two levels | 43 | creates 1 row, 20 related ones, and 1 below each | now and then | yes | trial |
-| Take the next order to pack | If | with an index on status and id | 5 | checks the login, locks 1 row, and changes it | 2% | no | expected |
-| Page through all orders | If | with a cursor | 1 | reads 50 rows, each with one related record | now and then | no | expected |
-| Find an order by its tracking number | If | with an index | 1 | reads 1 row | now and then | no | expected |
-| See the sales by day | Data | the orders of these days | 1 | reads 43,200 rows, and adds them up into 30 | now and then | no | expected |
-| Add 100 products | If | up to 65,535 values | 1 | creates 100 rows | now and then | yes | expected |
-| Load a price list | Prisma | one for each row | 102 | creates or changes 100 rows | now and then | yes | expected |
+| Request | Sign | Condition | Queries | What the database does | Counted | Result |
+| --- | --- | --- | ---: | --- | --- | --- |
+| Browse a category | Data | the total | 2 | reads 20 rows by a related record, each with one related record, and counts all that match | no | expected |
+| Open a product | If | with a limit | 1 | reads 1 row, all its records of one relation, and the latest 5 of another | no | expected |
+| Add to the cart | If | with a database nearby | 4 | checks the login, reads 1 row, writes 1, and reads 1 with its related records | no | expected |
+| Check out | Prisma | one for each row that changes | 12, with 3 such rows | checks the login, reads the draft, creates 1 row with 3 related ones, changes 3 rows, and deletes 3 | no | expected |
+| Look at my orders | If | with a limit | 3 | checks the login, reads 10 rows with two levels of related records, and counts all mine | no | expected |
+| Look through customers | If | with an index on the relation | 2 | checks the login, reads 50 rows, and returns the latest 3 related records of each | yes | trial |
+| See what customers spent | Data | the sum | 2 | checks the login, reads 50 rows, and adds up all related records of each | no | expected |
+| Import a customer | Prisma | one for each record on two levels | 43 | creates 1 row, 20 related ones, and 1 below each | yes | trial |
+| Take the next order to pack | If | with an index on status and id | 5 | checks the login, locks 1 row, and changes it | no | expected |
+| Page through all orders | If | with a cursor | 1 | reads 50 rows, each with one related record | no | expected |
+| Find an order by its tracking number | If | with an index | 1 | reads 1 row | no | expected |
+| See the sales by day | Data | the orders of these days | 1 | reads 14,400 rows, and adds them up into 30 | no | expected |
+| Add 100 products | If | up to 65,535 values | 1 | creates 100 rows | yes | expected |
+| Load a price list | Prisma | one for each row | 102 | creates or changes 100 rows | yes | expected |
 
 <!-- /labels -->
 
-The start and the end of a transaction count as queries, and so does the check of the login, which all requests from the cart on need. We chose the shares of the requests after a bookstore's, published in 1999. The shares of the staff's requests are a guess.
+The start and the end of a transaction count as queries, and so does the check of the login, which all requests from the cart on need.
 
 ## The shop's data, as planned: 500,000 orders of 10,000 customers
 
@@ -494,4 +467,4 @@ This is a shop that has run for years. For each request, we will also measure it
 
 By the team that develops [Prisma ORM ↗](https://www.prisma.io/docs/orm). Prisma 8 is the current version. SQL without an ORM, sent through the `pg` driver, shows how fast the same work can be.
 
-<!-- Sources: spec.md, section 1 (requests, shares, 10,000 customers, 500,000 orders, login check) and section 2 (causes), architecture.md, "Why these tasks" (trigram index, 5,000 products), "What we checked about Prisma 7 and 8" (statements counted) and "Who causes a slow pattern", trials/application-queries (the bookstore, and that apps of all kinds have these queries), shop/seed.sql, shop/schema.sql and shop/prisma8/calls.ts on the branch performance-site. Check out: BEGIN, cart, SAVEPOINT, order, items, RELEASE, 3 products, deletion, COMMIT, because a nested write in a transaction runs in a savepoint of its own (documentation, transactions-and-runtime). The code shown leaves out the reading of the cart, so it sends 10. Response times: architecture.md, "The indexes" (a try), and trials/prisma-8-first-results, "Other calls". Sales by day: spec.md, section 2. Its code follows the documentation of the query builder, and nobody has run it. That Prisma has no call that gives many rows different values: trials/application-queries. Views stand with each article, hours with each timesheet, and prices with each night, so that the query of the other apps is the same. That one record with relations takes one statement on Prisma 8 and one for each table on Prisma 7 follows from an order with its customer and items (1 and 3). The other three apps are examples in which the query has the same shape. They aren't built and aren't measured. -->
+<!-- Sources: spec.md, section 1 (requests, 10,000 customers, 500,000 orders, login check) and section 2 (causes), architecture.md, "Why these tasks" (5,000 products), "What we checked about Prisma 7 and 8" (statements counted) and "Who causes a slow pattern", trials/application-queries (that apps of all kinds have these queries), shop/seed.sql, shop/schema.sql and shop/prisma8/calls.ts on the branch performance-site. Check out: BEGIN, cart, SAVEPOINT, order, items, RELEASE, 3 products, deletion, COMMIT, because a nested write in a transaction runs in a savepoint of its own (documentation, transactions-and-runtime). The code shown leaves out the reading of the cart, so it sends 10. Response times: architecture.md, "The indexes" (a try), and trials/prisma-8-first-results, "Other calls". Sales by day: spec.md, section 2. Its code follows the documentation of the query builder, and nobody has run it. That Prisma has no call that gives many rows different values: trials/application-queries. Views stand with each article, hours with each timesheet, and prices with each night, so that the query of the other apps is the same. That one record with relations takes one statement on Prisma 8 and one for each table on Prisma 7 follows from an order with its customer and items (1 and 3). The other three apps are examples in which the query has the same shape. They aren't built and aren't measured. -->

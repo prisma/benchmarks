@@ -50,7 +50,6 @@ Pages without a link aren't written yet. They keep the addresses given here. The
   - Reading
     - One record with relations · One record and what belongs to it · *Open a product* `/orm/product-page`
     - Pagination with total count · A page of a list, with the total · *Browse a category* `/orm/products-of-a-category`
-    - Text search with a filter · A search by a word, with a filter · *Search for a product* `/orm/product-search`
     - Nested relations · A list on two levels · *Look at my orders* `/orm/my-orders`
     - [Latest related records of each row](orm/customers-with-latest-orders.md) · A list with the latest few of each · *Look through customers* `/orm/customers-with-latest-orders`
     - Counts and sums of related records · A list with totals for each · *See what customers spent* `/orm/what-customers-spent`
