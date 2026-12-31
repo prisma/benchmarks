@@ -59,6 +59,7 @@ const NO_FIGURES: Record<Missing['reason'], string> = {
   'the tool failed': 'the tool failed',
   'the test failed': 'the benchmark itself failed',
   'not measured': 'not measured',
+  'left out on purpose': 'left out on purpose',
 };
 
 /** In Markdown. The first cell of each row names it. */
@@ -67,8 +68,7 @@ export function markdownTable(title: string, columns: string[], rows: string[][]
   return `${title}\n\n${lines.map((line) => `| ${line.join(' | ')} |`).join('\n')}`;
 }
 
-/** The name of a row. */
-const rowOf = (each: Measurement) =>
+const rowLabel = (each: Measurement) =>
   `${each.task.name}, ${each.step.startsWith('alone') ? 'alone, ' : ''}${loadLabel(each)}`;
 
 /** What stands in a cell, with its notes, or why there is no figure. */
@@ -96,7 +96,7 @@ function table(
       (each.figures === undefined || show(each.figures, 1) !== undefined),
   );
   const tools = [...new Set(run.measurements.map(toolOf))].sort();
-  const rows = Map.groupBy(some, rowOf);
+  const rows = Map.groupBy(some, rowLabel);
   const cells = [...rows].map(([name, each]) => [
     name,
     ...tools.map((tool) =>
@@ -109,7 +109,7 @@ function table(
   return markdownTable(title, tools, cells);
 }
 
-/** Each faster option after the main way of the same tool: a row for each task, and a column for each option. */
+/** A column for each faster option. Each cell shows the main way of the same tool → the option. */
 function optionTable(
   title: string,
   run: Run,
@@ -122,13 +122,13 @@ function optionTable(
     (each) => `${toolOf(each)}, ${each.way.option}`,
   );
   const columns = [...options].sort(([a], [b]) => a.localeCompare(b));
-  const rows = [...new Set(columns.flatMap(([, each]) => each.map(rowOf)))].map((row) => [
+  const rows = [...new Set(columns.flatMap(([, each]) => each.map(rowLabel)))].map((row) => [
     row,
     ...columns.map(([, each]) => {
-      const faster = each.find((one) => rowOf(one) === row);
+      const faster = each.find((one) => rowLabel(one) === row);
       if (faster === undefined) return '';
       const main = some.find(
-        (one) => isMain(one) && rowOf(one) === row && toolOf(one) === toolOf(faster),
+        (one) => isMain(one) && rowLabel(one) === row && toolOf(one) === toolOf(faster),
       );
       return `${cellOf(main, show)} → ${cellOf(faster, show)}`;
     }),
@@ -140,11 +140,39 @@ function optionTable(
   );
 }
 
+/** Which requests go without the option in the whole traffic. */
+const mainWayNotesOf = ({ measurements }: Run): string[] => [
+  ...new Set(
+    measurements.flatMap(({ way, tool }) =>
+      (way.mainWayFor ?? []).map(
+        (name) =>
+          `In the whole traffic, ${tool.name} (${tool.version}) with ${way.option} sends "${name}" as without the option, because the option makes it slower. Alone, it is measured with the option.`,
+      ),
+    ),
+  ),
+];
+
+/** How the two shops differ. */
+function shopsNoteOf({ measurements }: Run): string {
+  const about = (name: 'young' | 'grown') => {
+    const shop = measurements.find(({ conditions }) => conditions.shop.name === name)?.conditions
+      .shop;
+    return (
+      shop && `${shop.customers} customers with ${shop.ordersPerCustomer} orders each on average`
+    );
+  };
+  return `The young shop has ${about('young')}. All other rows are from the grown shop, with ${about('grown')}.`;
+}
+
 export function tablesOf(run: Run): string {
   const isLate = run.measurements.some(({ figures }) => figures && lateNote(figures) !== '');
   const isWhole = ({ step, task }: Measurement) => task.shares !== undefined && step !== 'warm-up';
   const isAlone = ({ step }: Measurement) => step.startsWith('alone');
   const isMaximum = ({ step }: Measurement) => step.endsWith('maximum');
+  const isMaximumOfTable = (each: Measurement) =>
+    isMaximum(each) && (isWhole(each) || isAlone(each));
+  const throughputOf = ({ perSecond, machine }: Figures) =>
+    `${perSecond.toFixed(0)}, ${bottleneckOf(machine)}`;
   const hasRate = ({ step }: Measurement) => !step.endsWith('maximum') && step !== 'warm-up';
   const { processor, cores, memoryGb, system } = run.machine;
   return [
@@ -158,8 +186,8 @@ export function tablesOf(run: Run): string {
     table(
       'Maximum throughput: answers per second, and what limited it',
       run,
-      (each) => isMaximum(each) && (isWhole(each) || isAlone(each)),
-      ({ perSecond, machine }) => `${perSecond.toFixed(0)}, ${bottleneckOf(machine)}`,
+      isMaximumOfTable,
+      throughputOf,
     ),
     table(
       'CPU time of the server in ms for each request',
@@ -182,19 +210,29 @@ export function tablesOf(run: Run): string {
       ? []
       : [
           optionTable(
-            'Faster options: median response time in ms, of the main way → with the option',
+            'Faster options: response time in ms, median and 95th percentile, without the option → with it',
             run,
             (each) => isAlone(each) && hasRate(each),
             ({ responseTimes }) =>
-              responseTimes?.length ? digits(quantileOf(responseTimes, 0.5)) : undefined,
+              responseTimes?.length ? medianAndP95Of(responseTimes) : undefined,
           ),
           optionTable(
-            'Faster options: maximum throughput in answers per second, of the main way → with the option',
+            'Faster options: maximum throughput in answers per second, and what limited it, without the option → with it',
             run,
-            (each) => isMaximum(each) && (isWhole(each) || isAlone(each)),
-            ({ perSecond }) => perSecond.toFixed(0),
+            isMaximumOfTable,
+            throughputOf,
           ),
+          optionTable(
+            'Faster options: CPU time of the server in ms for each request, without the option → with it',
+            run,
+            (each) => isAlone(each) || isMaximumOfTable(each),
+            ({ cpuMsPerRequest }) => cpuMsPerRequest?.toFixed(2),
+          ),
+          ...mainWayNotesOf(run),
         ]),
+    ...(run.measurements.some(({ conditions }) => conditions.shop.name === 'young')
+      ? [shopsNoteOf(run)]
+      : []),
     ...(isLate
       ? [
           `"Sent late" means that the load generator sent at least 5% of these requests over ${LATE_MS} ms after they were due. The response times include that.`,

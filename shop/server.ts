@@ -7,7 +7,7 @@ const { SHOP_DATABASE_URL: databaseUrl = '', SHOP_YOUNG_DATABASE_URL: youngDatab
 export const CATEGORY_PAGE_SIZE = 20;
 
 /** Opens the database at an address, and returns the calls to it. */
-export type CallsOf = (databaseUrl: string) => Calls | Promise<Calls>;
+export type OpenCalls = (databaseUrl: string) => Calls | Promise<Calls>;
 
 /** What each tool has to do. The answers of all tools have the same fields. */
 export interface Calls {
@@ -28,6 +28,8 @@ export interface Calls {
   customersWithSpending(after: number): PromiseLike<object[]>;
   /** Marks the oldest open order that nobody else is taking as being packed, and returns it. */
   takeOrderToPack(): PromiseLike<object | null>;
+  /** The same with its query prepared. Only Prisma 8's prepared-queries.ts has it, and says why. */
+  takeOrderToPackPrepared?(): PromiseLike<object | null>;
   /** The latest 20 orders, or those before an order, each with its customer. */
   allOrders(before?: number): PromiseLike<object[]>;
   orderWithTrackingNumber(trackingNumber: string): PromiseLike<object | null>;
@@ -71,7 +73,7 @@ async function sessionOf(calls: Calls, { authorization }: ShopRequest) {
 }
 
 /** The path below which the young shop is, if there is one beside the main shop. */
-const YOUNG_SHOP = '/young';
+const YOUNG_PATH = '/young';
 
 interface Shops {
   readonly main: Calls;
@@ -86,8 +88,8 @@ const foundOr404 = (body: object | null, ifNone: string): Answer =>
 
 async function route(shops: Shops, request: ShopRequest): Promise<Answer> {
   const { pathname, searchParams } = new URL(request.url ?? '/', 'http://localhost');
-  const isYoung = pathname.startsWith(`${YOUNG_SHOP}/`);
-  const [, kind, id = ''] = (isYoung ? pathname.slice(YOUNG_SHOP.length) : pathname).split('/');
+  const isYoung = pathname.startsWith(`${YOUNG_PATH}/`);
+  const [, kind, id = ''] = (isYoung ? pathname.slice(YOUNG_PATH.length) : pathname).split('/');
   const numberOf = (name: string) => Number(searchParams.get(name) ?? undefined);
   const page = `${request.method} ${kind}`;
   const calls = await (isYoung ? shops.young() : shops.main);
@@ -113,8 +115,11 @@ async function route(shops: Shops, request: ShopRequest): Promise<Answer> {
       return [200, await calls.customerList(numberOf('after'))];
     case 'GET spending':
       return [200, await calls.customersWithSpending(numberOf('after'))];
-    case 'POST packing':
-      return foundOr404(await calls.takeOrderToPack(), 'No open order is free to pack');
+    case 'POST packing': {
+      const take = id === 'prepared' ? calls.takeOrderToPackPrepared : calls.takeOrderToPack;
+      if (take === undefined) return [404, 'No such page'];
+      return foundOr404(await take(), 'No open order is free to pack');
+    }
     case 'GET all-orders':
       return [
         200,
@@ -182,17 +187,18 @@ function serveOnBun(shops: Shops, bun: Bun): void {
  *   and for the staff GET /customers?after=<id>, GET /spending?after=<id>, POST /packing,
  *   GET /all-orders?before=<id> and GET /tracking/<tracking number>.
  * All but the first two need a session, as `authorization: Bearer <token>`. Who belongs to the staff isn't checked.
+ * POST /packing/prepared does the same as POST /packing, and is there for Prisma 8 with prepared queries.
  * GET /pool isn't part of the shop: it tells the measurement how busy the connections are.
  * The shop is in the database at SHOP_DATABASE_URL. All of this is also there below /young, from the
  * database at SHOP_YOUNG_DATABASE_URL.
  */
-export async function serve(callsOf: CallsOf): Promise<void> {
-  const main = await callsOf(databaseUrl);
-  let young: ReturnType<CallsOf> | undefined;
+export async function serve(openCalls: OpenCalls): Promise<void> {
+  const main = await openCalls(databaseUrl);
+  let young: ReturnType<OpenCalls> | undefined;
   const shops: Shops = {
     main,
     young() {
-      young ??= callsOf(youngDatabaseUrl);
+      young ??= openCalls(youngDatabaseUrl);
       return young;
     },
   };

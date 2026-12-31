@@ -74,13 +74,8 @@ export const POSTGRES_SETTINGS = {
   'pg_stat_statements.track_planning': 'on',
 };
 
-/** A fresh copy of each shop. */
-export type WithFreshShops<Name extends string> = <T>(
-  use: (fresh: Record<Name, FreshDatabase>) => Promise<T>,
-) => Promise<T>;
-
 export interface MeasuredDatabase<Name extends string = Size['name']> {
-  readonly withFreshShops: WithFreshShops<Name>;
+  readonly shops: Record<Name, WithFreshDatabase>;
   readonly network: Network;
   readonly pid: number;
   /** Such as `PostgreSQL 18.7`. */
@@ -104,14 +99,11 @@ export async function prepareMeasuredDatabase<Name extends string>(
   if (network.address !== undefined) url.host = network.address;
   const { rows } = await (await connectWhenReady(url.href)).query('show server_version');
   const version = `PostgreSQL ${rows[0].server_version.split(' ')[0]}`;
-  let withFreshShops: WithFreshShops<string> = (use) => use({});
+  const shops: Record<string, WithFreshDatabase> = {};
   for (const [name, size] of Object.entries<Size>(sizes)) {
-    const withOthers = withFreshShops;
-    const withThis = await fill(url.href, size, name);
-    withFreshShops = (use) =>
-      withOthers((others) => withThis((fresh) => use({ ...others, [name]: fresh })));
+    shops[name] = await fill(url.href, size, name);
   }
-  return { withFreshShops, network, pid, version };
+  return { shops, network, pid, version };
 }
 
 /** `name` tells the shops in one PostgreSQL apart. */

@@ -41,13 +41,15 @@ const measured = (one: Client, ms: number) =>
   measurementsWithoutFigures(one, plan, 'PostgreSQL 1.0', {
     reason: 'the test failed',
     details: '',
-  }).map(({ missing: _, ...each }) => ({
-    ...each,
-    figures: {
-      perSecond: 1234,
-      responseTimes: countsOf([...Array(150).fill(ms * 1000), ...Array(50).fill(9000)]),
-    },
-  }));
+  }).map(({ missing, ...each }) => {
+    if (missing?.reason === 'left out on purpose') return { ...each, missing };
+    const responseTimes = countsOf([...Array(150).fill(ms * 1000), ...Array(50).fill(9000)]);
+    const machine = {
+      ...{ busyCores: { server: 0.96, database: 1, loadGenerator: 0.1 }, stolenCores: 0 },
+      measuredRoundTripMs: [1, 1] as [number, number],
+    };
+    return { ...each, figures: { perSecond: 1234, cpuMsPerRequest: ms, responseTimes, machine } };
+  });
 const measurements = measured(client, 4);
 const run: Omit<Run, 'format'> = {
   id: 'one',
@@ -200,14 +202,16 @@ test('a wrong answer of one shop takes no figures from the other', () => {
 const faster: Client = {
   ...client,
   way: { role: 'faster option', option: 'relationJoins', code: 'calls.ts' },
-  onlyRequests: ['checkout', 'my orders'],
+  requestsAlone: ['checkout', 'my orders'],
 };
 
 test('a faster option has the maximum of the whole traffic, and its requests alone in both shops', () => {
-  const alone = stepsOf(plan, faster).filter(({ step }) => step.startsWith('alone'));
-  const names = alone.map(({ step, shop, requests }) => `${step}, ${shop}, ${requests[0]?.name}`);
+  const steps = stepsOf(plan, faster).filter(({ leftOut }) => leftOut === undefined);
+  const alone = steps.filter(({ step }) => step.startsWith('alone'));
   assert.deepEqual(
-    names.sort(),
+    alone
+      .map(({ step, shopName, requests }) => `${step}, ${shopName}, ${requests[0]?.name}`)
+      .sort(),
     ['checkout', 'my orders']
       .flatMap((name) => [
         `alone, little traffic, grown, ${name}`,
@@ -216,9 +220,10 @@ test('a faster option has the maximum of the whole traffic, and its requests alo
       ])
       .sort(),
   );
-  const others = stepsOf(plan, faster).filter(({ step }) => !step.startsWith('alone'));
   assert.deepEqual(
-    others.map(({ step, shop, roundTripMs }) => `${step}, ${shop}, ${roundTripMs} ms`),
+    steps
+      .filter(({ step }) => !step.startsWith('alone'))
+      .map(({ step, shopName, roundTripMs }) => `${step}, ${shopName}, ${roundTripMs} ms`),
     [
       'warm-up, grown, 1 ms',
       'whole traffic, maximum, grown, 1 ms',
@@ -228,11 +233,54 @@ test('a faster option has the maximum of the whole traffic, and its requests alo
   );
 });
 
-test('the tables show a faster option after the main way, and only there', () => {
+test('what is left out on purpose has a record that says so, also if the tool fails or answers wrongly', () => {
+  const failed = measurementsWithoutFigures(faster, plan, 'PostgreSQL 1.0', {
+    ...{ reason: 'the tool failed', details: '' },
+  });
+  assert.equal(failed.length, measurements.length);
+  const leftOut = withoutWrongFigures(failed, 'grown', [problem('something else')]).filter(
+    ({ missing }) => missing?.reason === 'left out on purpose',
+  );
+  // The whole traffic at 4 rates, with 8 requests in it, and 8 requests in 3 steps alone.
+  assert.equal(leftOut.length, 4 * 9 + 8 * 3);
+});
+
+const PACKING = 'next order to pack';
+const prepared: Client = {
+  ...client,
+  way: { role: 'faster option', option: 'prepared queries', code: 'calls.ts' },
+  pathsAlone: { [PACKING]: '/packing/prepared' },
+};
+
+test('a request with a path of its own is sent there only alone, and the records of the traffic say so', () => {
+  const size = { ...GROWN, ...stock };
+  const pathsIn = (isAlone: boolean) =>
+    new Set(
+      stepsOf(plan, prepared)
+        .filter(({ step }) => step.startsWith('alone') === isAlone)
+        .flatMap(({ requests }) => requests.filter(({ name }) => name === PACKING))
+        .map(({ next }) => next({ size, nextCart: () => 1, useOpenOrder() {} }, () => 0).path),
+    );
+  assert.deepEqual([...pathsIn(true)], ['/packing/prepared']);
+  assert.deepEqual([...pathsIn(false)], ['/packing']);
+  for (const { step, way } of measured(prepared, 3)) {
+    assert.deepEqual(way.mainWayFor, step.startsWith('alone') ? undefined : [PACKING]);
+  }
+});
+
+test('the tables show a faster option after the main way, with its limit and CPU time, and only there', () => {
   const file = join(folder, 'options.json');
-  writeRun(file, { ...run, measurements: [...measurements, ...measured(faster, 3)] });
+  const all = [...measurements, ...measured(faster, 3), ...measured(prepared, 2)];
+  writeRun(file, { ...run, measurements: all });
   const tables = tablesOf(readRun(file));
-  assert.match(tables, /^\| checkout, alone, 10 per second, young shop \| 4\.\d\d → 3\.\d\d \|$/m);
-  assert.match(tables, /^\| whole traffic, maximum, 5 ms to the database \| \d+ → \d+ \|$/m);
-  assert.match(tables, /^\| checkout, alone, 10 per second \| 4\.0\d, (8\.9|9\.0)\d \|$/m);
+  const has = (row: RegExp) => assert.match(tables, new RegExp(`^\\| ${row.source} \\|$`, 'm'));
+  has(/checkout, alone, 10 per second \| 4\.0\d, (8\.9|9\.0)\d/);
+  has(
+    /checkout, alone, 10 per second, young shop \| 4\.\d\d, \S+ → 1\.99, \S+ \| 4\.\d\d, \S+ → 3\.\d\d, \S+/,
+  );
+  has(
+    /whole traffic, maximum, 5 ms to the database \| 1234, app → 1234, app \| 1234, app → 1234, app/,
+  );
+  has(/whole traffic, maximum, 5 ms to the database \| 4\.00 → 2\.00 \| 4\.00 → 3\.00/);
+  assert.match(tables, /with prepared queries sends "next order to pack" as without the option/);
 });

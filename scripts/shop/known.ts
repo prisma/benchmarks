@@ -111,11 +111,11 @@ test('a server that does nothing: the load generator can send more than any tool
 });
 
 test('the round trip to the database', async () => {
-  const { withFreshShops, network } = await prepareMeasuredDatabase({ shop: CHECK_SIZE }, [
+  const { shops, network } = await prepareMeasuredDatabase({ shop: CHECK_SIZE }, [
     databaseCore,
     secondDatabaseCore,
   ]);
-  await withFreshShops(async ({ shop: { database } }) => {
+  await shops.shop(async ({ database }) => {
     network.setRoundTrip(0);
     const without = await measureRoundTrip(database);
     for (const ms of [1, 5]) {

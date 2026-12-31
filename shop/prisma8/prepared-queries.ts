@@ -9,7 +9,7 @@ const TEXT = 'pg/text@1';
  * The same tasks as in calls.ts, but each query that reads is built once, when the server starts. Queries that
  * write can't be prepared with the ORM, so those are the same, and calls.ts explains them.
  */
-export async function preparedCallsOf(databaseUrl: string): Promise<Calls> {
+export async function openPreparedCalls(databaseUrl: string): Promise<Calls> {
   const db = openDatabase(databaseUrl);
   const { Cart, CartItem, Customer, Order, Product, Session } = db.orm.public;
   const latestOrders = Order.orderBy((o) => o.id.desc())
@@ -91,8 +91,7 @@ export async function preparedCallsOf(databaseUrl: string): Promise<Calls> {
       )
       .prepared.first(),
   );
-  // The ORM sends 'open' as a parameter. From the sixth time on, PostgreSQL uses one plan for all values, and that
-  // can't use the index of only the open orders. So in the grown shop, this is much slower than in calls.ts.
+  // Only for takeOrderToPackPrepared().
   const oldestOpenOrder = await db.prepare({}, () =>
     Order.where({ status: 'open' })
       .orderBy((o) => o.id.asc())
@@ -189,7 +188,22 @@ export async function preparedCallsOf(databaseUrl: string): Promise<Calls> {
       }));
     },
 
+    // Not prepared, because it would be much slower, and hide what the other requests gain: the ORM sends 'open' as
+    // a parameter. From the sixth time on, PostgreSQL may use one plan for all values, and that can't use the index
+    // of only the open orders.
     takeOrderToPack: () =>
+      db.transaction(async (tx) => {
+        const { Order } = tx.orm.public;
+        const next = await Order.where({ status: 'open' })
+          .orderBy((o) => o.id.asc())
+          .forUpdate({ skipLocked: true })
+          .first();
+        if (next === null) return null;
+        return Order.where({ id: next.id }).updateFirst({ status: 'packing' });
+      }),
+
+    // Measured alone, to show how much slower it is.
+    takeOrderToPackPrepared: () =>
       db.transaction(async (tx) => {
         const next = await oldestOpenOrder.query(tx, {});
         if (next === null) return null;

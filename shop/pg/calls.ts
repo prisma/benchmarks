@@ -1,7 +1,7 @@
 import pg from 'pg';
 import { CATEGORY_PAGE_SIZE, type Calls, CheckoutRefused } from '../server.ts';
 
-export function poolOf(databaseUrl: string): pg.Pool {
+export function openPool(databaseUrl: string): pg.Pool {
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 10 });
   // Without a listener, an idle connection that breaks would end the process. The pool opens a new one.
   pool.on('error', (error) => console.error(error.message));

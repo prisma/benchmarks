@@ -213,7 +213,9 @@ Each tool also has a way that needs an extra step. We measure it beside the plai
 
 If several builds of Prisma 8 are named, only the first one is also measured with prepared queries.
 
-**A prepared query can also be slower.** From the sixth time on that a connection runs one, PostgreSQL may use the same plan for all values of its parameters. Prisma 8 sends the `'open'` of "Next order to pack" as a parameter, too, and a plan for every status can't use the index that has only the open orders. So this request takes many times as long in the grown shop as without preparing. We measure it as the documentation teaches it.
+**If preparing makes a task of Prisma 8 slower alone, the whole traffic sends its query unprepared,** and the result names the task. So far, this is only the next order to pack, which becomes many times slower in the grown shop. It is only 2% of the traffic, but prepared, it would hide what all the other requests gain. Alone, we measure it prepared as well as plain, so that you can see what it costs.
+
+The cause is that Prisma 8 sends the `'open'` in this query as a parameter. From the sixth time on that a connection runs a prepared query, PostgreSQL may use the same plan for all values, and a plan for every status can't use the index that has only the open orders.
 
 ### Measure it
 
@@ -236,7 +238,7 @@ One server after the other, in random order, goes through these steps, in the gr
 | Traffic | the whole traffic at 100, 200 and 400 requests per second, as far as that is within 80% of the server's maximum, and at these 80% | 60 each |
 | Little traffic | each request alone, 10 times per second, in the grown and in the young shop, all in random order. Before that, the whole traffic goes to the young shop for 10 seconds, which don't count | 30 each |
 
-A faster option goes through all but the step "Traffic".
+A faster option goes through all but the step "Traffic". The server opens the young shop only just before "Little traffic".
 
 - **Requests arrive at random moments and don't wait for slow answers,** as with real users, and an answer's time counts from the moment when its request was due. If a server stands still for 300 ms, a program that waited for it would send nothing meanwhile, and its numbers would hide the stop. Only for the maximum are there always 32 requests under way.
 - **A server has one core and 2 GB of memory,** PostgreSQL has two cores, keeps its files in memory, and vacuums only before each step, so that no tool is slowed by the rows that it changed in earlier ones (`POSTGRES_SETTINGS` in `scripts/shop/database.ts`), and what sends the requests has the fourth core. The round trip is 1 ms unless a step says otherwise.

@@ -56,7 +56,7 @@ await main(async () => {
     for (const problem of problems) console.log(`  ${problem}`);
     if (problems.length > 0) failed++;
   }
-  // Node and Bun are one column where a tool sends as many statements on both.
+  // Node and Bun share a column if a tool sends the same number of statements on both.
   const columns = [
     ...Map.groupBy(statements, ([name, counts]) =>
       JSON.stringify([name.replace(/ on .*/, ''), counts]),

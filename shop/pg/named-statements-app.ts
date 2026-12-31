@@ -1,4 +1,4 @@
 import { serve } from '../server.ts';
-import { namedCallsOf } from './named-statements.ts';
+import { openCallsWithNamedStatements } from './named-statements.ts';
 
-await serve(namedCallsOf);
+await serve(openCallsWithNamedStatements);

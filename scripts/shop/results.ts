@@ -4,7 +4,7 @@ import type { Counts } from './counts.ts';
 import type { Pause } from './pauses.ts';
 import type { Load } from './traffic.ts';
 
-/** The code that does the tasks, and what it is among the ways of this tool. */
+/** One way to do the tasks with a tool: the usual one, or one with an option that is meant to make it faster. */
 export interface Way {
   /** `main` is how users of the tool do it, as its documentation teaches. `faster option` takes an extra step. */
   readonly role: 'main' | 'faster option';
@@ -12,6 +12,8 @@ export interface Way {
   readonly option?: 'named statements' | 'relationJoins' | 'prepared queries';
   /** The file in this repository. */
   readonly code: string;
+  /** In the whole traffic: the requests that are sent as in the main way, because the option would slow them down. */
+  readonly mainWayFor?: readonly string[];
 }
 
 /** The version of the file's format. Raise it when `readRun` can no longer read older files. */
@@ -101,13 +103,15 @@ export interface Missing {
   /**
    * `the tool failed` is a result of the tool in this step. `the test failed` says nothing about the
    * tool, and neither does `not measured`: nothing was sent, because of what happened in an earlier step.
+   * `left out on purpose` is what no run measures.
    */
   readonly reason:
     | 'above 80% of the maximum'
     | 'wrong answers'
     | 'the tool failed'
     | 'the test failed'
-    | 'not measured';
+    | 'not measured'
+    | 'left out on purpose';
   readonly details: string;
   readonly failedRequests?: FailedRequests;
 }

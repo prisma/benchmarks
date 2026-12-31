@@ -8,7 +8,7 @@ import contractJson from './contract.json' with { type: 'json' };
 export const openDatabase = (url: string) =>
   postgres({ contract: contractFromJson<Contract>(contractJson), url });
 
-export function callsOf(databaseUrl: string): Calls {
+export function openCalls(databaseUrl: string): Calls {
   const db = openDatabase(databaseUrl);
   const { CartItem, Customer, Order, Product, Session } = db.orm.public;
   return {

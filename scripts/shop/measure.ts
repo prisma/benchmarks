@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util';
 import { commitAt, output, root } from '../builds.ts';
 import { run as runProgram } from '../processes.ts';
 import { allowedCores, main, onCores, requireNode, requireOnlyRun, shuffled } from '../tools.ts';
-import { answersOf, problemsOf, requireNoneUnexpected } from './answers.ts';
+import { answersOf, type Problem, problemsOf, requireNoneUnexpected } from './answers.ts';
 import {
   type Client,
   prepareClients,
@@ -27,8 +27,8 @@ import {
 import { tablesOf } from './tables.ts';
 import { isRunning } from './usage.ts';
 
-// Checkouts and packing only during its warm-up and at 10 requests per second, so it needs little stock.
-const YOUNG_SHOP = { ...YOUNG, openCarts: 50_000, cartsToCheckOut: 10_000, openOrders: 10_000 };
+// The young shop has only a short warm-up and 10 requests per second, so it needs few carts and open orders.
+const YOUNG_SIZE = { ...YOUNG, openCarts: 50_000, cartsToCheckOut: 10_000, openOrders: 10_000 };
 
 /** Seconds for each step, and the sizes of the shops. */
 const PLANS = {
@@ -38,7 +38,7 @@ const PLANS = {
     // `pg` would use up about 52,000 carts and 68,000 open orders in a full run, calculated from a short one.
     sizes: {
       grown: { ...GROWN, openCarts: 200_000, cartsToCheckOut: 150_000, openOrders: 150_000 },
-      young: YOUNG_SHOP,
+      young: YOUNG_SIZE,
     },
   },
   short: {
@@ -46,7 +46,7 @@ const PLANS = {
     ...{ maximumSeconds: 1, trafficSeconds: 2, aloneSeconds: 1.5 },
     sizes: {
       grown: { ...GROWN, openCarts: 50_000, cartsToCheckOut: 25_000, openOrders: 25_000 },
-      young: YOUNG_SHOP,
+      young: YOUNG_SIZE,
     },
   },
 };
@@ -85,17 +85,18 @@ await main(async () => {
 
   const generator = await prepareLoadGenerator();
   const all = await prepareClients(positionals.length > 0 ? positionals : ['latest']);
-  // The code of an option is the same on both runtimes, and `shop:check` compares its answers on both.
+  // A short run measures the faster options only on Node. Their code is the same on Bun, and `shop:check`
+  // compares the answers on both.
   const clients = values.short
     ? all.filter(({ way, runtime }) => way.role === 'main' || runtime.startsWith('Node'))
     : all;
   const [reference] = clients;
   if (reference === undefined) throw new Error('There is nothing to measure.');
   console.error(
-    `Filling two shops with ${ordersIn(plan.sizes.grown)} and ${ordersIn(plan.sizes.young)} orders`,
+    `Filling two shops: a grown one with ${ordersIn(plan.sizes.grown)} orders, and a young one with ${ordersIn(plan.sizes.young)}`,
   );
   const database = await prepareMeasuredDatabase(plan.sizes, [databaseCore, secondDatabaseCore]);
-  const { withFreshShops, network } = database;
+  const { shops, network } = database;
   network.setRoundTrip(1);
 
   const start = new Date().toISOString();
@@ -120,53 +121,65 @@ await main(async () => {
   };
 
   const serve = (client: Client) =>
-    withFreshShops(({ grown, young }) =>
-      startShop(client, grown.url, {
-        limits: { cores: [serverCore], memoryGb: SERVER_MEMORY_GB },
-        youngDatabaseUrl: young.url,
-      }),
-    ).catch(async (error) => {
-      // If this fails, too, the tool isn't to blame.
-      await requireMemoryLimit();
-      throw error;
-    });
-  const answersWithFreshRows = (shop: ShopServer) =>
-    withFreshShops(async ({ grown, young }) => ({
-      grown: await answersOf(shop, grown),
-      young: await answersOf(youngShopOf(shop), young),
-    }));
+    shops
+      .grown((grown) =>
+        shops.young((young) =>
+          startShop(client, grown.url, {
+            limits: { cores: [serverCore], memoryGb: SERVER_MEMORY_GB },
+            youngDatabaseUrl: young.url,
+          }),
+        ),
+      )
+      .catch(async (error) => {
+        // If this fails, too, the tool isn't to blame.
+        await requireMemoryLimit();
+        throw error;
+      });
+  const answersIn = {
+    grown: (shop: ShopServer) => shops.grown((fresh) => answersOf(shop, fresh)),
+    young: (shop: ShopServer) => shops.young((fresh) => answersOf(youngShopOf(shop), fresh)),
+  };
 
   const model = await serve(reference);
-  const expected = await answersWithFreshRows(model).finally(model.stop);
-  requireNoneUnexpected(expected.grown);
-  requireNoneUnexpected(expected.young);
+  const expected = await (async () => ({
+    grown: requireNoneUnexpected(await answersIn.grown(model)),
+    young: requireNoneUnexpected(await answersIn.young(model)),
+  }))().finally(model.stop);
 
   /** A client that starts to answer wrongly may look fast, so the same server is asked before and after. */
   async function measure(client: Client, shop: ShopServer): Promise<Measurement[]> {
-    const problemsNow = async () => {
-      const { grown, young } = await answersWithFreshRows(shop);
-      return {
-        grown: problemsOf(expected.grown, grown),
-        young: problemsOf(expected.young, young),
-      };
-    };
-    const { grown, young } = await problemsNow();
-    const measured = await withFreshShops((fresh) =>
-      measureSteps({ client, shop, fresh, database, generator, loadCore, plan, id }),
-    );
+    const problems: Record<'grown' | 'young', Problem[]> = { grown: [], young: [] };
     // A server that has ended can't be asked, and its measurements say so.
-    if (isRunning(shop.pid)) {
-      const after = await problemsNow();
-      grown.push(...after.grown);
-      young.push(...after.young);
-    }
-    for (const { details } of grown) console.error(`  ${details}`);
-    for (const { details } of young) console.error(`  In the young shop: ${details}`);
-    return withoutWrongFigures(withoutWrongFigures(measured, 'grown', grown), 'young', young);
+    const ask = async (name: 'grown' | 'young') => {
+      if (isRunning(shop.pid)) {
+        problems[name].push(...problemsOf(expected[name], await answersIn[name](shop)));
+      }
+    };
+    await ask('grown');
+    const measured = await shops.grown((grown) =>
+      measureSteps({
+        ...{ client, shop, grown, database, generator, loadCore, plan, id },
+        async withYoung(use) {
+          await ask('young');
+          return shops.young(use);
+        },
+      }),
+    );
+    await ask('grown');
+    await ask('young');
+    for (const { details } of problems.grown) console.error(`  ${details}`);
+    for (const { details } of problems.young) console.error(`  In the young shop: ${details}`);
+    const withoutGrown = withoutWrongFigures(measured, 'grown', problems.grown);
+    return withoutWrongFigures(withoutGrown, 'young', problems.young);
   }
 
   const minutesOf = (client: Client) =>
-    Math.ceil(stepsOf(plan, client).reduce((sum, { seconds }) => sum + seconds, 0) / 60);
+    Math.ceil(
+      stepsOf(plan, client).reduce(
+        (sum, { seconds, leftOut }) => sum + (leftOut ? 0 : seconds),
+        0,
+      ) / 60,
+    );
   const measurements: Measurement[] = [];
   for (const [i, client] of order.entries()) {
     console.error(`${i + 1} of ${order.length}: ${client.name}, about ${minutesOf(client)} min`);

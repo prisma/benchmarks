@@ -1,4 +1,4 @@
 import { serve } from '../server.ts';
-import { callsOf, poolOf } from './calls.ts';
+import { callsOf, openPool } from './calls.ts';
 
-await serve((databaseUrl) => callsOf(poolOf(databaseUrl)));
+await serve((databaseUrl) => callsOf(openPool(databaseUrl)));

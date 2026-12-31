@@ -25,8 +25,13 @@ export interface Client {
   readonly name: string;
   readonly tool: Tool;
   readonly way: Way;
-  /** The names of the requests that the way changes, if not all. The others aren't measured alone. */
-  readonly onlyRequests?: readonly string[];
+  /** The requests that this way changes, if not all. The others are measured only within the whole traffic. */
+  readonly requestsAlone?: readonly string[];
+  /**
+   * Requests that this way does as the main way does in the whole traffic, and with its option when they are
+   * measured alone: the path to which they are then sent.
+   */
+  readonly pathsAlone?: Readonly<Record<string, string>>;
   /** Its name and version. */
   readonly runtime: string;
   readonly command: string[];
@@ -39,18 +44,32 @@ const SHOP_APPS: Apps = {
   buildsFolder: 'shop',
 };
 
-/** Those that load related records. */
+/** The requests that load related records. `relationJoins` changes only these. */
 const RELATION_JOINS_REQUESTS = [
   ...['product page', 'category', 'add to cart', 'my orders', 'checkout'],
   'customers with their latest orders',
 ];
+
+/**
+ * The tasks that are slower alone when Prisma 8's query is prepared. The whole traffic sends these unprepared,
+ * because one of them could hide what all others gain, and its result names them. Alone, they go to this path,
+ * where the query is prepared. If a run shows the same of another task, it belongs here, too.
+ */
+const SLOWER_WHEN_PREPARED = {
+  // PostgreSQL then can't use the index of only the open orders (see shop/prisma8/prepared-queries.ts).
+  'next order to pack': '/packing/prepared',
+};
 
 /** Generates both clients of Prisma 7. They differ only in the preview feature. */
 async function generatePrisma7(): Promise<void> {
   const folder = join(root, 'shop/prisma7');
   const schema = readFileSync(join(folder, 'schema.prisma'), 'utf8');
   const output = 'output              = "./client"';
-  if (!schema.includes(output)) throw new Error(`shop/prisma7/schema.prisma has no line ${output}`);
+  if (!schema.includes(output)) {
+    throw new Error(
+      `Can't generate the client of Prisma 7 with relationJoins: scripts/shop/clients.ts looks in shop/prisma7/schema.prisma for \`${output}\`, with exactly these spaces, and didn't find it. Restore it, or change both files.`,
+    );
+  }
   writeFileSync(
     join(folder, 'relation-joins.prisma'),
     schema.replace(
@@ -73,7 +92,7 @@ export async function prepareClients(builds: string[]): Promise<Client[]> {
   const packages = packagesIn(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8'));
   const pg = { name: 'pg', version: dependencies.pg, packages };
   const prisma7 = { name: 'Prisma 7', version: dependencies['@prisma/client'], packages };
-  const ways: (Pick<Client, 'tool' | 'way' | 'onlyRequests'> & { app: string })[] = [
+  const ways: (Omit<Client, 'name' | 'runtime' | 'command'> & { app: string })[] = [
     {
       tool: pg,
       way: { role: 'main', code: 'shop/pg/calls.ts' },
@@ -94,9 +113,13 @@ export async function prepareClients(builds: string[]): Promise<Client[]> {
     },
     {
       tool: prisma7,
-      way: { role: 'faster option', option: 'relationJoins', code: 'shop/prisma7/calls.ts' },
+      way: {
+        role: 'faster option',
+        option: 'relationJoins',
+        code: 'shop/prisma7/relation-joins-app.ts',
+      },
       app: join(root, 'shop/prisma7/relation-joins-app.ts'),
-      onlyRequests: RELATION_JOINS_REQUESTS,
+      requestsAlone: RELATION_JOINS_REQUESTS,
     },
   ];
   for (const [i, build] of (await prepareBuilds(builds, SHOP_APPS)).entries()) {
@@ -122,6 +145,7 @@ export async function prepareClients(builds: string[]): Promise<Client[]> {
         code: 'shop/prisma8/prepared-queries.ts',
       },
       app: join(folder, 'prepared-queries-app.ts'),
+      pathsAlone: SLOWER_WHEN_PREPARED,
     });
   }
   const runtimes = [
@@ -157,7 +181,7 @@ export interface Reply {
   readonly body: unknown;
 }
 
-export interface ShopServer {
+export interface ShopServer extends Pick<Client, 'pathsAlone'> {
   readonly url: string;
   readonly pid: number;
   ask(method: 'GET' | 'POST', path: string, token?: string): Promise<Reply>;
@@ -189,9 +213,9 @@ interface Limits {
 /** A request that takes longer has failed, here and under load. */
 export const REQUEST_TIMEOUT_SECONDS = 10;
 
-/** The server of a client, for the shop at `databaseUrl`, and perhaps for a young one beside it. */
+/** Starts the server of a client for the shop at `databaseUrl`. With `youngDatabaseUrl`, it also has a young shop. */
 export async function startShop(
-  { name, command }: Client,
+  { name, command, pathsAlone }: Client,
   databaseUrl: string,
   { limits, youngDatabaseUrl }: { limits?: Limits; youngDatabaseUrl?: string } = {},
 ): Promise<ShopServer> {
@@ -210,6 +234,7 @@ export async function startShop(
     url,
     pid,
     stop,
+    ...(pathsAlone && { pathsAlone }),
     async howItEnded() {
       const how = `The server ${(await ended) ?? 'ended by itself'}`;
       const { message } = failure('');
