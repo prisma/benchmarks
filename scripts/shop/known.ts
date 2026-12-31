@@ -16,12 +16,16 @@ import { prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator, send } from './load.ts';
 import { measureRoundTrip } from './network.ts';
 import { pausesOf } from './pauses.ts';
+import { postgresFromOutside, runInside, startMeasuredPostgres } from './postgres.ts';
 import { type Load, type RequestKind, randomOf, trafficOf } from './traffic.ts';
 import { cpuReaderOf } from './usage.ts';
 
 const [serverCore = 0, databaseCore = 1, secondDatabaseCore = 2, loadCore = 3] = allowedCores;
-await requireOnlyRun();
+const fromOutside = postgresFromOutside();
+if (fromOutside === undefined) await requireOnlyRun();
 const generator = await prepareLoadGenerator();
+const postgres = fromOutside ?? startMeasuredPostgres([databaseCore, secondDatabaseCore]);
+if (postgres.isInside && fromOutside === undefined) process.exit(await runInside(postgres));
 // The connection to PostgreSQL would keep this process alive.
 after(() => setImmediate(() => process.exit()));
 
@@ -111,10 +115,7 @@ test('a server that does nothing: the load generator can send more than any tool
 });
 
 test('the round trip to the database', async () => {
-  const { withFreshDatabase, network } = await prepareMeasuredDatabase(CHECK_SIZE, [
-    databaseCore,
-    secondDatabaseCore,
-  ]);
+  const { withFreshDatabase, network } = await prepareMeasuredDatabase(CHECK_SIZE, postgres);
   await withFreshDatabase(async ({ database }) => {
     network.setRoundTrip(0);
     const without = await measureRoundTrip(database);

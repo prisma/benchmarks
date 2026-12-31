@@ -12,9 +12,11 @@ import {
   type ShopServer,
   startShop,
   withMemoryLimit,
+  writePreparedClients,
 } from './clients.ts';
 import { GROWN, ordersIn, POSTGRES_SETTINGS, prepareMeasuredDatabase, YOUNG } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
+import { postgresFromOutside, runInside, startMeasuredPostgres } from './postgres.ts';
 import {
   FULL_WARM_UP_SECONDS,
   type Measurement,
@@ -99,24 +101,28 @@ await main(async () => {
       `The measurement needs four cores: one for the server, two for PostgreSQL, and one for what sends the requests. It may use only ${allowedCores.length}.`,
     );
   }
-  await requireOnlyRun();
+  const fromOutside = postgresFromOutside();
+  if (fromOutside === undefined) await requireOnlyRun();
   await requireMemoryLimit();
   if (values.offline) await requireNoInternet();
+  const generator = await prepareLoadGenerator();
+  if (!values.offline && fromOutside === undefined) {
+    writePreparedClients(await prepareClients(positionals.length > 0 ? positionals : ['latest']));
+  }
+  const clients = readPreparedClients();
+  const [reference] = clients;
+  if (reference === undefined) throw new Error('There is nothing to measure.');
+  const postgres = fromOutside ?? startMeasuredPostgres([databaseCore, secondDatabaseCore]);
+  if (postgres.isInside && fromOutside === undefined) process.exit(await runInside(postgres));
+
   // This process sends the load generator its requests, so it stays away from the other cores.
   const [pin, pinArgs] = onCores([loadCore], []);
   await runProgram([pin, '--all-tasks', '--pid', ...pinArgs.slice(1), String(process.pid)], root);
-
-  const generator = await prepareLoadGenerator();
-  const clients = values.offline
-    ? readPreparedClients()
-    : await prepareClients(positionals.length > 0 ? positionals : ['latest']);
-  const [reference] = clients;
-  if (reference === undefined) throw new Error('There is nothing to measure.');
   console.error(
     `Filling the shop with ${plan.size.customers} customers and ${ordersIn(plan.size)} orders`,
   );
-  const database = await prepareMeasuredDatabase(plan.size, [databaseCore, secondDatabaseCore]);
-  const { withFreshDatabase, network, container } = database;
+  const database = await prepareMeasuredDatabase(plan.size, postgres);
+  const { withFreshDatabase, network } = database;
   network.setRoundTrip(1);
 
   const start = new Date().toISOString();
@@ -134,7 +140,7 @@ await main(async () => {
       system: `Linux ${release()}`,
     },
     databaseSettings: POSTGRES_SETTINGS,
-    databaseContainer: container,
+    databaseContainer: postgres.container,
     clientOrder: order.map(({ name }) => name),
     packages: Object.fromEntries(clients.map(({ tool }) => [toolNameOf(tool), tool.packages])),
   };

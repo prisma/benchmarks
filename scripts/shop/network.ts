@@ -1,52 +1,44 @@
 import { spawnSync } from 'node:child_process';
-import { readlinkSync } from 'node:fs';
 import type pg from 'pg';
-import { inspectPostgres } from '../container.ts';
 import { quantile } from '../report.ts';
+import type { MeasuredPostgres } from './postgres.ts';
 
 /** The network of PostgreSQL's container, to which Linux can add a delay. */
 export interface Network {
-  /** The host and port that lead to PostgreSQL through the delay, if it isn't the published port. */
-  readonly address: string | undefined;
   /** Changes the time that a packet takes to PostgreSQL and back. */
   setRoundTrip(ms: number): void;
 }
 
-/** Whether a user without administrator rights runs the container, so that its network belongs to them. */
-function isRootless(pid: number): boolean {
-  try {
-    return readlinkSync(`/proc/${pid}/ns/user`) !== readlinkSync('/proc/self/ns/user');
-  } catch {
-    return false;
-  }
-}
+/** The delay is only for the port of PostgreSQL, because the requests to the servers go over the same device. */
+const DELAY_ONLY_POSTGRES = [
+  'qdisc replace dev lo root handle 1: prio bands 2 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0',
+  ...['sport', 'dport'].map(
+    (port) =>
+      `filter add dev lo parent 1: protocol ip prio 1 u32 match ip protocol 6 0xff match ip ${port} 5432 0xffff flowid 1:2`,
+  ),
+];
 
-export function networkOf(pid: number): Network {
-  const ownNetwork = isRootless(pid);
-  // Without administrator rights, connections reach PostgreSQL over the loopback of the container, where
-  // packets of both directions wait, so each waits for half the time. With them, they come over a bridge,
-  // on which only PostgreSQL's answers wait.
-  const { device, directions, enter } = ownNetwork
-    ? { device: 'lo', directions: 2, enter: ['nsenter', '--preserve-credentials', '--user'] }
-    : { device: 'eth0', directions: 1, enter: ['sudo', 'nsenter'] };
-  const bridgeAddress = '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}';
+export function networkOf({ pid, isInside }: MeasuredPostgres): Network {
+  const tc = (command: string) => {
+    const enter = isInside ? [] : ['sudo', 'nsenter', '--net', '--target', String(pid)];
+    const [program = '', ...args] = [...enter, 'tc', ...command.split(' ')];
+    // Lets `sudo` ask for a password.
+    const { status, error } = spawnSync(program, args, { stdio: 'inherit' });
+    if (status !== 0) {
+      throw new Error(
+        `Could not delay the network of the database with ${program}${error ? `: ${error.message}` : ''}. The measurement needs that, and with it the programs nsenter and tc, and a module of the Linux kernel, which "sudo modprobe sch_netem" loads.`,
+      );
+    }
+  };
+  if (isInside) for (const command of DELAY_ONLY_POSTGRES) tc(command);
+  // Inside, the packets of both directions wait, so each waits for half the time. Otherwise they come over a
+  // bridge, on which only PostgreSQL's answers wait.
+  const { place, directions } = isInside
+    ? { place: 'dev lo parent 1:2 handle 20:', directions: 2 }
+    : { place: 'dev eth0 root', directions: 1 };
   return {
-    address: ownNetwork ? undefined : `${inspectPostgres(bridgeAddress)}:5432`,
-    setRoundTrip(ms) {
-      const [program = '', ...args] = [
-        ...enter,
-        ...['--net', '--target', String(pid)],
-        ...['tc', 'qdisc', 'replace', 'dev', device, 'root', 'netem'],
-        ...['delay', `${(ms * 1000) / directions}us`, 'limit', '100000'],
-      ];
-      // Lets `sudo` ask for a password.
-      const { status, error } = spawnSync(program, args, { stdio: 'inherit' });
-      if (status !== 0) {
-        throw new Error(
-          `Could not delay the network of the database with ${program}${error ? `: ${error.message}` : ''}. The measurement needs that, and with it the programs nsenter and tc, and a module of the Linux kernel, which "sudo modprobe sch_netem" loads.`,
-        );
-      }
-    },
+    setRoundTrip: (ms) =>
+      tc(`qdisc replace ${place} netem delay ${(ms * 1000) / directions}us limit 100000`),
   };
 }
 
