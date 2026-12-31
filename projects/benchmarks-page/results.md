@@ -59,7 +59,7 @@ These are the thirteen slow patterns, and how each is stored:
 
 **An everyday task can have a faster option without being one of these patterns.** The category page is the first: its main way counts the products of the category, as Prisma's documentation leads to, and its faster option counts the links between products and categories. Both are measured alone, at 10 requests per second and at the maximum. In the whole traffic, only the main way is sent.
 
-**The whole traffic with prepared queries keeps a query plain if preparing makes its task slower alone,** and its way names each such query. So far, this is the next order to pack. Prepared, it has records only as a task alone, as a faster option that is slower. The plain call stands beside it as the main way. Whoever shows the whole traffic with prepared queries also shows this pair, because it is what preparing every read would cost.
+**The whole traffic with prepared queries keeps a query plain if preparing makes its task slower alone,** and its way names each such query. That holds for Prisma 8 and for `pg` with named statements. So far, there is one, in Prisma 8: the next order to pack. Prepared, it has records only as a task alone, as a faster option that is slower. The plain call stands beside it as the main way. Whoever shows the whole traffic with prepared queries also shows this pair, because it is what preparing every read would cost.
 
 **A way may return more than the task needs.** An app wants to show 20 products. The slow way reads all 2,000, and the main way 20. Both do the task, and each is checked against the answer that its own code should give.
 
