@@ -14,8 +14,8 @@ jobs:
       matrix:
         include:
           - { name: main, ref: 120ba9c46777484dbce78d0958d60bd62dcd4961 }
-          - { name: part1, ref: ccab95c6e9b0302e035b5ebe16bf5822ff99be43 }
-          - { name: rows, ref: c5eacae2a10575eeda156725a6a0e5f36821d27e }
+          - { name: base, ref: 4e05e75123b4d1d4aea2074783c1266696202e93 }
+          - { name: rows, ref: 65d7151b61ef951edf9faca9415758eeb2565ab6 }
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     services:
@@ -68,9 +68,9 @@ jobs:
           pattern: tgz-*
           path: probe
       - run: |
-          grep -m1 'model name' /proc/cpuinfo; node -v; bash probe/run.sh bench2.mjs 4 mixed main 8.0.1 part1 rows
-          cd probe; l=(main 8.0.1 part1 rows main-again)
-          for r in 0 1 2 3; do for c in 'one row' '500 rows' '500 rows, in a loop' 'held connection, one row' 'held connection, 500 rows' 'transaction, one row' 'transaction, 500 rows' 'Supabase role, one row' 'Supabase role, 500 rows'; do for i in 0 1 2 3 4; do b=${l[$(((i+r)%5))]}; echo "$r $b alone $(cd "apps/${b%-again}" && node bench4.mjs run "$c")" | tee -a results.txt; done; done; done
+          grep -m1 'model name' /proc/cpuinfo; node -v; bash probe/run.sh bench2.mjs 3 mixed main base rows
+          cd probe; l=(main base rows main-again)
+          for r in 0 1; do for c in 'one row' '500 rows' '500 rows, in a loop' 'held connection, one row' 'held connection, 500 rows' 'transaction, one row' 'transaction, 500 rows' 'Supabase role, one row' 'Supabase role, 500 rows'; do for i in 0 1 2 3; do b=${l[$(((i+r)%4))]}; echo "$r $b alone $(cd "apps/${b%-again}" && node bench4.mjs run "$c")" | tee -a results.txt; done; done; done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: run-${{ matrix.n }}
