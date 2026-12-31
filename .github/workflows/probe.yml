@@ -13,8 +13,9 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: before, ref: a2333c196ec441b8b63f43718543065068046065 }
-          - { name: after, ref: ad382f6f42161156c77259b4c126023ffe388275 }
+          - { name: before, ref: ccab95c6e9b0302e035b5ebe16bf5822ff99be43 }
+          - { name: squashed, ref: a2333c196ec441b8b63f43718543065068046065 }
+          - { name: after, ref: d1fbbdc7abf3b9047559ceeacc574ffb2b895547 }
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -66,7 +67,7 @@ jobs:
         with:
           pattern: tgz-*
           path: probe
-      - run: grep -m1 'model name' /proc/cpuinfo; node -v; bash probe/run.sh bench3.mjs 6 mixed before after
+      - run: grep -m1 'model name' /proc/cpuinfo; node -v; bash probe/run.sh bench3.mjs 6 mixed before squashed after
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: run-${{ matrix.n }}
