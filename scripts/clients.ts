@@ -63,7 +63,7 @@ export async function startApp(name: string, cores: number[], command: string[])
       Promise.reject(failure('did not start in time')),
     ),
   ]);
-  return { url: `http://127.0.0.1:${port.trim()}`, pid, failure, stop };
+  return { url: `http://127.0.0.1:${port.trim()}`, pid, ended, failure, stop };
 }
 
 export async function startServer({ name, folder, app }: Client, cores: number[]): Promise<Server> {

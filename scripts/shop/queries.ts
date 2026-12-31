@@ -1,10 +1,10 @@
 import type pg from 'pg';
 import type { ShopServer } from './clients.ts';
 import type { FreshDatabase } from './database.ts';
-import { productToAdd, type Question, REQUESTS, randomOf, tokenOf } from './traffic.ts';
+import { type PlannedRequest, productToAdd, REQUESTS, randomOf, tokenOf } from './traffic.ts';
 
-async function countOf(database: pg.Client, shop: ShopServer, question: Question) {
-  const { method, path, token, status } = question;
+async function countOf(database: pg.Client, shop: ShopServer, request: PlannedRequest) {
+  const { method, path, token, status } = request;
   await database.query('select pg_stat_statements_reset()');
   const reply = await shop.ask(method, path, token);
   if (reply.status !== status) {
@@ -30,20 +30,20 @@ export async function queriesOf(
 ): Promise<Record<string, number>> {
   await database.query('create extension if not exists pg_stat_statements');
   const counts: Record<string, number> = {};
-  const post = (path: string, customer: number, status: number): Question => {
+  const post = (path: string, customer: number, status: number): PlannedRequest => {
     return { method: 'POST', path, token: tokenOf(customer), status };
   };
   // Customers whom the check of the answers leaves alone. Carts 31 to 35 have 1 to 5 items.
   const add = (customer: number, line: number) =>
     post(`/cart/${productToAdd(size, customer, line)}`, customer, 200);
   const checkOut = (customer: number) => post(`/checkout/${customer}`, customer, 201);
-  const several: Record<string, Record<string, Question>> = {
+  const several: Record<string, Record<string, PlannedRequest>> = {
     'add to cart': { 'not yet in it': add(31, 5), 'already in it': add(31, 1) },
     checkout: { '1 item': checkOut(31), '3 items': checkOut(33), '5 items': checkOut(35) },
   };
   const stock = { size, nextCart: () => 1, packOrder() {} };
-  for (const { name, question } of REQUESTS) {
-    const cases = several[name] ?? { '': question(stock, randomOf(name)) };
+  for (const { name, next } of REQUESTS) {
+    const cases = several[name] ?? { '': next(stock, randomOf(name)) };
     for (const [which, each] of Object.entries(cases)) {
       counts[which ? `${name}, ${which}` : name] = await countOf(database, shop, each);
     }

@@ -13,7 +13,7 @@ export interface Network {
 }
 
 /** Whether a user without administrator rights runs the container, so that its network belongs to them. */
-function belongsToUser(pid: number): boolean {
+function isRootless(pid: number): boolean {
   try {
     return readlinkSync(`/proc/${pid}/ns/user`) !== readlinkSync('/proc/self/ns/user');
   } catch {
@@ -22,7 +22,7 @@ function belongsToUser(pid: number): boolean {
 }
 
 export function networkOf(pid: number): Network {
-  const ownNetwork = belongsToUser(pid);
+  const ownNetwork = isRootless(pid);
   // Without administrator rights, connections reach PostgreSQL over the loopback of the container, where
   // packets of both directions wait, so each waits for half the time. With them, they come over a bridge,
   // on which only PostgreSQL's answers wait.
@@ -43,7 +43,7 @@ export function networkOf(pid: number): Network {
       const { status, error } = spawnSync(program, args, { stdio: 'inherit' });
       if (status !== 0) {
         throw new Error(
-          `Could not set the round trip to the database with ${program}${error ? `: ${error.message}` : ''}. This needs the programs nsenter and tc, and the module sch_netem of the Linux kernel.`,
+          `Could not delay the network of the database with ${program}${error ? `: ${error.message}` : ''}. The measurement needs that, and with it the programs nsenter and tc, and a module of the Linux kernel, which "sudo modprobe sch_netem" loads.`,
         );
       }
     },

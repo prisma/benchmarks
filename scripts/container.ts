@@ -23,7 +23,7 @@ export function findEngine(alternative = ''): string {
 interface PostgresOptions {
   readonly alternative?: string;
   /** For `docker run`. */
-  readonly options?: string[];
+  readonly runOptions?: string[];
   /** What the container runs instead of its usual command. */
   readonly command?: string[];
 }
@@ -35,7 +35,7 @@ interface PostgresOptions {
  */
 export function startPostgres({
   alternative = '',
-  options = [],
+  runOptions = [],
   command = [],
 }: PostgresOptions = {}): string {
   const program = findEngine(alternative);
@@ -48,7 +48,7 @@ export function startPostgres({
     program,
     [
       ...['run', '--detach', '--rm', '--name', NAME, '--publish', '127.0.0.1::5432'],
-      ...['--env', 'POSTGRES_HOST_AUTH_METHOD=trust', ...options, IMAGE],
+      ...['--env', 'POSTGRES_HOST_AUTH_METHOD=trust', ...runOptions, IMAGE],
       ...command,
     ],
     { encoding: 'utf8' },

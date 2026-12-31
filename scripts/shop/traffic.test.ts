@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { quantile } from '../report.ts';
 import { ordersIn, type Size, YOUNG } from './database.ts';
-import { REQUESTS, randomOf, type ShopRequest, trafficOf } from './traffic.ts';
+import { REQUESTS, type RequestKind, randomOf, trafficOf } from './traffic.ts';
 
-const requests: ShopRequest[] = [3, 1].map((share, i) => ({
+const requests: RequestKind[] = [3, 1].map((share, i) => ({
   name: `request ${i}`,
   version: 1,
   share,
-  answers: /./,
-  question: () => ({ method: 'GET', path: `/${i}`, status: 200 }),
+  answerNames: /./,
+  next: () => ({ method: 'GET', path: `/${i}`, status: 200 }),
 }));
 const size: Size = { ...YOUNG, customers: 1000, carts: 2000, openOrders: 100 };
 const stock = { size, nextCart: () => 1, packOrder() {} };
@@ -47,9 +47,9 @@ test('a cart is checked out by its customer, and only once', () => {
     randomOf('a'),
   );
   const [first, second] = [checkouts.next().value, checkouts.next().value];
-  assert.equal(first?.question.path, '/checkout/1001');
-  assert.equal(first?.question.token, 'session-000000000000000000000001');
-  assert.equal(second?.question.path, '/checkout/1002');
+  assert.equal(first?.request.path, '/checkout/1001');
+  assert.equal(first?.request.token, 'session-000000000000000000000001');
+  assert.equal(second?.request.path, '/checkout/1002');
 });
 
 test('the shares are percentages, and two requests are only measured alone', () => {
@@ -66,7 +66,7 @@ test('the shares are percentages, and two requests are only measured alone', () 
 test('requests ask only for what the shop has', () => {
   for (const random of [() => 0, () => 1 - 2 ** -32]) {
     const paths = Object.fromEntries(
-      REQUESTS.map(({ name, question }) => [name, question(stock, random).path]),
+      REQUESTS.map(({ name, next }) => [name, next(stock, random).path]),
     );
     const idIn = (name: string) => Number(paths[name]?.match(/\d+$/)?.[0]);
     const between = (name: string, from: number, to: number) =>

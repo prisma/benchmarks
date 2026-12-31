@@ -4,17 +4,24 @@ import { parseArgs } from 'node:util';
 import { commitAt, output, root } from '../builds.ts';
 import { run as runProgram } from '../processes.ts';
 import { allowedCores, main, onCores, requireNode, requireOnlyRun, shuffled } from '../tools.ts';
-import { answersOf, problemsOf, requireExpected } from './answers.ts';
-import { type Client, inGroupOf, prepareClients, type ShopServer, startShop } from './clients.ts';
-import { GROWN, MEASURED_SETTINGS, ordersIn, prepareMeasuredDatabase, YOUNG } from './database.ts';
+import { answersOf, problemsOf, requireNoneUnexpected } from './answers.ts';
+import {
+  type Client,
+  prepareClients,
+  type ShopServer,
+  startShop,
+  withMemoryLimit,
+} from './clients.ts';
+import { GROWN, ordersIn, POSTGRES_SETTINGS, prepareMeasuredDatabase, YOUNG } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
 import { type Measurement, readRun, writeRun } from './results.ts';
 import {
-  measuredNothing,
+  measurementsWithoutFigures,
   measureSteps,
   missingAfter,
   SERVER_MEMORY_GB,
-  withoutProblems,
+  stepsOf,
+  withoutWrongFigures,
 } from './steps.ts';
 import { tablesOf } from './tables.ts';
 import { isRunning } from './usage.ts';
@@ -22,15 +29,23 @@ import { isRunning } from './usage.ts';
 /** Seconds for each step, and the size of the shop. */
 const PLANS = {
   full: {
-    ...{ warmUp: 240, maximum: 12, traffic: 60, alone: 30 },
+    ...{ warmUpSeconds: 240, maximumSeconds: 12, trafficSeconds: 60, aloneSeconds: 30 },
     // More than `pg` uses up in a full run.
     size: { ...GROWN, carts: 250_000, openOrders: 150_000 },
   },
   short: {
-    ...{ warmUp: 10, maximum: 2, traffic: 5, alone: 3 },
+    ...{ warmUpSeconds: 10, maximumSeconds: 2, trafficSeconds: 5, aloneSeconds: 3 },
     size: { ...YOUNG, carts: 50_000, openOrders: 25_000 },
   },
 };
+
+async function requireMemoryLimit(): Promise<void> {
+  await runProgram([...withMemoryLimit(SERVER_MEMORY_GB), 'true'], root).catch((error: Error) => {
+    throw new Error(
+      `The measurement limits the memory of the servers with systemd, and that doesn't work here: ${error.message}`,
+    );
+  });
+}
 
 await main(async () => {
   requireNode();
@@ -51,11 +66,7 @@ await main(async () => {
     );
   }
   await requireOnlyRun();
-  await runProgram([...inGroupOf(SERVER_MEMORY_GB), 'true'], root).catch((error: Error) => {
-    throw new Error(
-      `The measurement limits the memory of the servers with systemd, and that doesn't work here: ${error.message}`,
-    );
-  });
+  await requireMemoryLimit();
   // This process sends the load generator its requests, so it stays away from the other cores.
   const [pin, pinArgs] = onCores([loadCore], []);
   await runProgram([pin, '--all-tasks', '--pid', ...pinArgs.slice(1), String(process.pid)], root);
@@ -78,27 +89,33 @@ await main(async () => {
   const about = {
     id,
     start,
-    benchmark: await commitAt(root),
+    benchmarkCommit: await commitAt(root),
     machine: {
       processor: cpus()[0]?.model ?? 'unknown',
       cores: cpus().length,
       memoryGb: Math.round(totalmem() / 2 ** 30),
       system: `Linux ${release()}`,
     },
-    databaseSettings: MEASURED_SETTINGS,
-    order: order.map(({ name }) => name),
+    databaseSettings: POSTGRES_SETTINGS,
+    clientOrder: order.map(({ name }) => name),
     packages: Object.fromEntries(
       clients.map(({ tool }) => [`${tool.name} ${tool.version}`, tool.packages]),
     ),
   };
 
   const serve = (client: Client, url: string) =>
-    startShop(client, url, { cores: [serverCore], memoryGb: SERVER_MEMORY_GB });
+    startShop(client, url, { cores: [serverCore], memoryGb: SERVER_MEMORY_GB }).catch(
+      async (error) => {
+        // If this fails, too, the tool isn't to blame.
+        await requireMemoryLimit();
+        throw error;
+      },
+    );
   const answersWithFreshRows = (shop: ShopServer) =>
     withFreshDatabase((fresh) => answersOf(shop, fresh));
 
   const model = await withFreshDatabase(({ url }) => serve(reference, url));
-  const expected = requireExpected(await answersWithFreshRows(model).finally(model.stop));
+  const expected = requireNoneUnexpected(await answersWithFreshRows(model).finally(model.stop));
 
   /** A client that starts to answer wrongly may look fast, so the same server is asked before and after. */
   async function measure(client: Client, shop: ShopServer): Promise<Measurement[]> {
@@ -110,12 +127,13 @@ await main(async () => {
     // A server that has ended can't be asked, and its measurements say so.
     if (isRunning(shop.pid)) problems.push(...(await problemsNow()));
     for (const { details } of problems) console.error(`  ${details}`);
-    return withoutProblems(measured, problems);
+    return withoutWrongFigures(measured, problems);
   }
 
+  const minutes = Math.ceil(stepsOf(plan).reduce((sum, { seconds }) => sum + seconds, 0) / 60);
   const measurements: Measurement[] = [];
   for (const [i, client] of order.entries()) {
-    console.error(`${i + 1} of ${order.length}: ${client.name}`);
+    console.error(`${i + 1} of ${order.length}: ${client.name}, about ${minutes} min`);
     let shop: ShopServer | undefined;
     try {
       shop = await withFreshDatabase(({ url }) => serve(client, url));
@@ -123,7 +141,7 @@ await main(async () => {
     } catch (error) {
       const missing = missingAfter(error);
       console.error(`  ${missing.details}`);
-      measurements.push(...measuredNothing(client, plan, missing));
+      measurements.push(...measurementsWithoutFigures(client, plan, database.version, missing));
     } finally {
       shop?.stop();
     }
@@ -140,9 +158,13 @@ await main(async () => {
   const refused = measurements.filter(
     ({ missing }) => missing?.reason === 'wrong answers' || missing?.reason === 'the test failed',
   );
-  if (refused.length > 0 || withFigures.size < order.length) {
-    throw new Error(
-      `${refused.length} of ${measurements.length} measurements have no figures, because answers were wrong or the test failed, and ${order.length - withFigures.size} of ${order.length} servers have none at all. The details are above, and in the results.`,
-    );
+  const reasons = [
+    refused.length > 0 &&
+      `${refused.length} of ${measurements.length} measurements have no figures, because answers were wrong or the benchmark itself failed.`,
+    withFigures.size < order.length &&
+      `Nothing could be measured for ${order.length - withFigures.size} of ${order.length} servers.`,
+  ].filter(Boolean);
+  if (reasons.length > 0) {
+    throw new Error(`${reasons.join(' ')} The details are above the tables, and in the results.`);
   }
 });

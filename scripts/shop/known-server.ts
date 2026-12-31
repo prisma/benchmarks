@@ -1,4 +1,4 @@
-/** A server without a database, of which `known.ts` knows how slow it is. */
+/** A server without a database that is slow by exactly what its arguments say. `known.ts` measures it. */
 import http from 'node:http';
 import { setTimeout } from 'node:timers/promises';
 

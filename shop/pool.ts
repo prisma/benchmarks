@@ -1,6 +1,6 @@
 import pg from 'pg';
 
-/** The connections that all tools hold: each uses the pool of `pg`, and none shows it to the app. */
+/** The pools of `pg` in this process. Every tool has one inside, but doesn't show it to the app, so `connect` tells. */
 const pools = new Set<pg.Pool>();
 
 const connect = pg.Pool.prototype.connect as (this: pg.Pool, ...args: unknown[]) => unknown;

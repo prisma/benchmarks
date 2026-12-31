@@ -5,7 +5,7 @@ import { startApp } from '../clients.ts';
 import { packagesIn } from '../lockfiles.ts';
 import { run } from '../processes.ts';
 import { pinnedVersion } from '../tools.ts';
-import type { Failed } from './results.ts';
+import type { FailedRequests } from './results.ts';
 
 /** `pg`, Prisma 7, or a build of Prisma 8. */
 export interface Tool {
@@ -89,7 +89,7 @@ export async function prepareClients(builds: string[]): Promise<Client[]> {
  * Runs a command in a control group of its own. Both runtimes adapt their garbage collection to its
  * memory, and Linux counts the CPU time of all that runs in it. The command keeps its process id.
  */
-export const inGroupOf = (memoryGb: number): string[] => [
+export const withMemoryLimit = (memoryGb: number): string[] => [
   ...['systemd-run', '--user', '--scope', '--quiet', '--collect'],
   ...['--property', `MemoryMax=${memoryGb}G`, '--property', 'MemorySwapMax=0'],
 ];
@@ -103,29 +103,33 @@ export interface ShopServer {
   readonly url: string;
   readonly pid: number;
   ask(method: 'GET' | 'POST', path: string, token?: string): Promise<Reply>;
+  /** Waits until the server has ended, and says how, with the last that it wrote to stderr. */
+  howItEnded(): Promise<string>;
   stop(): void;
 }
 
+const LONGEST_ERROR = 2000;
+
 /**
- * A server didn't start or answer, or answered wrongly to too many requests. Only who saw that throws
- * this: every other error says nothing about the tool.
+ * A server didn't start or answer, or too many of its requests failed. Throw it only where that was seen:
+ * any other error counts as a fault of the benchmark, and not of the tool.
  */
 export class ToolFailed extends Error {
-  readonly failed: Failed | undefined;
-  constructor(message: string, failed?: Failed) {
+  readonly failedRequests: FailedRequests | undefined;
+  constructor(message: string, failedRequests?: FailedRequests) {
     super(message);
-    this.failed = failed;
+    this.failedRequests = failedRequests;
   }
 }
 
-/** What the server may use. Without it, it isn't limited. */
+/** The cores and the memory that a server may use. */
 interface Limits {
   readonly cores: number[];
   readonly memoryGb: number;
 }
 
 /** A request that takes longer has failed, here and under load. */
-export const REQUEST_LIMIT_SECONDS = 10;
+export const REQUEST_TIMEOUT_SECONDS = 10;
 
 export async function startShop(
   { name, command }: Client,
@@ -133,23 +137,30 @@ export async function startShop(
   limits?: Limits,
 ): Promise<ShopServer> {
   process.env['SHOP_DATABASE_URL'] = databaseUrl;
-  const limited = limits ? [...inGroupOf(limits.memoryGb), ...command] : command;
-  const { url, pid, failure, stop } = await startApp(name, limits?.cores ?? [], limited).catch(
-    (error: Error) => {
-      throw new ToolFailed(error.message);
-    },
-  );
+  const limited = limits ? [...withMemoryLimit(limits.memoryGb), ...command] : command;
+  const { url, pid, ended, failure, stop } = await startApp(
+    name,
+    limits?.cores ?? [],
+    limited,
+  ).catch((error: Error) => {
+    throw new ToolFailed(error.message);
+  });
   if (pid === undefined) throw failure('has no process');
   return {
     url,
     pid,
     stop,
+    async howItEnded() {
+      const how = `The server ${(await ended) ?? 'ended by itself'}`;
+      const { message } = failure('');
+      return `${how}. Its last output:\n${message.slice(-LONGEST_ERROR)}`;
+    },
     async ask(method, path, token) {
       try {
         const response = await fetch(`${url}${path}`, {
           method,
           ...(token !== undefined && { headers: { authorization: `Bearer ${token}` } }),
-          signal: AbortSignal.timeout(REQUEST_LIMIT_SECONDS * 1000),
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_SECONDS * 1000),
         });
         return { status: response.status, body: await response.json() };
       } catch (error) {

@@ -55,7 +55,7 @@ export const prepareDatabase = (size: Size): Promise<WithFreshDatabase> =>
   );
 
 /** How PostgreSQL runs while it is measured. The results name these settings. */
-export const MEASURED_SETTINGS = {
+export const POSTGRES_SETTINGS = {
   shared_buffers: '1GB',
   max_wal_size: '2GB',
   checkpoint_timeout: '1h',
@@ -70,24 +70,31 @@ export interface MeasuredDatabase {
   readonly withFreshDatabase: WithFreshDatabase;
   readonly network: Network;
   readonly pid: number;
+  /** Such as `PostgreSQL 18.7`. */
+  readonly version: string;
 }
 
-/** The same, with the files in memory, on the given cores, and on a network that can be delayed. */
+/** Like `prepareDatabase`, but for measuring: with the files in memory, on the given cores, and on a network that can be delayed. */
 export async function prepareMeasuredDatabase(
   size: Size,
   cores: number[],
 ): Promise<MeasuredDatabase> {
-  const settings = Object.entries(MEASURED_SETTINGS).flatMap((each) => ['-c', each.join('=')]);
+  const settings = Object.entries(POSTGRES_SETTINGS).flatMap((each) => ['-c', each.join('=')]);
   const url = new URL(
     startPostgres({
-      options: ['--tmpfs', '/var/lib/postgresql:rw,size=4g', '--entrypoint', 'taskset'],
+      runOptions: ['--tmpfs', '/var/lib/postgresql:rw,size=4g', '--entrypoint', 'taskset'],
       command: ['--cpu-list', cores.join(), 'docker-entrypoint.sh', 'postgres', ...settings],
     }),
   );
   const pid = Number(inspectPostgres('{{.State.Pid}}'));
   const network = networkOf(pid);
   if (network.address !== undefined) url.host = network.address;
-  return { withFreshDatabase: await fill(url.href, size), network, pid };
+  const withFreshDatabase = await fill(url.href, size);
+  const version = await withFreshDatabase(async ({ database }) => {
+    const { rows } = await database.query('show server_version');
+    return `PostgreSQL ${rows[0].server_version.split(' ')[0]}`;
+  });
+  return { withFreshDatabase, network, pid, version };
 }
 
 async function fill(url: string, size: Size): Promise<WithFreshDatabase> {

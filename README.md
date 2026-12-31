@@ -209,7 +209,9 @@ pnpm shop:measure --short    # the young shop and short steps: to try it out, an
 pnpm shop:show <file>        # the tables of an earlier run
 ```
 
-It needs Linux with systemd and `tc`, four processor cores, and Docker or Podman. With Docker, it asks for administrator rights, to delay the network of PostgreSQL's container. With Podman without such rights, it needs none. It builds the program that sends the requests in a container, and so downloads the image of Go the first time.
+**One run can't rank the tools.** On our test machine, half of the maximum throughputs differed by up to 19% between two full runs, and one by 82%. Compare the medians of several runs.
+
+It needs Linux with systemd and `tc`, four processor cores, and Docker or Podman. If nobody stays logged in while it runs, as at night, systemd needs `loginctl enable-linger`. With Docker, it asks for administrator rights, to delay the network of PostgreSQL's container. With Podman without such rights, it needs none. It builds the program that sends the requests in a container, and so downloads the image of Go the first time.
 
 One server after the other, in random order, goes through these steps, in the grown shop:
 
@@ -221,11 +223,11 @@ One server after the other, in random order, goes through these steps, in the gr
 | Little traffic | each request alone, 10 times per second | 30 each |
 
 - **Requests arrive at random moments and don't wait for slow answers,** as with real users, and an answer's time counts from the moment when its request was due. If a server stands still for 300 ms, a program that waited for it would send nothing meanwhile, and its numbers would hide the stop. Only for the maximum are there always 32 requests under way.
-- **A server has one core and 2 GB of memory,** PostgreSQL has two cores and keeps its files in memory, and what sends the requests has the fourth core. The round trip is 1 ms unless a step says otherwise.
-- **What limited a maximum** stands beside it: the app, if its core was at least 95% busy; else the database, if its two cores were at least 85% busy; else the 10 connections, if all of them were in use in at least 90% of the moments at which we asked the server. Otherwise we don't know.
+- **A server has one core and 2 GB of memory,** PostgreSQL has two cores, keeps its files in memory, and doesn't vacuum by itself (`POSTGRES_SETTINGS` in `scripts/shop/database.ts`), and what sends the requests has the fourth core. The round trip is 1 ms unless a step says otherwise.
+- **What limited a maximum** stands beside it: the app, if its core was at least 95% busy; else the database, if its two cores were at least 85% busy; else the 10 connections, if all of them were in use in at least 90% of the moments at which we asked the server. Otherwise we don't know. If it wasn't the app, the tool can answer at least that many requests, and maybe more with another database or more connections. The server says how many of its connections are in use, at `GET /pool`. For that, `shop/pool.ts` wraps the `connect` of `pg`'s pool, for all tools alike.
 - **A pause** is a period in which answers take over 30 ms longer than the median of the same request in the same step.
 - **A tool that answers wrongly gets no figures** for that request, nor for the whole traffic. Each server is asked the questions of `pnpm shop:check` before and after its steps.
-- **A request fails** if it gets another answer than it should, or none within 10 seconds. If up to 1% of the requests of a step fail, their number stands beside the figures. Above that, the result of this step is that the tool failed. A step in which nothing was sent, because of what happened in an earlier one, is marked as not measured. An error of the measurement itself is marked as such, and says nothing about the tool.
+- **A request fails** if its answer has another status than it should, or doesn't come within 10 seconds. While the load is on, the content isn't compared. If up to 1% of the requests of a step fail, their number stands beside the figures. Above that, the result of this step is that the tool failed. A step in which nothing was sent, because of what happened in an earlier one, is marked as not measured. An error of the measurement itself is marked as such, and says nothing about the tool.
 - **"Sent late"** beside a response time means that the program that sends the requests was over 5 ms late with 5% of them. Its delay is part of the response time then.
 - **The results** are in `.builds/shop-results`, one file for each run. `scripts/shop/results.ts` says what they hold. All response times are kept as counts for ranges of 1%, so that any percentile can be worked out later.
 - **The requests and their shares of the traffic** are in `scripts/shop/traffic.ts`, and nowhere else.

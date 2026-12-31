@@ -15,7 +15,7 @@ export function countsOf(microseconds: readonly number[]): Counts {
 
 export const sizeOf = (counts: Counts): number => counts.reduce((sum, [, count]) => sum + count, 0);
 
-/** The time in ms that the share `q` of the counted times stay under: the middle of its range. */
+/** The quantile `q` in ms. Only ranges are counted, so this is the middle of the range that has it. */
 export function quantileOf(counts: Counts, q: number): number {
   const wanted = Math.max(1, Math.ceil(sizeOf(counts) * q));
   let seen = 0;

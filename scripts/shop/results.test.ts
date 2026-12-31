@@ -8,8 +8,15 @@ import { type Client, ToolFailed } from './clients.ts';
 import { countsOf } from './counts.ts';
 import { YOUNG } from './database.ts';
 import { type Run, readRun, writeRun } from './results.ts';
-import { courseOf, failedOf, measuredNothing, missingAfter, withoutProblems } from './steps.ts';
-import { limitOf, tablesOf } from './tables.ts';
+import {
+  cpuOverTimeOf,
+  measurementsWithoutFigures,
+  missingAfter,
+  missingForKind,
+  requireFewFailed,
+  withoutWrongFigures,
+} from './steps.ts';
+import { bottleneckOf, tablesOf } from './tables.ts';
 import { REQUESTS } from './traffic.ts';
 
 const folder = mkdtempSync(join(tmpdir(), 'results-'));
@@ -23,25 +30,26 @@ const client: Client = {
 };
 const plan = {
   size: { ...YOUNG, carts: 1, openOrders: 1 },
-  ...{ warmUp: 1, maximum: 1, traffic: 1, alone: 1 },
+  ...{ warmUpSeconds: 1, maximumSeconds: 1, trafficSeconds: 1, aloneSeconds: 1 },
 };
 /** As if every step had been measured. */
-const measurements = measuredNothing(client, plan, { reason: 'the test failed', details: '' }).map(
-  ({ missing: _, ...each }) => ({
-    ...each,
-    figures: {
-      perSecond: 1234,
-      responseTimes: countsOf([...Array(150).fill(4000), ...Array(50).fill(9000)]),
-    },
-  }),
-);
-const run: Omit<Run, 'form'> = {
+const measurements = measurementsWithoutFigures(client, plan, 'PostgreSQL 1.0', {
+  reason: 'the test failed',
+  details: '',
+}).map(({ missing: _, ...each }) => ({
+  ...each,
+  figures: {
+    perSecond: 1234,
+    responseTimes: countsOf([...Array(150).fill(4000), ...Array(50).fill(9000)]),
+  },
+}));
+const run: Omit<Run, 'format'> = {
   id: 'one',
   start: '2026-12-31T00:00:00.000Z',
-  benchmark: 'abc',
+  benchmarkCommit: 'abc',
   machine: { processor: 'x', cores: 4, memoryGb: 12, system: 'Linux' },
   databaseSettings: {},
-  order: [client.name],
+  clientOrder: [client.name],
   packages: {},
   measurements,
 };
@@ -49,7 +57,7 @@ const run: Omit<Run, 'form'> = {
 test('a run is read back as it was written, and its tables follow from the file alone', () => {
   const file = join(folder, 'new/run.json');
   writeRun(file, run);
-  assert.deepEqual(readRun(file), { form: 1, ...run });
+  assert.deepEqual(readRun(file), { format: 1, ...run });
   const row = /^\| checkout, alone, 10 per second \| 4\.0\d, (8\.9|9\.0)\d \|$/m;
   assert.match(tablesOf(readRun(file)), row);
 });
@@ -57,22 +65,22 @@ test('a run is read back as it was written, and its tables follow from the file 
 test('a file of another form is refused, and so is a measurement without figures or a reason', () => {
   const file = join(folder, 'run.json');
   writeRun(file, run);
-  writeFileSync(file, readFileSync(file, 'utf8').replace('"form": 1', '"form": 2'));
-  assert.throws(() => readRun(file), /form 2/);
+  writeFileSync(file, readFileSync(file, 'utf8').replace('"format": 1', '"format": 2'));
+  assert.throws(() => readRun(file), /has format 2/);
   const [first] = measurements;
   assert(first);
   const { figures: _, ...without } = first;
   writeRun(file, { ...run, measurements: [without] });
-  assert.throws(() => readRun(file), /a reason for none/);
+  assert.throws(() => readRun(file), /a reason why/);
 });
 
-const problem = (question: string, reason: Problem['reason'] = 'wrong answers'): Problem => ({
-  ...{ question, reason, details: `${question}: details` },
+const problem = (answerName: string, reason: Problem['reason'] = 'wrong answers'): Problem => ({
+  ...{ answerName, reason, details: `${answerName}: details` },
 });
 /** For each task, the reason why it has no figures. */
 const reasonsAfter = (...problems: Problem[]) =>
   Object.fromEntries(
-    withoutProblems(measurements, problems).map(({ task, missing }) => [
+    withoutWrongFigures(measurements, problems).map(({ task, missing }) => [
       task.name,
       missing?.reason,
     ]),
@@ -116,36 +124,59 @@ test('the course of the CPU time counts the answers between two readings', () =>
   const start = 1_000_000;
   const readings = [0, 5000, 10_000].map((at, i) => ({ at: start + at, server: i * 100 }));
   const end = [...Array(50).fill(1_000_000), ...Array(100).fill(6_000_000)];
-  assert.deepEqual(courseOf(readings, { start, end }), [
-    { second: 5, cpuMs: 2 },
-    { second: 10, cpuMs: 1 },
+  assert.deepEqual(cpuOverTimeOf(readings, { start, end }), [
+    { second: 5, cpuMsPerRequest: 2 },
+    { second: 10, cpuMsPerRequest: 1 },
   ]);
 });
 
 test('the limit is the app, then the database, then the connections, and otherwise not known', () => {
-  const machine = (serverCores: number, databaseCores: number, allInUse: number) => ({
-    ...{
-      serverCores,
-      databaseCores,
-      senderCores: 0.1,
-      stolenCores: 0,
-      roundTripMs: [1, 1] as [number, number],
+  const machine = (server: number, database: number, timesAllInUse: number) => ({
+    ...{ busyCores: { server, database, loadGenerator: 0.1 }, stolenCores: 0 },
+    ...{ measuredRoundTripMs: [1, 1] as [number, number] },
+    connections: {
+      timesAsked: 100,
+      averageInUse: 10,
+      timesAllInUse,
+      timesWaitedFor: timesAllInUse,
     },
-    connections: { asked: 100, inUse: 10, allInUse, waiting: allInUse },
   });
-  assert.equal(limitOf(machine(0.96, 1.9, 100)), 'app');
-  assert.equal(limitOf(machine(0.9, 1.7, 100)), 'database');
-  assert.equal(limitOf(machine(0.9, 1.69, 100)), 'connections');
-  assert.equal(limitOf(machine(0.9, 1.69, 50)), 'not known');
+  assert.equal(bottleneckOf(machine(0.96, 1.9, 100)), 'app');
+  assert.equal(bottleneckOf(machine(0.9, 1.7, 100)), 'database');
+  assert.equal(bottleneckOf(machine(0.9, 1.69, 100)), 'connections');
+  assert.equal(bottleneckOf(machine(0.9, 1.69, 50)), 'not known');
 });
 
 test('up to 1% of failed requests are stored beside the figures, and more are a failure of the tool', () => {
   const sent = { kind: [...Array(990).fill(0), ...Array(99).fill(1)], firstFailure: 'no answer' };
-  assert.equal(failedOf({ ...sent, failed: [] }), undefined);
-  const few = { ...sent, failed: Array(10).fill(0) };
-  assert.deepEqual(failedOf(few), { requests: 10, of: 1099, why: 'no answer' });
-  assert.equal(failedOf(few, 1), undefined);
-  assert.throws(() => failedOf({ ...sent, failed: Array(12).fill(0) }), ToolFailed);
+  assert.equal(requireFewFailed({ ...sent, failedKinds: [] }), undefined);
+  const few = { ...sent, failedKinds: Array(10).fill(0) };
+  assert.deepEqual(requireFewFailed(few), { failed: 10, sent: 1099, firstFailure: 'no answer' });
+  assert.equal(requireFewFailed(few, 1), undefined);
+  assert.throws(
+    () => requireFewFailed({ ...sent, failedKinds: Array(12).fill(0) }),
+    (error) => {
+      // All that failed are of kind 0. Kind 1 has no figures either, but its own count.
+      assert.deepEqual(missingAfter(error).failedRequests, {
+        failed: 12,
+        sent: 1101,
+        firstFailure: 'no answer',
+      });
+      assert.deepEqual(missingForKind(error, 1).failedRequests, {
+        failed: 0,
+        sent: 99,
+        firstFailure: 'no answer',
+      });
+      return error instanceof ToolFailed;
+    },
+  );
   // Few of all, and too many of the kind that failed.
-  assert.throws(() => failedOf({ ...sent, failed: [1, 1] }, 1), /2 of 101 requests failed/);
+  assert.throws(
+    () => requireFewFailed({ ...sent, failedKinds: [1, 1] }, 1),
+    /2 of 101 requests failed/,
+  );
+});
+
+test('a tool that could not be measured has the conditions of one that was, so that its failure is found', () => {
+  for (const { conditions } of measurements) assert.equal(conditions.database, 'PostgreSQL 1.0');
 });

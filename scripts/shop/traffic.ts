@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ordersIn, type Size } from './database.ts';
 
-/** What one run of a client has to draw from. */
+/** The rows that requests may use. */
 export interface Stock {
   readonly size: Size;
   /** A cart that hasn't been checked out. Throws when none is left. */
@@ -10,7 +10,7 @@ export interface Stock {
   packOrder(): void;
 }
 
-export interface Question {
+export interface PlannedRequest {
   readonly method: 'GET' | 'POST';
   readonly path: string;
   readonly token?: string;
@@ -21,15 +21,15 @@ export interface Question {
 /** From 0 up to 1, as `Math.random`. */
 export type Random = () => number;
 
-export interface ShopRequest {
+export interface RequestKind {
   readonly name: string;
   /** Counts up when the request comes to mean something else, because results before and after can't be compared. */
   readonly version: number;
   /** Its part of the whole traffic in percent. With 0, it is only measured alone. */
   readonly share: number;
   /** The names of the answers in answers.ts that show whether a tool does this request right. */
-  readonly answers: RegExp;
-  question(stock: Stock, random: Random): Question;
+  readonly answerNames: RegExp;
+  next(stock: Stock, random: Random): PlannedRequest;
 }
 
 export const tokenOf = (customer: number) => `session-${String(customer).padStart(24, '0')}`;
@@ -51,28 +51,28 @@ const someSession = ({ size }: Stock, random: Random) => tokenOf(upTo(size.custo
 /** Where a list of 50 customers may begin, so that it is full. */
 const someStart = ({ size }: Stock, random: Random) => upTo(size.customers - 50, random);
 
-/** The requests that are measured, and their shares of the whole traffic. Nothing else depends on which they are. */
-export const REQUESTS: readonly ShopRequest[] = [
+/** The requests that are measured, and their shares of the whole traffic. To add or change one, edit only this list. */
+export const REQUESTS: readonly RequestKind[] = [
   {
     name: 'product page',
     version: 2,
     share: 50,
-    answers: /^GET \/products/,
-    question: ({ size }, random) => get(`/products/${upTo(size.products, random)}`),
+    answerNames: /^GET \/products/,
+    next: ({ size }, random) => get(`/products/${upTo(size.products, random)}`),
   },
   {
     name: 'category',
     version: 1,
     share: 30,
-    answers: /^GET \/categories/,
-    question: (_, random) => get(`/categories/${upTo(20, random)}?page=${upTo(3, random)}`),
+    answerNames: /^GET \/categories/,
+    next: (_, random) => get(`/categories/${upTo(20, random)}?page=${upTo(3, random)}`),
   },
   {
     name: 'add to cart',
     version: 1,
     share: 6,
-    answers: /^POST \/cart|^stored lines of carts/,
-    question: ({ size }, random) => {
+    answerNames: /^POST \/cart|^stored lines of carts/,
+    next: ({ size }, random) => {
       const customer = upTo(size.customers, random);
       return {
         method: 'POST',
@@ -86,15 +86,15 @@ export const REQUESTS: readonly ShopRequest[] = [
     name: 'my orders',
     version: 1,
     share: 6,
-    answers: /^GET \/orders/,
-    question: (stock, random) => get('/orders', someSession(stock, random)),
+    answerNames: /^GET \/orders/,
+    next: (stock, random) => get('/orders', someSession(stock, random)),
   },
   {
     name: 'checkout',
     version: 2,
     share: 2,
-    answers: /checkout|^a cart|^stored (orders|stock|carts|counts)$/,
-    question: (stock) => {
+    answerNames: /checkout|^a cart|^stored (orders|stock|carts|counts)$/,
+    next: (stock) => {
       const cart = stock.nextCart();
       const customer = 1 + ((cart - 1) % stock.size.customers);
       return { method: 'POST', path: `/checkout/${cart}`, token: tokenOf(customer), status: 201 };
@@ -104,24 +104,24 @@ export const REQUESTS: readonly ShopRequest[] = [
     name: 'customers with their latest orders',
     version: 2,
     share: 2,
-    answers: /^GET \/customers/,
-    question: (stock, random) =>
+    answerNames: /^GET \/customers/,
+    next: (stock, random) =>
       get(`/customers?after=${someStart(stock, random)}`, someSession(stock, random)),
   },
   {
     name: 'customers with what they spent',
     version: 1,
     share: 2,
-    answers: /^GET \/spending/,
-    question: (stock, random) =>
+    answerNames: /^GET \/spending/,
+    next: (stock, random) =>
       get(`/spending?after=${someStart(stock, random)}`, someSession(stock, random)),
   },
   {
     name: 'next order to pack',
     version: 1,
     share: 2,
-    answers: /^POST \/packing|^stored packing/,
-    question: (stock, random) => {
+    answerNames: /^POST \/packing|^stored packing/,
+    next: (stock, random) => {
       stock.packOrder();
       return { method: 'POST', path: '/packing', token: someSession(stock, random), status: 200 };
     },
@@ -130,8 +130,8 @@ export const REQUESTS: readonly ShopRequest[] = [
     name: 'all orders',
     version: 1,
     share: 0,
-    answers: /^GET \/all-orders/,
-    question: (stock, random) => {
+    answerNames: /^GET \/all-orders/,
+    next: (stock, random) => {
       const before = ordersIn(stock.size) + 1 - 20 * upTo(50, random);
       return get(`/all-orders?before=${before}`, someSession(stock, random));
     },
@@ -140,8 +140,8 @@ export const REQUESTS: readonly ShopRequest[] = [
     name: 'order by tracking number',
     version: 1,
     share: 0,
-    answers: /^GET \/tracking/,
-    question: (stock, random) => {
+    answerNames: /^GET \/tracking/,
+    next: (stock, random) => {
       const sent = ordersIn(stock.size) - stock.size.openOrders;
       return get(`/tracking/${trackingNumberOf(upTo(sent, random))}`, someSession(stock, random));
     },
@@ -166,22 +166,22 @@ export type Load =
   /** So many are always under way. */
   | { readonly atOnce: number };
 
-export interface Due {
+export interface DueRequest {
   /** In µs from the start. */
   readonly due: number;
   /** Its number in the list of requests. */
   readonly kind: number;
-  readonly question: Question;
+  readonly request: PlannedRequest;
 }
 
 /** Random requests by their shares: those that are due in the given seconds, or without end if some are always under way. */
 export function* trafficOf(
-  requests: readonly ShopRequest[],
+  requests: readonly RequestKind[],
   load: Load,
   seconds: number,
   stock: Stock,
   random: Random,
-): Generator<Due> {
+): Generator<DueRequest> {
   const total = requests.reduce((sum, { share }) => sum + share, 0);
   let due = 0;
   for (;;) {
@@ -197,7 +197,7 @@ export function* trafficOf(
     });
     // Rounding may leave the last position unfound.
     const kind = found < 0 ? requests.length - 1 : found;
-    const request = requests[kind] as ShopRequest;
-    yield { due: Math.round(due), kind, question: request.question(stock, random) };
+    const { next } = requests[kind] as RequestKind;
+    yield { due: Math.round(due), kind, request: next(stock, random) };
   }
 }

@@ -2,7 +2,7 @@ import { setTimeout } from 'node:timers/promises';
 import type pg from 'pg';
 import { type Answers, differences, whereTheyDiffer } from '../check.ts';
 import { connect } from '../database.ts';
-import { REQUEST_LIMIT_SECONDS, type ShopServer, ToolFailed } from './clients.ts';
+import { REQUEST_TIMEOUT_SECONDS, type ShopServer, ToolFailed } from './clients.ts';
 import { type FreshDatabase, ordersIn, type Size, YOUNG } from './database.ts';
 import { productToAdd, tokenOf, trackingNumberOf } from './traffic.ts';
 
@@ -29,8 +29,9 @@ const PACKED_AT_ONCE = 20;
 
 /** Stands where the answer would, so that one bad answer doesn't hide the others. */
 interface Unexpected {
-  readonly unexpected: Problem['reason'];
-  readonly what: string;
+  readonly unexpected: true;
+  readonly reason: Problem['reason'];
+  readonly details: string;
 }
 
 const isUnexpected = (value: unknown): value is Unexpected =>
@@ -48,11 +49,17 @@ export const askerOf =
     try {
       const { status, body } = await shop.ask(...question);
       if (statuses.includes(status)) return { status, body };
-      const what = `status ${status} instead of ${statuses.join(' or ')}: ${JSON.stringify(body)}`;
-      return { body: { unexpected: 'wrong answers', what } satisfies Unexpected };
+      const details = `status ${status} instead of ${statuses.join(' or ')}: ${JSON.stringify(body)}`;
+      return { body: { unexpected: true, reason: 'wrong answers', details } satisfies Unexpected };
     } catch (error) {
       if (!(error instanceof ToolFailed)) throw error;
-      return { body: { unexpected: 'the tool failed', what: error.message } satisfies Unexpected };
+      return {
+        body: {
+          unexpected: true,
+          reason: 'the tool failed',
+          details: error.message,
+        } satisfies Unexpected,
+      };
     }
   };
 
@@ -109,7 +116,7 @@ async function storedRows(
 /** Returns when so many wait for a lock, or when `isOver` says that one of those that should wait has ended. */
 async function waitForLocks(database: pg.Client, count: number, isOver: () => boolean) {
   // Longer than the server has to answer, so that a server that hangs isn't taken for an error of ours.
-  const deadline = Date.now() + REQUEST_LIMIT_SECONDS * 1500;
+  const deadline = Date.now() + REQUEST_TIMEOUT_SECONDS * 1500;
   for (;;) {
     const { rows } = await database.query('select from pg_locks where not granted');
     if (rows.length >= count || isOver()) return;
@@ -327,8 +334,9 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
     [201, 409],
   );
   const lost = (lines: { quantity: number }[]): Unexpected => ({
-    unexpected: 'wrong answers',
-    what: `lost: the order and the cart have ${JSON.stringify(lines)}`,
+    unexpected: true,
+    reason: 'wrong answers',
+    details: `lost: the order and the cart have ${JSON.stringify(lines)}`,
   });
   answers['a quantity set to 9 in a cart during its checkout'] = isUnexpected(changed)
     ? changed
@@ -347,31 +355,33 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
 }
 
 export interface Problem {
-  /** The name of the answer. */
-  readonly question: string;
+  /** Its name in `Answers`. */
+  readonly answerName: string;
   readonly reason: 'wrong answers' | 'the tool failed';
   readonly details: string;
 }
 
-/** Where a client's answers differ from those that are expected. */
 export function problemsOf(expected: Answers, actual: Answers): Problem[] {
-  return differences(expected, actual).map((question) => {
-    const answer = actual[question];
+  return differences(expected, actual).map((answerName) => {
+    const answer = actual[answerName];
     const [wanted, got] = isUnexpected(answer)
-      ? [whereTheyDiffer(expected[question], undefined)[0], answer.what]
-      : whereTheyDiffer(expected[question], answer);
+      ? [whereTheyDiffer(expected[answerName], undefined)[0], answer.details]
+      : whereTheyDiffer(expected[answerName], answer);
     return {
-      question,
-      reason: isUnexpected(answer) ? answer.unexpected : 'wrong answers',
-      details: `${question}\n    expected: ${wanted}\n    answered: ${got}`,
+      answerName,
+      reason: isUnexpected(answer) ? answer.reason : 'wrong answers',
+      details: `${answerName}\n    expected: ${wanted}\n    answered: ${got}`,
     };
   });
 }
 
 /** Throws if the answers with which all others are compared can't be right, because nothing else would notice. */
-export function requireExpected(answers: Answers): Answers {
-  for (const [question, answer] of Object.entries(answers)) {
-    if (isUnexpected(answer)) throw new Error(`${question}: ${answer.what}`);
+export function requireNoneUnexpected(answers: Answers): Answers {
+  for (const [answerName, answer] of Object.entries(answers)) {
+    if (isUnexpected(answer))
+      throw new Error(
+        `The first client answered wrongly, and all others are compared with it. ${answerName}: ${answer.details}`,
+      );
   }
   return answers;
 }
