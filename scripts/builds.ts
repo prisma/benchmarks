@@ -7,7 +7,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { packagesIn } from './lockfiles.ts';
 import { run } from './processes.ts';
 import { commitOf, PACKAGES, readPublished, versionOf } from './registry.ts';
@@ -22,6 +22,25 @@ export interface Build {
   readonly commit: string;
 }
 
+/** The apps that a benchmark runs on its builds. Each build gets a copy, beside its packages. */
+export interface Apps {
+  /** Their folder in this repository, and in each build. */
+  readonly folder: string;
+  /** What in this folder isn't for Prisma 8. */
+  readonly others: RegExp;
+  /** The Prisma config in this folder. */
+  readonly config: string;
+  /** The folder in `.builds` for the builds. */
+  readonly installed: string;
+}
+
+const TEN_REQUESTS: Apps = {
+  folder: 'apps',
+  others: /^(pg|prisma7)/,
+  config: 'shop.config.ts',
+  installed: 'installed',
+};
+
 /** Where a build comes from: its version and commit, and what to install for each package. */
 interface Source {
   readonly version: string;
@@ -31,7 +50,6 @@ interface Source {
 
 export const root = resolve(import.meta.dirname, '..');
 export const output = join(root, '.builds');
-const installed = join(output, 'installed');
 const keptFolder = (name: string) => join(output, 'kept', name);
 
 export const readManifest = (folder: string) =>
@@ -45,7 +63,8 @@ const isPath = (name: string) => name.includes('/');
  * registry. Every run installs all its builds again, so that they get their other packages at the
  * same moment, and differ only where they ask for something else.
  */
-export async function prepareBuilds(names: string[]): Promise<Build[]> {
+export async function prepareBuilds(names: string[], apps = TEN_REQUESTS): Promise<Build[]> {
+  const installed = join(output, apps.installed);
   const sources: Source[] = [];
   for (const [i, name] of names.entries()) {
     sources.push(await findSource(name, join(output, 'checkouts', String(i + 1))));
@@ -56,8 +75,8 @@ export async function prepareBuilds(names: string[]): Promise<Build[]> {
     const name = names[i] ?? '';
     const folder = join(installed, String(i + 1));
     console.error(`Installing ${name}, which is ${version}`);
-    await install(folder, packages);
-    await addApps(folder);
+    await install(folder, packages, apps);
+    await addApps(folder, apps);
     builds.push({ name, folder, version, commit });
   }
   return builds;
@@ -133,7 +152,11 @@ const packageMap = (specifierOf: (name: string) => string): Record<string, strin
   Object.fromEntries(PACKAGES.map((name) => [`@prisma/${name}`, specifierOf(name)]));
 
 /** Installs the packages in a folder of their own, by the rules that this repository has for its own. */
-async function install(folder: string, packages: Record<string, string>): Promise<void> {
+async function install(
+  folder: string,
+  packages: Record<string, string>,
+  apps: Apps,
+): Promise<void> {
   mkdirSync(folder, { recursive: true });
   const { packageManager, dependencies } = readManifest(root);
   const { pg } = dependencies;
@@ -151,7 +174,7 @@ async function install(folder: string, packages: Record<string, string>): Promis
   );
   writeJson(join(folder, 'tsconfig.json'), {
     extends: '../../../tsconfig.json',
-    include: ['apps'],
+    include: [apps.folder],
   });
   await run(['pnpm', 'install', '--ignore-scripts'], folder);
   const unlisted = readdirSync(join(folder, 'node_modules/@prisma')).filter(
@@ -169,15 +192,23 @@ export const packagesOf = ({ folder }: Build): string[] =>
   packagesIn(readFileSync(join(folder, 'pnpm-lock.yaml'), 'utf8'));
 
 /** Every build runs the same apps, on contracts that it emitted itself. */
-async function addApps(folder: string): Promise<void> {
-  cpSync(join(root, 'apps'), join(folder, 'apps'), {
+async function addApps(folder: string, apps: Apps): Promise<void> {
+  const source = join(root, apps.folder);
+  cpSync(source, join(folder, apps.folder), {
     recursive: true,
-    filter: (path) => !/apps\/(pg|prisma7)/.test(path.slice(root.length)),
+    filter: (path) => !apps.others.test(relative(source, path)),
   });
   const emit = "import { runOrmBin } from '@prisma/orm-toolchain/cli'; await runOrmBin();";
   writeFileSync(join(folder, 'prisma.mjs'), emit);
   await run(
-    [process.execPath, 'prisma.mjs', 'contract', 'emit', '--config', 'apps/shop.config.ts'],
+    [
+      process.execPath,
+      'prisma.mjs',
+      'contract',
+      'emit',
+      '--config',
+      join(apps.folder, apps.config),
+    ],
     folder,
   );
 }

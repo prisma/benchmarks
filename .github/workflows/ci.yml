@@ -29,5 +29,8 @@ jobs:
       # Fails when a client answers wrongly. Its numbers are not judged.
       - name: Run the benchmark briefly
         run: pnpm compare latest dev --rounds 1 --requests customer,checkout
-      # After the run, because it also checks the apps against the builds that the run installed.
+      # Fails when a tool answers wrongly on Node or on Bun, and when the check misses a planted error.
+      - run: pnpm shop:check
+      - run: pnpm shop:test-check
+      # After these runs, because it also checks the apps against the builds that they installed.
       - run: pnpm typecheck

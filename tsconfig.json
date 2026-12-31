@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["scripts", "apps/pg.ts", "apps/prisma7.ts"]
+  "include": ["scripts", "apps/pg.ts", "apps/prisma7.ts", "shop/pg", "shop/prisma7"]
 }

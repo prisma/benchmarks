@@ -41,7 +41,7 @@ export async function openDatabase(): Promise<Database> {
   return { client, about: `${rows[0].version}, ${place}` };
 }
 
-async function connectWhenReady(url: string): Promise<pg.Client> {
+export async function connectWhenReady(url: string): Promise<pg.Client> {
   const deadline = Date.now() + START_TIMEOUT_MS;
   for (;;) {
     try {
@@ -53,7 +53,7 @@ async function connectWhenReady(url: string): Promise<pg.Client> {
   }
 }
 
-async function connect(url: string): Promise<pg.Client> {
+export async function connect(url: string): Promise<pg.Client> {
   const database = new pg.Client({
     connectionString: url,
     connectionTimeoutMillis: 10_000,

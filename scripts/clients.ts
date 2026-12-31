@@ -53,12 +53,9 @@ export interface Server {
   stop(): void;
 }
 
-export async function startServer({ name, folder, app }: Client, cores: number[]): Promise<Server> {
-  const { stdout, ended, failure, stop } = start(name, cores, [
-    process.execPath,
-    ...SERVER_FLAGS,
-    join(folder, 'apps', app),
-  ]);
+/** Starts an app that prints the port on which it listens, and waits for that. */
+export async function startApp(name: string, cores: number[], command: string[]) {
+  const { stdout, ended, failure, stop } = start(name, cores, command);
   const port = await Promise.race([
     once(stdout, 'data').then(String),
     ended.then((how) => Promise.reject(failure(`did not start: it ${how ?? 'ended'}`))),
@@ -66,7 +63,12 @@ export async function startServer({ name, folder, app }: Client, cores: number[]
       Promise.reject(failure('did not start in time')),
     ),
   ]);
-  const url = `http://127.0.0.1:${port.trim()}`;
+  return { url: `http://127.0.0.1:${port.trim()}`, failure, stop };
+}
+
+export async function startServer({ name, folder, app }: Client, cores: number[]): Promise<Server> {
+  const command = [process.execPath, ...SERVER_FLAGS, join(folder, 'apps', app)];
+  const { url, failure, stop } = await startApp(name, cores, command);
   return {
     name,
     url,
