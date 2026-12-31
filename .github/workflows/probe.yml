@@ -14,8 +14,8 @@ jobs:
       matrix:
         include:
           - { name: main, ref: 120ba9c46777484dbce78d0958d60bd62dcd4961 }
-          - { name: base, ref: 4e05e75123b4d1d4aea2074783c1266696202e93 }
-          - { name: rows, ref: 65d7151b61ef951edf9faca9415758eeb2565ab6 }
+          - { name: base, ref: be4fa13559ae58b66ea7802c1fd396aff18f3859 }
+          - { name: rows, ref: 1dca3d3ed1b439f645709d74e6c44d24c4735d4a }
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -68,9 +68,9 @@ jobs:
           pattern: tgz-*
           path: probe
       - run: |
-          grep -m1 'model name' /proc/cpuinfo; node -v; bash probe/run.sh bench2.mjs 0 mixed main base rows
-          cd probe; : > results.txt; l=(main base rows main-again)
-          for r in 0 1 2 3; do for i in 0 1 2 3; do b=${l[$(((i+r)%4))]}; d="apps/${b%-again}"; cp bench5.mjs "$d/"; echo "$r $b long $(cd "$d" && node bench5.mjs run)" | tee -a results.txt; done; done
+          grep -m1 'model name' /proc/cpuinfo; node -v; bash probe/run.sh bench2.mjs 3 mixed main base rows
+          cd probe; l=(main base rows main-again)
+          for r in 0 1; do for c in 'one row' '500 rows' '500 rows, in a loop' 'held connection, one row' 'held connection, 500 rows' 'transaction, one row' 'transaction, 500 rows' 'Supabase role, one row' 'Supabase role, 500 rows'; do for i in 0 1 2 3; do b=${l[$(((i+r)%4))]}; echo "$r $b alone $(cd "apps/${b%-again}" && node bench4.mjs run "$c")" | tee -a results.txt; done; done; done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: run-${{ matrix.n }}
