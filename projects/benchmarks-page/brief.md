@@ -21,7 +21,7 @@ A developer is about to build an online shop and considers Prisma 8. Its busiest
 
 - **The app can cause N+1 queries,** one for a list and one more for each of its records. Reading 50 customers and then the latest three of each one's 1,000 orders in a loop took Prisma 8 about 145 ms. One call that includes the orders took about 5 ms, with an index on customer and order id. With `pg`, it was about 130 and 3 ms.
 - **Prisma can cause N+1 queries, too.** Creating a customer with 20 orders of one item each, in one call, took about 115 ms in both versions, and over 40 queries, about one for each order and item. With `pg`, it took about 14 ms and 5 queries.
-- **Either version can be the slower one.** With the same customers, orders and index, Prisma 7 by default [reads all their orders](https://github.com/prisma/orm/issues/28740), and took 69 ms where Prisma 8 took 5. With its preview feature `relationJoins`, it took 4. Reading 50 orders and then looking up their customers by id, all at once, took Prisma 8 51 queries and 21 ms. Prisma 7 combines the lookups, and took 2 queries and 6 ms.
+- **Either version can be the slower one.** For 50 such customers in a later try, Prisma 7 by default [read all their orders](https://github.com/prisma/orm/issues/28740), and took 91 ms where Prisma 8 took 50, with the index on the customer that Prisma 8 creates in a new app. With one that also holds the order id, Prisma 8 took 6, and Prisma 7 with its preview feature `relationJoins` 4. Reading 50 orders and then looking up their customers by id, all at once, took Prisma 8 51 queries and 21 ms. Prisma 7 combines the lookups, and took 2 queries and 6 ms.
 
 ## Who it is for
 
