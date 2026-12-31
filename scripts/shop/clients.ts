@@ -34,7 +34,7 @@ export async function prepareClients(builds: string[]): Promise<Client[]> {
   ];
   const runtimes = [
     { name: `Node ${pinnedVersion('node')}`, program: process.execPath },
-    // Not the one in `.bin`, a script whose end would leave Bun running.
+    // Not `.bin/bun`: that is a script which starts Bun, and stopping it would leave Bun running.
     { name: `Bun ${pinnedVersion('bun')}`, program: join(root, 'node_modules/bun/bun') },
   ];
   return tools.flatMap(({ name, app }) =>

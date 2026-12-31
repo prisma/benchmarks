@@ -17,7 +17,7 @@ const sessionOf = (customer: number) => `session-${String(customer).padStart(24,
 const CARTS = [0, 500].flatMap((from) => Array.from({ length: 20 }, (_, i) => from + i + 1));
 const CART_SENT_TWICE = 24;
 const CART_OF_ANOTHER = 25;
-/** Of 3 and 4 items. The customer changes them while they are checked out. */
+/** The customer changes these two while they are checked out. */
 const CART_ADDED_TO = 28;
 const CART_CHANGED = 29;
 
@@ -29,8 +29,9 @@ interface StoredOrder {
 }
 
 /**
- * A new order without its id and time, which differ in every run. They stay, and so differ from what
- * is expected, if the time isn't now, or if the answer isn't the order that the database has.
+ * Removes the id and time of a new order, because they differ in every run. If the time isn't about
+ * now, or the answer isn't the order that the database has, it keeps them, so that the comparison
+ * finds a difference.
  */
 export function withoutNewValues(order: StoredOrder, answer: unknown = order): unknown {
   const { items: _, ...row } = order;
@@ -41,7 +42,10 @@ export function withoutNewValues(order: StoredOrder, answer: unknown = order): u
   return rest;
 }
 
-/** What checkouts store: the new orders with their items, the products sold, and all numbers of rows. */
+/**
+ * What checkouts change: the new orders with their items, the stock left of each product sold, what is
+ * left in the carts, and the number of rows in every table.
+ */
 async function storedRows(
   database: pg.Client,
 ): Promise<{ orders: StoredOrder[]; [other: string]: unknown }> {
@@ -69,7 +73,7 @@ async function storedRows(
 /**
  * Changes a cart while its checkout runs, and returns what the customer then has: the lines that were
  * ordered, and those still in the cart. A lock on the stock of the cart's products holds the checkout
- * up. The change may have to wait for the checkout, and then finds nothing to change.
+ * up. If the checkout has already deleted the lines, the change waits for it, and then changes no row.
  */
 async function changeDuringCheckout(
   shop: Shop,
@@ -83,7 +87,10 @@ async function changeDuringCheckout(
     for (;;) {
       const { rows } = await database.query('select from pg_locks where not granted');
       if (rows.length >= count) return;
-      if (Date.now() > deadline) throw new Error(`The checkout of cart ${cart} was not held up`);
+      if (Date.now() > deadline)
+        throw new Error(
+          `Cart ${cart} could not be changed during its checkout, because nothing waited for the locked products within 10 seconds`,
+        );
       await setTimeout(10);
     }
   };
@@ -127,7 +134,7 @@ export async function answersOf(shop: Shop, copy: Copy): Promise<Answers> {
     return body;
   };
   const read = async (expected: number, path: string, token?: string) => {
-    const name = `GET ${path}${token === undefined ? '' : ` with ${token}`}`;
+    const name = `GET ${path}${token === undefined ? '' : ` with the session token ${token}`}`;
     answers[name] = await ask(expected, 'GET', path, token);
   };
   await Promise.all([
@@ -170,14 +177,15 @@ export async function answersOf(shop: Shop, copy: Copy): Promise<Answers> {
   }));
   for (const [name, rows] of Object.entries(rest)) answers[`stored ${name}`] = rows;
 
-  // Last, because the tools may answer these differently, as long as the customer loses nothing.
+  // After the stored rows were read, because the tools may store different ones here.
   const added = await changeDuringCheckout(
     shop,
     copy,
     CART_ADDED_TO,
     'insert into "CartItem" values ($1, 1, 9)',
   );
-  answers['the lines of a cart that gets another one during its checkout'] = added.lines;
+  answers['a product added to a cart during its checkout: the lines ordered and those left'] =
+    added.lines;
   const { status, changed, lines } = await changeDuringCheckout(
     shop,
     copy,
@@ -185,12 +193,14 @@ export async function answersOf(shop: Shop, copy: Copy): Promise<Answers> {
     `update "CartItem" set quantity = 9 where "cartId" = $1
      and "productId" = (select min("productId") from "CartItem" where "cartId" = $1)`,
   );
-  answers['a quantity that changes during a checkout is kept, or cannot be changed any more'] =
-    [201, 409].includes(status) && changed === (lines[0]?.quantity === 9);
+  if (![201, 409].includes(status) || changed !== (lines[0]?.quantity === 9)) {
+    throw new Error(
+      `A quantity that the customer changed during a checkout was lost: ${JSON.stringify({ status, changed, lines })}`,
+    );
+  }
   return answers;
 }
 
-/** What differs from the expected answers, in words, or nothing. */
 export function problemsOf(expected: Answers, actual: Answers): string[] {
   return differences(expected, actual).map((name) => {
     const [wanted, got] = whereTheyDiffer(expected[name], actual[name]);

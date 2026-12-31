@@ -25,7 +25,7 @@ select id, 'SKU-' || lpad(id::text, 8, '0'), 'Product ' || id,
   id % 50 > 0, timestamptz '2025-01-01Z' + id * interval '1 hour 1 millisecond'
 from size, generate_series(1, products) id;
 
--- The product on a line of a cart or an order. The lines of one never have the same product.
+-- The product on a line of a cart or an order. No two lines of the same one have the same product.
 create function pg_temp.product_of(owner integer, line integer) returns integer stable language sql
 return 1 + (owner * 31 + line * 3) % (select products from size);
 

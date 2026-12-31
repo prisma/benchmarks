@@ -37,8 +37,9 @@ export const calls: Calls = {
           stock: fns.subtract(p.stock, quantity),
         }));
       }
-      // Only what was bought, so what the customer has added meanwhile stays in the cart. If they have
-      // changed a quantity, or another checkout has taken the cart, all of this is taken back.
+      // Deletes only the lines that were bought, so that one added meanwhile stays in the cart. If a
+      // quantity has changed, or another checkout has emptied the cart, fewer lines match, and the
+      // error rolls the transaction back.
       const count = await CartItem.where({ cartId })
         .where((i) =>
           or(

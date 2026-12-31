@@ -21,7 +21,6 @@ interface Line {
   product: { priceCents: number };
 }
 
-/** The total and the items of an order, at the prices of now. */
 export function orderOf(cart: readonly Line[]) {
   const items = cart.map(({ productId, quantity, product: { priceCents } }) => ({
     productId,
@@ -91,7 +90,7 @@ function serveOnNode(calls: Calls): void {
   });
 }
 
-/** The part of Bun that this uses. Its own types would also apply to the code for Node. */
+/** The part of Bun's API that this uses. Bun's own types would declare its globals for Node's code, too. */
 interface Bun {
   serve(options: {
     port: number;

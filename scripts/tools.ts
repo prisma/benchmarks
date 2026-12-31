@@ -49,7 +49,6 @@ export function requireCores(): void {
  */
 export const SERVER_FLAGS = ['--no-memory-reducer'];
 
-/** The version of Node or Bun that package.json names. */
 export function pinnedVersion(runtime: 'node' | 'bun'): string {
   const manifest = readFileSync(join(import.meta.dirname, '../package.json'), 'utf8');
   const runtimes: { name: string; version: string }[] = JSON.parse(manifest).devEngines.runtime;
