@@ -1,12 +1,13 @@
-import { CATEGORY_PAGE_SIZE, type Calls } from '../server.ts';
-import { addOne, openDatabase, placeOrder } from './calls.ts';
+import { and, or } from '@prisma/orm-postgres/orm-client';
+import { CATEGORY_PAGE_SIZE, type Calls, CheckoutRefused, newOrderOf } from '../server.ts';
+import { openDatabase } from './calls.ts';
 
 const INT = 'pg/int4@1';
 const TEXT = 'pg/text@1';
 
 /**
  * The same tasks as in calls.ts, but each query that reads is built once, when the server starts. Queries that
- * write can't be prepared with the ORM, so those are the same.
+ * write can't be prepared with the ORM, so those are the same, and calls.ts explains them.
  */
 export async function preparedCallsOf(databaseUrl: string): Promise<Calls> {
   const db = openDatabase(databaseUrl);
@@ -124,7 +125,19 @@ export async function preparedCallsOf(databaseUrl: string): Promise<Calls> {
 
     async addToCart(cartId, id) {
       if ((await productId.query(runtime, { id })) === null) return null;
-      await addOne(db.orm.public, cartId, id);
+      let counted = 0;
+      while (counted === 0) {
+        counted = await CartItem.createAndCount([{ cartId, productId: id, quantity: 1 }], {
+          onConflict: 'skip',
+        });
+        if (counted === 0) {
+          counted = await CartItem.where({ cartId, productId: id }).updateAndCount(
+            (i, { fns }) => ({
+              quantity: fns.add(i.quantity, 1),
+            }),
+          );
+        }
+      }
       return itemsInCart.query(runtime, { cartId });
     },
 
@@ -140,8 +153,31 @@ export async function preparedCallsOf(databaseUrl: string): Promise<Calls> {
 
     checkout: (customerId, cartId) =>
       db.transaction(async (tx) => {
+        const { CartItem, Order, Product } = tx.orm.public;
         const cart = await cartToOrder.query(tx, { id: cartId, customerId });
-        return placeOrder(tx.orm.public, customerId, cart);
+        if (cart === null || cart.items.length === 0) throw new CheckoutRefused();
+        const lines = cart.items.map(({ product, ...line }) => {
+          if (product === null) throw new Error(`There is no product ${line.productId}`);
+          return { ...line, product };
+        });
+        const { totalCents, items } = newOrderOf(lines);
+        const order = await Order.create({ customerId, totalCents, items: (i) => i.create(items) });
+        for (const { productId, quantity } of items) {
+          await Product.where({ id: productId }).updateAndCount((p, { fns }) => ({
+            stock: fns.subtract(p.stock, quantity),
+          }));
+        }
+        const count = await CartItem.where({ cartId })
+          .where((i) =>
+            or(
+              ...items.map((item) =>
+                and(i.productId.eq(item.productId), i.quantity.eq(item.quantity)),
+              ),
+            ),
+          )
+          .deleteAndCount();
+        if (count < items.length) throw new CheckoutRefused();
+        return order;
       }),
 
     async customersWithSpending(after) {

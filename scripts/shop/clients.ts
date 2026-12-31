@@ -25,7 +25,7 @@ export interface Client {
   readonly name: string;
   readonly tool: Tool;
   readonly way: Way;
-  /** The names of the requests that the way changes, if not all. The others aren't measured. */
+  /** The names of the requests that the way changes, if not all. The others aren't measured alone. */
   readonly onlyRequests?: readonly string[];
   /** Its name and version. */
   readonly runtime: string;

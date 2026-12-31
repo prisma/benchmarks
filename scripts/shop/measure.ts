@@ -43,7 +43,7 @@ const PLANS = {
   },
   short: {
     ...{ warmUpSeconds: 5, youngWarmUpSeconds: 2 },
-    ...{ maximumSeconds: 1, trafficSeconds: 3, aloneSeconds: 1.5 },
+    ...{ maximumSeconds: 1, trafficSeconds: 2, aloneSeconds: 1.5 },
     sizes: {
       grown: { ...GROWN, openCarts: 50_000, cartsToCheckOut: 25_000, openOrders: 25_000 },
       young: YOUNG_SHOP,
@@ -84,7 +84,11 @@ await main(async () => {
   await runProgram([pin, '--all-tasks', '--pid', ...pinArgs.slice(1), String(process.pid)], root);
 
   const generator = await prepareLoadGenerator();
-  const clients = await prepareClients(positionals.length > 0 ? positionals : ['latest']);
+  const all = await prepareClients(positionals.length > 0 ? positionals : ['latest']);
+  // The code of an option is the same on both runtimes, and `shop:check` compares its answers on both.
+  const clients = values.short
+    ? all.filter(({ way, runtime }) => way.role === 'main' || runtime.startsWith('Node'))
+    : all;
   const [reference] = clients;
   if (reference === undefined) throw new Error('There is nothing to measure.');
   console.error(

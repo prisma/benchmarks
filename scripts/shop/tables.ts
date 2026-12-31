@@ -191,7 +191,7 @@ export function tablesOf(run: Run): string {
           optionTable(
             'Faster options: maximum throughput in answers per second, of the main way → with the option',
             run,
-            (each) => isAlone(each) && isMaximum(each),
+            (each) => isMaximum(each) && (isWhole(each) || isAlone(each)),
             ({ perSecond }) => perSecond.toFixed(0),
           ),
         ]),

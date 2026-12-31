@@ -125,7 +125,7 @@ interface PlannedStep {
   readonly roundTripMs: number;
 }
 
-/** A faster option has only the steps in which each request runs alone, after the warm-up. */
+/** A faster option has no steps with the whole traffic at a fixed rate. */
 export function stepsOf(plan: Plan, { way, onlyRequests }: Client): PlannedStep[] {
   const whole = {
     requests: REQUESTS.filter(({ share }) => share > 0),
@@ -140,15 +140,15 @@ export function stepsOf(plan: Plan, { way, onlyRequests }: Client): PlannedStep[
     ...{ ...whole, step: 'whole traffic' as const, seconds: plan.trafficSeconds },
   };
   const warmUp = { ...whole, step: 'warm-up' as const, load: AS_MANY_AS_POSSIBLE };
-  const isMain = way.role === 'main';
   return [
     { ...warmUp, seconds: plan.warmUpSeconds },
     // Before the single requests, so that the highest memory is that of the whole traffic.
-    ...(isMain ? [wholeMaximum, { ...wholeMaximum, roundTripMs: 5 }] : []),
+    wholeMaximum,
+    { ...wholeMaximum, roundTripMs: 5 },
     ...shuffled(alone).map((one) => ({
       ...{ ...one, ...maximum, step: 'alone, maximum' as const, shop: 'grown' as const },
     })),
-    ...(isMain
+    ...(way.role === 'main'
       ? [
           ...[100, 200, 400].map((perSecond) => ({ ...wholeTraffic, load: { perSecond } })),
           { ...wholeTraffic, load: { shareOfMaximum: HIGHEST_SHARE_OF_MAXIMUM } },

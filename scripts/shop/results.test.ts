@@ -203,7 +203,7 @@ const faster: Client = {
   onlyRequests: ['checkout', 'my orders'],
 };
 
-test('a faster option is measured alone, at its requests, in both shops, and nowhere else', () => {
+test('a faster option has the maximum of the whole traffic, and its requests alone in both shops', () => {
   const alone = stepsOf(plan, faster).filter(({ step }) => step.startsWith('alone'));
   const names = alone.map(({ step, shop, requests }) => `${step}, ${shop}, ${requests[0]?.name}`);
   assert.deepEqual(
@@ -218,8 +218,13 @@ test('a faster option is measured alone, at its requests, in both shops, and now
   );
   const others = stepsOf(plan, faster).filter(({ step }) => !step.startsWith('alone'));
   assert.deepEqual(
-    others.map(({ step, shop }) => `${step}, ${shop}`),
-    ['warm-up, grown', 'warm-up, young'],
+    others.map(({ step, shop, roundTripMs }) => `${step}, ${shop}, ${roundTripMs} ms`),
+    [
+      'warm-up, grown, 1 ms',
+      'whole traffic, maximum, grown, 1 ms',
+      'whole traffic, maximum, grown, 5 ms',
+      'warm-up, young, 1 ms',
+    ],
   );
 });
 
@@ -228,5 +233,6 @@ test('the tables show a faster option after the main way, and only there', () =>
   writeRun(file, { ...run, measurements: [...measurements, ...measured(faster, 3)] });
   const tables = tablesOf(readRun(file));
   assert.match(tables, /^\| checkout, alone, 10 per second, young shop \| 4\.\d\d → 3\.\d\d \|$/m);
+  assert.match(tables, /^\| whole traffic, maximum, 5 ms to the database \| \d+ → \d+ \|$/m);
   assert.match(tables, /^\| checkout, alone, 10 per second \| 4\.0\d, (8\.9|9\.0)\d \|$/m);
 });

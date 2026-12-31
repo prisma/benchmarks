@@ -208,7 +208,7 @@ Each tool also has a way that needs an extra step. We measure it beside the plai
 | Tool | Option | What a developer does for it | The code |
 |---|---|---|---|
 | `pg` | named statements | gives each statement a name, so that each connection has PostgreSQL parse it only once | `shop/pg/named-statements.ts` |
-| Prisma 7 | `relationJoins`, a preview feature | names it in the schema. Related records then come in one statement. The calls stay the same, so it is measured only for the six tasks that load related records | `shop/prisma7/relation-joins-app.ts` |
+| Prisma 7 | `relationJoins`, a preview feature | names it in the schema. Related records then come in one statement. The calls stay the same, so only the six tasks that load related records are also measured alone | `shop/prisma7/relation-joins-app.ts` |
 | Prisma 8 | prepared queries | builds each query that reads once, when the server starts. Queries that write can't be prepared with the ORM | `shop/prisma8/prepared-queries.ts` |
 
 If several builds of Prisma 8 are named, only the first one is also measured with prepared queries.
@@ -218,8 +218,8 @@ If several builds of Prisma 8 are named, only the first one is also measured wit
 ### Measure it
 
 ```bash
-pnpm shop:measure            # by calculation, 3 1/2 hours: 21 minutes for each tool on each runtime, and 11 to 16 for its faster option
-pnpm shop:measure --short    # short steps and fewer carts: to try it out, and not for its numbers
+pnpm shop:measure            # by calculation, 3 1/2 hours: 21 minutes for each tool on each runtime, and 12 to 17 for its faster option
+pnpm shop:measure --short    # short steps, fewer carts, and the faster options only on Node: to try it out, and not for its numbers
 pnpm shop:show <file>        # the tables of an earlier run
 ```
 
@@ -236,7 +236,7 @@ One server after the other, in random order, goes through these steps, in the gr
 | Traffic | the whole traffic at 100, 200 and 400 requests per second, as far as that is within 80% of the server's maximum, and at these 80% | 60 each |
 | Little traffic | each request alone, 10 times per second, in the grown and in the young shop, all in random order. Before that, the whole traffic goes to the young shop for 10 seconds, which don't count | 30 each |
 
-A faster option goes only through the warm-up, and through the maximum and the little traffic of each request alone.
+A faster option goes through all but the step "Traffic".
 
 - **Requests arrive at random moments and don't wait for slow answers,** as with real users, and an answer's time counts from the moment when its request was due. If a server stands still for 300 ms, a program that waited for it would send nothing meanwhile, and its numbers would hide the stop. Only for the maximum are there always 32 requests under way.
 - **A server has one core and 2 GB of memory,** PostgreSQL has two cores, keeps its files in memory, and vacuums only before each step, so that no tool is slowed by the rows that it changed in earlier ones (`POSTGRES_SETTINGS` in `scripts/shop/database.ts`), and what sends the requests has the fourth core. The round trip is 1 ms unless a step says otherwise.

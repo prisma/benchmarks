@@ -7,7 +7,6 @@ import contractJson from './contract.json' with { type: 'json' };
 
 export const openDatabase = (url: string) =>
   postgres({ contract: contractFromJson<Contract>(contractJson), url });
-type Models = ReturnType<typeof openDatabase>['orm']['public'];
 
 export function callsOf(databaseUrl: string): Calls {
   const db = openDatabase(databaseUrl);
@@ -39,7 +38,19 @@ export function callsOf(databaseUrl: string): Calls {
     async addToCart(cartId, productId) {
       const product = await Product.whereUnique({ id: productId }).select('id').first();
       if (product === null) return null;
-      await addOne(db.orm.public, cartId, productId);
+      // `upsert()` can't add to the quantity that a line has. A checkout may delete the line between
+      // these two calls, so they are repeated until one of them has counted the product.
+      let counted = 0;
+      while (counted === 0) {
+        counted = await CartItem.createAndCount([{ cartId, productId, quantity: 1 }], {
+          onConflict: 'skip',
+        });
+        if (counted === 0) {
+          counted = await CartItem.where({ cartId, productId }).updateAndCount((i, { fns }) => ({
+            quantity: fns.add(i.quantity, 1),
+          }));
+        }
+      }
       return CartItem.where({ cartId })
         .orderBy((i) => i.productId.asc())
         .include('product', (product) => product.select('name', 'priceCents'))
@@ -73,7 +84,8 @@ export function callsOf(databaseUrl: string): Calls {
 
     checkout: (customerId, cartId) =>
       db.transaction(async (tx) => {
-        const cart = await tx.orm.public.Cart.where({ id: cartId, customerId })
+        const { Cart, CartItem, Order, Product } = tx.orm.public;
+        const cart = await Cart.where({ id: cartId, customerId })
           // In this order, because two checkouts that change the same products in different orders
           // would wait for each other.
           .include('items', (items) =>
@@ -82,7 +94,35 @@ export function callsOf(databaseUrl: string): Calls {
               .include('product', (product) => product.select('priceCents')),
           )
           .first();
-        return placeOrder(tx.orm.public, customerId, cart);
+        if (cart === null || cart.items.length === 0) throw new CheckoutRefused();
+
+        // The types allow for a missing product, because the callback of an `include` could filter it out.
+        // This one only selects a column, and the foreign key makes sure that the product exists.
+        const lines = cart.items.map(({ product, ...line }) => {
+          if (product === null) throw new Error(`There is no product ${line.productId}`);
+          return { ...line, product };
+        });
+        const { totalCents, items } = newOrderOf(lines);
+        const order = await Order.create({ customerId, totalCents, items: (i) => i.create(items) });
+        for (const { productId, quantity } of items) {
+          await Product.where({ id: productId }).updateAndCount((p, { fns }) => ({
+            stock: fns.subtract(p.stock, quantity),
+          }));
+        }
+        // Deletes only the lines that were bought, so that one added meanwhile stays in the cart. If a
+        // quantity has changed, or another checkout has emptied the cart, fewer lines match, and the
+        // error rolls the transaction back.
+        const count = await CartItem.where({ cartId })
+          .where((i) =>
+            or(
+              ...items.map((item) =>
+                and(i.productId.eq(item.productId), i.quantity.eq(item.quantity)),
+              ),
+            ),
+          )
+          .deleteAndCount();
+        if (count < items.length) throw new CheckoutRefused();
+        return order;
       }),
 
     async customersWithSpending(after) {
@@ -121,59 +161,4 @@ export function callsOf(databaseUrl: string): Calls {
 
     orderWithTrackingNumber: (trackingNumber) => Order.where({ trackingNumber }).first(),
   };
-}
-
-/** Puts one more of a product into a cart. */
-export async function addOne({ CartItem }: Models, cartId: number, productId: number) {
-  // `upsert()` can't add to the quantity that a line has. A checkout may delete the line between
-  // these two calls, so they are repeated until one of them has counted the product.
-  let counted = 0;
-  while (counted === 0) {
-    counted = await CartItem.createAndCount([{ cartId, productId, quantity: 1 }], {
-      onConflict: 'skip',
-    });
-    if (counted === 0) {
-      counted = await CartItem.where({ cartId, productId }).updateAndCount((i, { fns }) => ({
-        quantity: fns.add(i.quantity, 1),
-      }));
-    }
-  }
-}
-
-interface CartToOrder {
-  readonly id: number;
-  readonly items: { productId: number; quantity: number; product: { priceCents: number } | null }[];
-}
-
-/** Turns a cart that was read in this transaction into an order. */
-export async function placeOrder(
-  { CartItem, Order, Product }: Models,
-  customerId: number,
-  cart: CartToOrder | null,
-) {
-  if (cart === null || cart.items.length === 0) throw new CheckoutRefused();
-
-  // The types allow for a missing product, because the callback of an `include` could filter it out.
-  // This one only selects a column, and the foreign key makes sure that the product exists.
-  const lines = cart.items.map(({ product, ...line }) => {
-    if (product === null) throw new Error(`There is no product ${line.productId}`);
-    return { ...line, product };
-  });
-  const { totalCents, items } = newOrderOf(lines);
-  const order = await Order.create({ customerId, totalCents, items: (i) => i.create(items) });
-  for (const { productId, quantity } of items) {
-    await Product.where({ id: productId }).updateAndCount((p, { fns }) => ({
-      stock: fns.subtract(p.stock, quantity),
-    }));
-  }
-  // Deletes only the lines that were bought, so that one added meanwhile stays in the cart. If a
-  // quantity has changed, or another checkout has emptied the cart, fewer lines match, and the
-  // error rolls the transaction back.
-  const count = await CartItem.where({ cartId: cart.id })
-    .where((i) =>
-      or(...items.map((item) => and(i.productId.eq(item.productId), i.quantity.eq(item.quantity)))),
-    )
-    .deleteAndCount();
-  if (count < items.length) throw new CheckoutRefused();
-  return order;
 }
