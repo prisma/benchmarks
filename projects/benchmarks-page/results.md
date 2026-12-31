@@ -1,12 +1,6 @@
----
-type: Subject Page
-title: "Results"
-description: "What must be stored for each measurement, so that every question can be answered later. Not here: which database or format stores it, and how it is measured."
----
+# Results: what is stored for each measurement
 
-# What is stored for each measurement
-
-> The only description of what the tests store. How they measure it is in the architecture.
+*This is the only description of what the tests store, so that every question can be answered later. [spec.md](spec.md) says what we measure and why, [architecture.md](architecture.md) how. Which database stores the results isn't decided here.*
 
 **One record is one measurement: one task, done in one way by one version of a tool, under one set of conditions, in one step of a night's run.** It holds only the figures that this step can measure. So an answer often needs several records.
 
@@ -39,7 +33,7 @@ The same task needs different code in different tools: SQL with `pg`, sometimes 
 | Role | Where | What it is |
 | --- | --- | --- |
 | **Main way** | all tasks except the export | how users of this tool do the task, as its documentation teaches. Each tool has exactly one. For `pg`, it is good SQL |
-| **Faster option** | some tasks | another way that takes an extra step, such as prepared queries, `relationJoins`, or several bulk creates instead of a nested one |
+| **Faster option** | some tasks | another way that takes an extra step, such as prepared queries, `relationJoins`, several bulk creates instead of a nested one, or SQL sent through Prisma. It isn't faster in every case: without the right index, `relationJoins` can be slower |
 | **Slow way** | tasks with a slow pattern | the code that makes an app slow, such as a loop with a query for each customer |
 | **One of several** | the export | reading all rows at once, in a loop, with `cursor`, or page by page. None of them is the main way, so each has a name, and tools are compared by the same name |
 
@@ -53,11 +47,11 @@ These are the ten slow patterns, and the role in which each is stored:
 | The same, and list the products of a category | no limit | a slow way | the main way, with a limit |
 | List customers with their latest orders | the latest 3 orders in one call | the main way of Prisma 7 | its faster option, `relationJoins` |
 | List all orders | offset pagination | a slow way | the main way: cursor pagination |
-| | 50 concurrent lookups of the customers | a slow way. The cause is Prisma 8, which doesn't batch them | the main way: one call that includes the customers |
+| | 50 concurrent lookups of the customers | a slow way. In Prisma 8, it is slow because Prisma doesn't batch the lookups. Prisma 7 does | the main way: one call that includes the customers |
 | Find an order by its tracking number | missing index | a slow way: the same code without the index | the main way, with the index |
 | Check out with a payment | long-running transaction | a slow way: the payment service is called inside the transaction | the main way: a short transaction reserves the stock and creates the order, then the service is called, and a second transaction confirms or cancels the order |
 | Add 100 new products | N+1 queries that write | a slow way: a create for each | the main way: one bulk create |
-| Load a supplier's price list | bulk upsert | the main way of Prisma 7 and 8: an upsert for each | nothing in Prisma. The main way of `pg` is one statement |
+| Load a supplier's price list | bulk upsert | the main way of Prisma 7 and 8: an upsert for each | a faster option: one SQL statement, sent through Prisma |
 | Import a customer with 20 orders | nested create | the main way of Prisma 7 and 8 | a faster option: one create and two bulk creates |
 
 **A way may return more than the task needs.** An app wants to show 20 products. The slow way reads all 2,000, and the main way 20. Both do the task, and each is checked against the answer that its own code should give.
@@ -66,16 +60,16 @@ These are the ten slow patterns, and the role in which each is stored:
 
 | Step | What is sent | Figures |
 | --- | --- | --- |
-| **Warm-up** of each new server | the whole traffic, for four minutes | CPU time of a request, every 5 seconds. It falls until the server has reached its normal speed |
+| **Warm-up** of each new server | the whole traffic, as many as possible, for four minutes | CPU time of a request, every 5 seconds. It falls until the server has reached its normal speed |
 | **Each request alone, little traffic** | 10 per second, on all rows and on a tenth of them | response times, CPU time, time in the database |
 | **Each request alone, maximum** | as many as possible, with 32 always under way | requests per second, response times, CPU time |
-| **Whole traffic** | 100, 200 and 400 per second, and 80% of the tool's maximum for the whole traffic | for the whole traffic: response times, pauses. For each request within it: response times |
-| **Whole traffic, maximum** | as many as possible, with 32 always under way, with 1 ms and with 5 ms to the database | for the whole traffic: requests per second, response times, pauses, highest memory. For each request within it: response times |
-| **Memory** | the whole traffic at 10 per second, then at 100 for an hour; an export of 100,000 rows, in each of its ways, each with a new server | memory only, every 10 seconds during the hour. All tools run at the same time here, so their response times don't count |
-| **Slow queries** | each way alone, in two sizes, such as 2 and 20 orders for the nested create. 10 per second, or less for all tools and both ways if one of them can't carry that. If the slow way sends many queries, both ways also run with 5 ms to the database, in the large size only | response times, CPU time, time in the database |
-| **A transaction that waits** for a payment service, one of the slow queries | 10 and 50 checkouts per second, each with the slow way (the call to the service inside the transaction) or the main way (between two short ones). Meanwhile, 10 product pages per second | for the product pages: response times, and how many failed. They show what others notice when the checkouts hold all connections |
+| **Whole traffic** | 100, 200 and 400 per second, and 80% of the tool's maximum for the whole traffic | for the whole traffic: response times, CPU time, pauses. For each request within it: response times |
+| **Whole traffic, maximum** | as many as possible, with 32 always under way, with 1 ms and with 5 ms to the database | for the whole traffic: requests per second, response times, CPU time, pauses, highest memory. For each request within it: response times |
+| **Memory** | the whole traffic at 10 per second for ten minutes, then at 100 for an hour. An export of 100,000 rows, in each of its ways, each with a new server | memory only: after the ten minutes, every 10 seconds during the hour, and on Node also what is still in use right after each full garbage collection. For an export, the highest value. All tools run at the same time during the traffic, so their response times don't count |
+| **Slow queries** | each way alone, in two sizes, such as 2 and 20 orders for the nested create. 50 answers each, or 250 for the main way of adding products, loading a price list and importing a customer. The answers before that, for warming up, aren't stored. 10 per second, or less for all tools and both ways if one of them can't carry that. If the slow way sends many queries, both ways also run with 5 ms to the database, in the large size only | response times, CPU time, time in the database |
+| **The long-running transaction** that waits for a payment service, one of the slow queries | 10 and 50 checkouts per second, each with the slow way (the call to the service inside the transaction) or the main way (between two short ones). Meanwhile, 10 product pages per second | for the product pages and the checkouts: response times, and how many failed. The product pages show what others notice when the checkouts hold all connections |
 | **Single calls** | twelve kinds of call, each by itself, ten at a time, without a server | CPU time, duration |
-| **Counting queries** | every way of every request, slow query and single call, in each size, one at a time. The checkout with 1 to 5 items | SQL, number of queries, how many of them had to wait for an earlier one or for a free connection, rows that the database looked at, rows that it returned. No times. The checkout has a number of queries for each number of items |
+| **Counting queries** | every way of every request, slow query and single call, in each size, one at a time. The checkout with 1 to 5 items | SQL, number of queries, how many stand in the longest chain in which each waits for the one before, rows that the database looked at, rows that it returned. No times. The checkout has a number of queries for each number of items |
 | **Cold start** | 20 starts | time to the first answer |
 
 **The highest memory counts only at the maximum of the whole traffic.** In the other steps with this traffic, the server still holds memory from the steps before.
@@ -107,19 +101,12 @@ A rule may change later, and must then hold for past nights, too. Ratios, median
 - **All response times as a count for narrow ranges,** each at most 1% wide, such as 4.00 to 4.04 ms. Any median or percentile follows from that.
 - **Each single value,** where something is measured several times in a run, such as 20 cold starts.
 - **What the counts don't show, because they have no order:** when each pause began, how long it lasted, how many answers it delayed, and from which delay on it counted as a pause; the memory during the hour, every 10 seconds; and the CPU time of a request during the warm-up.
-- **The load that was reached:** requests per second, how many were under way, how many failed, how many had to wait for a connection, and how late they were sent.
-- **The state of the machine in each step:** how busy the server's core, the database's cores and the sender of the requests were, how many connections were in use, and the round trip before and after.
-- **The time on the network, in the database, and of the app's CPU,** each for itself, so that one can see whether they add up to the response time. This is for each request alone with little traffic. For slow queries, the time in the database and the CPU time are stored, but not compared with the response time.
+- **The load that was reached:** requests per second, how many failed and why, and how late they were sent. At the maximum, how many were under way instead.
+- **The state of the machine in each step:** how busy the server's core, the database's cores and the sender of the requests were, and the round trip before and after. At the maximum, also how often all connections were in use, and how often a query waited for one. With little traffic, asking the server for that would change its result.
+- **The time in the database and the CPU time of the app,** for each request alone with little traffic, and for slow queries. The time on the network isn't measured by itself. It follows from the round trip and the longest chain of queries. For a request, the three stand beside the response time, with the rest that they don't explain. For slow queries, the response time isn't divided.
 - **The reason for each missing figure.**
 
-**What limited a maximum** follows from the state of the machine. The first that applies counts:
-
-1. the app, if its core was at least 95% busy
-2. the database, if its cores were at least 90% busy
-3. the connections, if all were in use
-4. otherwise, it isn't known, and the result says so
-
-If it wasn't the app, the maximum of `pg` is marked "at least".
+**What limited a maximum** follows from the state of the machine, by [the rule in the architecture](architecture.md#the-apps-test).
 
 **SQL and code are stored once for each version,** and the records refer to them. The answers of the server aren't stored after they have been checked. Comparisons of two versions that the Prisma team starts by hand don't stand among the nightly results.
 
@@ -129,7 +116,7 @@ If it wasn't the app, the maximum of `pg` is marked "at least".
 
 - **That a record is withdrawn,** with the date and the reason.
 - **Who causes a slow query,** with the date and the SQL that they judged. If a new version sends other SQL, somebody has to judge again.
-- **A description of each task by which developers recognize it in their own app:** what it reads or writes, whether it loads related records, and how many rows come back.
+- **A description of each task by which developers recognise it in their own app:** what it reads or writes, whether it loads related records, and how many rows come back.
 
 ## A missing figure has a reason
 
@@ -138,9 +125,9 @@ If it wasn't the app, the maximum of `pg` is marked "at least".
 | The load is above 80% of the tool's maximum, so it wasn't measured | With this tool, a server is nearly full or too small for this load |
 | The server needed more than its memory | This task needs a larger server |
 | The tool returned wrong data | Don't rely on this version for the task |
-| The step failed in this run, for example because requests failed | Nothing about the tool. The median leaves this night out. After seven such nights there is no figure. In the transaction that waits, failed requests are the result, and no reason for a missing figure |
+| Over 1% of the tool's requests failed, or its server ended | The tool fails at this load: how many requests failed, and on how many of the last seven nights. This is a result, and is shown where the figure would be |
+| The test itself failed: every tool failed, or `pg` answered wrongly | Nothing about the tool. The median leaves this night out. After seven such nights there is no figure |
 | Fewer than 200 answers in a night, too few for a p95, as for a slow query, or at 100 requests per second for a task with a share of 2% | Only the median is reliable |
-| The parts of the time don't add up to the response time | How long it took, but not where |
 | Left out on purpose, such as a faster option at 200 requests per second | That there is no result, and why |
 | Not measured yet, such as another database | That there is no result |
 

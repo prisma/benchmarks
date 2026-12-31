@@ -32,13 +32,16 @@ The shop's traffic consists of nine tasks. From "Add to cart" on, each also chec
 
 **The shop is written as one would write it on Prisma 8 today,** also where Prisma 7 can't do the same, because better idioms are a reason to move. Only Prisma 8 has one call for what customers spent, and one that locks the next order to pack. Neither version has one for a page of a list with its total number.
 
-**Two more tasks of the staff are measured alone:** list all orders, and find an order by its tracking number.
+**Two more tasks of the staff are measured only alone:** list all orders, and find an order by its tracking number.
+
+**We send each task alone,** at 10 requests per second, which many apps probably never exceed, and at its maximum. **We send the traffic as a whole** at 100, 200 and 400 requests per second, because the tools began to differ in this range in our trial, at 80% of each tool's own maximum, and at the maximum. The response times of each task within it are its results under load. A tool isn't measured above 80% of its maximum, and the result says so.
 
 **For each task, and for the traffic as a whole, we measure:**
 
-- **Response time:** the median and the 95th percentile (p95, the time that 95% of the answers stay under). The load is 10 requests per second, which many apps probably never exceed, then 100, 200 and 400, because the tools began to differ in this range in our trial, and 80% of each tool's own maximum. A tool isn't measured above that, and the result says so. At 100, tasks with a share of 2% show only the median.
-- **Maximum throughput:** the requests per second that one server answers without errors at saturation. Each result names what limited it: the app's CPU core, the database, or the number of connections.
-- **CPU time and number of queries,** because they say where Prisma's time goes.
+- **Response time:** the median and the 95th percentile (p95, the time that 95% of the answers stay under). At 100 requests per second, tasks with a share of 2% show only the median. For the traffic as a whole at 10, it is worked out from the tasks.
+- **Maximum throughput:** the requests per second that one server answers at saturation, without those that failed. Each result names what limited it: the app's CPU core, the database, the number of connections, or that we don't know.
+- **Failed requests,** as a result of the tool. If over 1% fail at a load, the result shows that and no response time, because the answers that did arrive would flatter the tool.
+- **CPU time and number of queries,** because they say where Prisma's time goes. We count every statement that reaches the database, `BEGIN`, `COMMIT` and the login check included.
 
 **For the app as a whole, we measure:**
 
@@ -56,21 +59,22 @@ The shop's traffic consists of nine tasks. From "Add to cart" on, each also chec
 | Network round trip to the database | 1 ms, added artificially. For the maximum throughput of the whole traffic, and for patterns with many queries, also 5 ms | as within a data centre, and as between two |
 | Rows in the database | 500,000 orders of 50,000 customers in 58 tables. At 10 requests per second, also a tenth of the rows | 58 is the median of [the 19 apps](../../trials/app-query-patterns/README.md#1-which-queries-are-common). The second size shows what growth does |
 
-**What carries over to an app of your own.** A real app does more in each request than ours, which has no web framework, validation, rendering or encrypted connection. That takes the same time with each tool, so the tools lie closer together than here. For example, if a request takes 2 ms of CPU time with one tool and 4 with another, the second reaches half the throughput. With 2 ms of your own code in both, it reaches two thirds (invented figures).
+**What carries over to an app of your own.** A real app does more in each request than ours, which has no web framework, validation or rendering. That takes the same time with each tool, so the tools lie closer together than here. For example, if a request takes 2 ms of CPU time with one tool and 4 with another, the second reaches half the throughput. With 2 ms of your own code in both, it reaches two thirds (invented figures).
 
 | Figure | In a similar app under similar conditions | On another machine |
 |---|---|---|
 | Number of queries | usually the same | the same |
 | CPU time that Prisma adds to a request | roughly the same | other, by a factor of up to 2.8 in our trial |
-| Response time | roughly, plus the time of your own code | other |
+| Response time | with little traffic, roughly, plus the time of your own code. Under load, more, because requests wait for the same CPU core | other |
 | Maximum throughput | lower. Ours is an upper bound | other |
 | Difference between the tools in percent | smaller | roughly the same |
+| Memory, pauses, cold start | at least as much, because more code needs more | memory roughly, times other |
 
-That a similar app performs similarly is our assumption. If your database is further away, each sequential query takes longer by the difference: with a round trip of 5 ms instead of 1, a task with three of them takes 12 ms longer. What encryption and a disk change is [measured once](architecture.md#conditions).
+That a similar app performs similarly is our assumption. If your database is further away, each sequential query takes longer by the difference: with a round trip of 5 ms instead of 1, a task with three of them takes 12 ms longer. Our connection isn't encrypted, and the database files are in memory. What encryption and a disk change, which may differ between the tools, is [measured once](architecture.md#conditions).
 
 ## 2. Ten patterns that make an app slow
 
-We measure each pattern beside the better way, on small and on large data. We chose the patterns by [the code of real apps](../../trials/app-query-patterns/README.md#4-common-mistakes) and by [what users report](../../trials/prisma-pitfalls/README.md). The last four tasks are here only for their patterns. Three of them have no results under load, because they are done now and then.
+We measure each pattern beside the better way, on small and on large data. We chose the patterns by [the code of real apps](../../trials/app-query-patterns/README.md#4-common-mistakes) and by [what users report](../../trials/prisma-pitfalls/README.md). The last four tasks are here only for their patterns. Adding products, loading a price list and importing a customer are done now and then. So they have a median and p95, but no results under load.
 
 | Task | Pattern, and what happens in Prisma 7.10.1 and 8.0.1 | How to recognise it | Cause | Better way |
 |---|---|---|---|---|
@@ -82,12 +86,12 @@ We measure each pattern beside the better way, on small and on large data. We ch
 | Find an order by its tracking number | **Missing index:** the database scans the whole table | `EXPLAIN` shows a sequential scan of a large table | the database schema | an index |
 | Check out with a payment | **Long-running transaction** that waits for the payment service: it holds one of the 10 connections meanwhile. When all are taken, every other request waits | requests wait for a connection or fail, while the database has little to do | the app | reserve the stock and create the order in a short transaction, call the service, and confirm or cancel the order in a second one |
 | Add 100 new products | **N+1 queries that write:** a create for each, 100 in both | the log repeats an `INSERT` | the app | one bulk create |
-| Load a supplier's price list | **Bulk upsert,** creating or updating 100 products: 100 queries in both | the log repeats an `INSERT ... ON CONFLICT` | Prisma 7 and 8 lack a call for it | none in Prisma yet. One SQL statement |
+| Load a supplier's price list | **Bulk upsert,** creating or updating 100 products in a transaction: 102 queries in both | the log repeats an `INSERT ... ON CONFLICT` | Prisma 7 and 8 lack a call for it | no call in Prisma yet. One SQL statement, sent through Prisma |
 | Import a customer with 20 orders of one item each | **Nested create,** in one call: a query for each order and item, 44 in Prisma 7, 43 in Prisma 8, 5 with `pg` | one `INSERT` for each order and item | Prisma 7 and 8 are inefficient | one create and two bulk creates |
 
 **Who causes it?** Developers may expect an ORM to choose an efficient query for their call. So we compare the SQL that Prisma sends with SQL that an experienced developer would write to return exactly what the call asks for. For the nested create, that is 5 queries instead of 43, so the cause is Prisma.
 
-1. **If the developer's SQL does clearly less work,** the cause is Prisma. Concurrent calls are judged together, because Prisma could batch them. Sequential calls, as in a loop, are judged one by one, because Prisma can't know what comes next.
+1. **If the developer's SQL does clearly less work,** the cause is Prisma. For a single call, it does something inefficient. Concurrent calls are judged together, because Prisma could batch them. If it sends one query for each, it lacks a feature. Sequential calls, as in a loop, are judged one by one, because Prisma can't know what comes next.
 2. **If it doesn't, but Prisma has a better call, or an index is missing,** the cause is the app or its schema.
 3. **If it doesn't, and Prisma has no better call,** Prisma lacks a feature.
 
@@ -99,23 +103,23 @@ The rule doesn't fit the long-running transaction, because its SQL is fine. What
 
 **Every tool does the same task:** both versions of Prisma as their documentation teaches ([an example](../../trials/prisma-8-first-results/README.md#one-call-50-customers-with-their-latest-3-orders)), and `pg` with the SQL that an experienced developer would write. A tool that returns wrong data for a request gets no result for it, nor for the traffic as a whole. Plain calls come first. Beside them stand `relationJoins` in Prisma 7, and prepared queries in Prisma 8 (only reads) and `pg`, which are built once and then reused. We measure these at 10 requests per second and at maximum throughput.
 
-**At 10 requests per second, each request's time is divided** between the network, the database, the app's process, and a rest that these don't explain.
+**For each task alone at 10 requests per second, the response time is divided** between the network, the database, the app's process, and a rest that these don't explain.
 
-**If the database limits `pg` and not the app,** its maximum throughput is marked "at least". Prisma is then further behind than the percentage shows. The CPU time for each request still compares them.
+**If the app isn't what limits `pg`,** but the database or the connections, its maximum throughput is marked "at least". Prisma is then further behind than the percentage shows. The CPU time for each request still compares them.
 
 ## 4. Single calls without a web server
 
-In a request, the work of the web server hides what Prisma costs. So we also measure twelve calls by themselves, with each tool: reads of 1 to 5,000 rows, related records, writes, and calls that Prisma 7 lacks, always ten at the same time, as in a server.
+In a request, the work of the web server hides what Prisma costs. So we also measure twelve calls by themselves, with each tool: reads of 1 to 5,000 rows, related records, writes, and calls that are new in Prisma 8, for which Prisma 7 uses what it has, or raw SQL. Ten are always under way, as in a server.
 
 Our [present nightly check](../../README.md#every-night) of single calls stays as it is, for the Prisma team.
 
 ## 5. Charts of every result, night by night
 
-Each chart has four lines: `pg`, Prisma 7, the last release of Prisma 8 at that time, and the newest unreleased build, which is drawn differently. The days of releases are marked.
+Each chart shows one runtime and has four lines: `pg`, Prisma 7, the last release of Prisma 8 at that time, and the newest unreleased build, which is drawn differently. The days of releases are marked. The faster options stand beside the chart.
 
-**Each point is the median of the last seven nights,** so that one busy night doesn't move the line. After a release, its line begins anew, with the nights that it has. The line of the unreleased build mixes up to seven builds, so a change shows some days late. Nights without a valid result are left out. After seven of them, the line has a gap.
+**Each point is the median of the last seven nights,** so that one busy night doesn't move the line. After a release, its line begins anew, with the nights that it has. The line of the unreleased build mixes up to seven builds, so a change shows some days late. A night in which a tool failed is marked as such. A night in which the test itself failed is left out, and after seven of them, the line has a gap.
 
-**Comparisons between the tools can be relied on, milliseconds are approximate.** Other programs use the same server as our machine, but over many nights they slow all tools alike. Versions that haven't changed show how well that works: the ups and downs of their lines are chance, and we don't call a change within them progress. If all lines move together, the machine has changed, and not Prisma.
+**For this shop, comparisons between the tools can be relied on once the results prove steady** (criterion 5), **and milliseconds are approximate.** Other programs use the same server as our machine, but over many nights they slow all tools alike. Versions that haven't changed show how well that works: the ups and downs of their lines are chance, and we don't call a change within them progress. If all lines move together, the machine has changed, and not Prisma.
 
 ## 6. Every result is public, can be shared and read by agents, and can be repeated
 
