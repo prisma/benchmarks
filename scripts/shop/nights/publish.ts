@@ -63,8 +63,7 @@ function attempt<T>(problem: string, action: () => T): T | undefined {
 function namesMachine(text: string, sshArgs: string[]): boolean {
   const host = (sshArgs.at(-1) ?? '').replace(/^.*@/, '');
   const names = [host, host.split('.')[0] ?? ''].filter((each) => each.length > 3);
-  // 10.0.2.100 is every container in the network that set-up.sh chooses.
-  const privateAddress = /\b(?!10\.0\.2\.100\b)(10|100)(\.\d{1,3}){3}\b/;
+  const privateAddress = /\b(10|100)(\.\d{1,3}){3}\b/;
   return names.some((each) => text.includes(each)) || privateAddress.test(text);
 }
 

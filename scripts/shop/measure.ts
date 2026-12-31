@@ -104,7 +104,7 @@ await main(async () => {
   const fromOutside = postgresFromOutside();
   if (fromOutside === undefined) await requireOnlyRun();
   await requireMemoryLimit();
-  if (values.offline) await requireNoInternet();
+  if (values.offline || fromOutside) await requireNoInternet();
   const generator = await prepareLoadGenerator();
   if (!values.offline && fromOutside === undefined) {
     writePreparedClients(await prepareClients(positionals.length > 0 ? positionals : ['latest']));

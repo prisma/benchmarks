@@ -124,11 +124,11 @@ test('a file that names the machine is left out alone, and nothing public names 
     assert.doesNotMatch(changes, /10\.1\.2\.3|secret-name/);
     assert.deepEqual(files, ['']);
   }
-  const later = night([...measured(latest), ...failed('no route to 10.0.2.100')], hoursAgo(7));
+  const later = night([...measured(latest), ...failed('no route to 127.0.0.1')], hoursAgo(7));
   add(later);
   const { changes, files } = publish();
   assert.doesNotMatch(changes, /could not be fetched/);
-  assert.match(changes, /has no figures: `no route to 10\.0\.2\.100`/);
+  assert.match(changes, /has no figures: `no route to 127\.0\.0\.1`/);
   assert.equal(files.filter((file) => file.startsWith('results/')).length, 1);
   assert.doesNotMatch(page(), /secret-name/);
 });

@@ -23,7 +23,7 @@ export const measured = (client: Client | undefined): Measurement[] =>
   }));
 export const night = (measurements: Measurement[], start = '2026-01-01T21:00:00.000Z'): Run => ({
   ...{ format: 1, id: '', start, benchmarkCommit: '', databaseSettings: {}, packages: {} },
-  databaseContainer: { engine: 'podman 4.9.3', network: 'slirp4netns' },
+  databaseContainer: { engine: 'podman 4.9.3', network: 'none' },
   machine: { processor: '', cores: 4, memoryGb: 12, system: '' },
   clientOrder: clients.map(({ name }) => name),
   measurements,
