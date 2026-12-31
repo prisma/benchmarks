@@ -19,7 +19,7 @@ pnpm_sha256=0bbea51c4fe9dc0b5b94f147a2b7441fba3a75fe54f03a317149d738408e0496
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -yq podman passt uidmap dbus-user-session git curl iproute2
+apt-get install -yq podman slirp4netns uidmap dbus-user-session git curl iproute2
 
 # Delays the network of the database.
 echo sch_netem > /etc/modules-load.d/shop-nights.conf
@@ -51,8 +51,8 @@ systemctl try-reload-or-restart ssh
 runuser -u "$user" -- env HOME="$home" bash -c "
   set -e
   mkdir -p ~/.config/containers
-  # Connects to PostgreSQL with less work than Podman's older default.
-  printf '[containers]\nnetns = \"pasta\"\n' > ~/.config/containers/containers.conf
+  # Podman's other network, pasta, holds back some answers of 16 KB and more for 41 ms in the version of Ubuntu 24.04.
+  printf '[network]\ndefault_rootless_network_cmd = \"slirp4netns\"\n' > ~/.config/containers/containers.conf
   [[ -d $folder ]] || git clone --quiet --branch $branch https://github.com/prisma/benchmarks $folder
 "
 
