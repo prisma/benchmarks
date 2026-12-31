@@ -186,11 +186,11 @@ The command starts one web server after the other, for every tool on both runtim
 | All orders | `GET /all-orders?before=<id>` | reads 20 orders, each with its customer | measured alone |
 | Order by tracking number | `GET /tracking/<number>` | reads one order | measured alone |
 
-All but the first two also look up the session, in a query of its own. At the end, the command shows how many statements each request sends to PostgreSQL. If a product is already in the cart, Prisma 8 sends one more than for a new one, because its `upsert()` can't add to the quantity, so the shop needs two calls.
+All but the first two also look up the session, in a query of its own. At the end, the command shows how many statements each request sends to PostgreSQL. If a product is already in the cart, Prisma 8 sends one more than for a new one, because its `upsert()` can't add to the quantity, so the shop needs two calls. That one in ten requests of "Add to cart" adds a product that is already in the cart is our assumption.
 
 - **`shop/schema.sql`** makes 58 tables. The requests use 11 of them. The others are there because an app has many more tables than one request needs, and an ORM loads the description of all. All tools use the same tables, so whoever changes one also changes `prisma7/schema.prisma` and `prisma8/contract.prisma`. The check compares the three with `prisma db verify`. `scripts/shop/descriptions.ts` names the few differences that it lets pass, such as an index that Prisma 7 can only describe with a preview feature.
 - **The indexes** are those that a new app has: one on each foreign key, which Prisma 8 creates by itself, and one for each filter that would otherwise read a whole table.
-- **`shop/seed.sql`** fills them, for a young or a grown shop. Some customers order more than others: one in ten has no orders, and one in ten 3.5 times the average. The grown shop also has 50 customers with 1,000 orders each and a category of 2,000 products. No request of the traffic asks for those.
+- **`shop/seed.sql`** fills them, for a young or a grown shop. Some customers order more than others: one in ten has no orders, and one in ten 3.5 times the average. The grown shop also has 50 customers with 1,000 orders each and a category of 2,000 products, the oldest of the shop. No request of the traffic asks for those.
 
 | | Customers | Orders | Products | Reviews of each product |
 |---|---:|---:|---:|---:|
@@ -223,7 +223,7 @@ One server after the other, in random order, goes through these steps, in the gr
 | Little traffic | each request alone, 10 times per second | 30 each |
 
 - **Requests arrive at random moments and don't wait for slow answers,** as with real users, and an answer's time counts from the moment when its request was due. If a server stands still for 300 ms, a program that waited for it would send nothing meanwhile, and its numbers would hide the stop. Only for the maximum are there always 32 requests under way.
-- **A server has one core and 2 GB of memory,** PostgreSQL has two cores, keeps its files in memory, and doesn't vacuum by itself (`POSTGRES_SETTINGS` in `scripts/shop/database.ts`), and what sends the requests has the fourth core. The round trip is 1 ms unless a step says otherwise.
+- **A server has one core and 2 GB of memory,** PostgreSQL has two cores, keeps its files in memory, and vacuums only before each step, so that no tool is slowed by the rows that it changed in earlier ones (`POSTGRES_SETTINGS` in `scripts/shop/database.ts`), and what sends the requests has the fourth core. The round trip is 1 ms unless a step says otherwise.
 - **What limited a maximum** stands beside it: the app, if its core was at least 95% busy; else the database, if its two cores were at least 85% busy; else the 10 connections, if all of them were in use in at least 90% of the moments at which we asked the server. Otherwise we don't know. If it wasn't the app, the tool can answer at least that many requests, and maybe more with another database or more connections. The server says how many of its connections are in use, at `GET /pool`. For that, `shop/pool.ts` wraps the `connect` of `pg`'s pool, for all tools alike.
 - **A pause** is a period in which answers take over 30 ms longer than the median of the same request in the same step.
 - **A tool that answers wrongly gets no figures** for that request, nor for the whole traffic. Each server is asked the questions of `pnpm shop:check` before and after its steps.

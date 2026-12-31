@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { root } from '../builds.ts';
+import { whereTheyDiffer } from '../check.ts';
 import { NO_TELEMETRY, run } from '../processes.ts';
 
 /** What schema.sql has and prisma7/schema.prisma can't say, or only with a preview feature. */
@@ -10,7 +11,7 @@ const NOT_IN_PRISMA_7 = [
   'only in the database: Product, sql-check-constraint product_stock',
 ];
 
-const PRISMA_7_CONFIG = `import { definePrismaConfig } from '@prisma/cli-engine';
+const CONFIG_FOR_PRISMA_7_SCHEMA = `import { definePrismaConfig } from '@prisma/cli-engine';
 import { defineConfig, postgres16, postgresDriver, prisma7Schema } from '@prisma/orm-postgres/config';
 
 const requiredCapabilities = [...postgres16, ...postgresDriver];
@@ -18,7 +19,7 @@ const contract = prisma7Schema('./schema.prisma', { requiredCapabilities });
 export default definePrismaConfig({ orm: defineConfig({ contract }) });
 `;
 
-interface Part {
+interface SchemaNode {
   readonly nodeKind: string;
   readonly name?: string;
   /** The name as the contract has it. Prisma 8 adds a hash to it in the database. */
@@ -28,13 +29,13 @@ interface Part {
 
 export interface Issue {
   readonly path: string[];
-  readonly expected?: Part;
-  readonly actual?: Part;
+  readonly expected?: SchemaNode;
+  readonly actual?: SchemaNode;
 }
 
-/** Leaves out what differs only in the hash that Prisma 8 adds to names, and names the rest. */
-export function withoutHashes(issues: readonly Issue[]): string[] {
-  const keyOf = ({ path }: Issue, { prefix, name = prefix, ...rest }: Part) =>
+/** Describes each issue in a line of text, except those where only the hash that Prisma 8 adds to a name differs. */
+export function describeDifferences(issues: readonly Issue[]): string[] {
+  const keyOf = ({ path }: Issue, { prefix, name = prefix, ...rest }: SchemaNode) =>
     JSON.stringify([path.slice(0, -1), { ...rest, name: prefix ?? name }], (_, value) =>
       value !== null && typeof value === 'object' && !Array.isArray(value)
         ? Object.fromEntries(Object.entries(value).sort())
@@ -48,22 +49,22 @@ export function withoutHashes(issues: readonly Issue[]): string[] {
     if (part === undefined) return JSON.stringify(issue);
     const key = keyOf(issue, part);
     if (expected.has(key) && actual.has(key)) return [];
-    const place =
-      issue.expected && issue.actual
-        ? 'different in the database'
-        : issue.expected
-          ? 'not in the database'
-          : 'only in the database';
     const name = part.prefix ?? part.name ?? '';
-    return `${place}: ${issue.path[2] ?? issue.path.join('/')}, ${part.nodeKind} ${name}`.trim();
+    const what = `${issue.path[2] ?? issue.path.join('/')}, ${part.nodeKind} ${name}`.trim();
+    if (!issue.expected) return `only in the database: ${what}`;
+    if (!issue.actual) return `not in the database: ${what}`;
+    const [inSchema, inDatabase] = whereTheyDiffer(issue.expected, issue.actual);
+    return `different: ${what}. The schema has ${inSchema}, and the database ${inDatabase}`;
   });
 }
 
 /**
- * Prisma 7 makes a unique index where SQL and Prisma 8 make a unique constraint, and foreign keys that act when
- * the other row is deleted or gets another id. No request of the shop does either, so both count as the same.
+ * Leaves out two differences that don't matter here. Prisma 7 makes a unique index where SQL and Prisma 8 make a
+ * unique constraint, and both enforce the same. Its foreign keys also act when the row that they refer to is
+ * deleted or gets another id, which no request of the shop does. An issue has two foreign keys only if their
+ * columns and the columns that they refer to are the same.
  */
-export function withoutHabitsOfPrisma7(issues: readonly Issue[]): Issue[] {
+export function withoutKnownPrisma7Differences(issues: readonly Issue[]): Issue[] {
   return issues
     .filter(
       ({ expected, actual }) =>
@@ -76,7 +77,7 @@ export function withoutHabitsOfPrisma7(issues: readonly Issue[]): Issue[] {
     });
 }
 
-interface Verified {
+interface VerifyOutput {
   readonly result?: {
     readonly schemaVerification: string;
     readonly spaces: { readonly issues: Issue[] }[];
@@ -84,8 +85,9 @@ interface Verified {
   };
 }
 
-/** What `prisma db verify` finds. It fails when it finds something, so its exit code says nothing here. */
-function verify(folder: string, config: string, databaseUrl: string) {
+/** What `prisma db verify` finds. It exits with an error both then and when it can't run, so only its output tells which. */
+function schemaIssuesOf(folder: string, schema: string, databaseUrl: string) {
+  const config = join(dirname(schema), 'prisma.config.ts');
   const { stdout, stderr } = spawnSync(
     process.execPath,
     [
@@ -94,34 +96,36 @@ function verify(folder: string, config: string, databaseUrl: string) {
     ],
     { cwd: folder, encoding: 'utf8', timeout: 60_000, env: { ...process.env, ...NO_TELEMETRY } },
   );
-  const { result } = JSON.parse(stdout || '{}') as Verified;
+  const { result } = JSON.parse(stdout || '{}') as VerifyOutput;
   if (result?.schemaVerification !== 'performed') {
     throw new Error(`prisma db verify did not compare the tables: ${stdout}${stderr}`);
   }
   if (result.unclaimed.length > 0) {
-    throw new Error(`${config} doesn't know ${JSON.stringify(result.unclaimed)}`);
+    throw new Error(
+      `The database has these, but ${schema} doesn't describe them: ${JSON.stringify(result.unclaimed)}`,
+    );
   }
   return result.spaces.flatMap(({ issues }) => issues);
 }
 
 /**
- * Where the tables that schema.sql made differ from what Prisma 7 and Prisma 8 are told about them. The
+ * Where the tables that schema.sql made differ from the schemas for Prisma 7 and Prisma 8. The
  * build of Prisma 8 in `folder` compares both, because it can also read a schema of Prisma 7.
  */
-export async function differencesOf(folder: string, databaseUrl: string): Promise<string[]> {
-  const prisma7 = join(folder, 'shop/prisma7');
-  const config = 'shop/prisma7/prisma.config.ts';
-  mkdirSync(prisma7, { recursive: true });
-  copyFileSync(join(root, 'shop/prisma7/schema.prisma'), join(prisma7, 'schema.prisma'));
-  writeFileSync(join(folder, config), PRISMA_7_CONFIG);
+export async function schemaDifferencesOf(folder: string, databaseUrl: string): Promise<string[]> {
+  const [prisma7, prisma8] = ['shop/prisma7/schema.prisma', 'shop/prisma8/contract.prisma'];
+  const config = join(dirname(prisma7), 'prisma.config.ts');
+  mkdirSync(join(folder, dirname(prisma7)), { recursive: true });
+  copyFileSync(join(root, prisma7), join(folder, prisma7));
+  writeFileSync(join(folder, config), CONFIG_FOR_PRISMA_7_SCHEMA);
   await run([process.execPath, 'prisma.mjs', 'contract', 'emit', '--config', config], folder);
-  const inPrisma7 = withoutHashes(withoutHabitsOfPrisma7(verify(folder, config, databaseUrl)));
+  const issues = withoutKnownPrisma7Differences(schemaIssuesOf(folder, prisma7, databaseUrl));
   return [
-    ...inPrisma7
+    ...describeDifferences(issues)
       .filter((each) => !NOT_IN_PRISMA_7.includes(each))
-      .map((each) => `prisma7/schema.prisma: ${each}`),
-    ...withoutHashes(verify(folder, 'shop/prisma8/prisma.config.ts', databaseUrl)).map(
-      (each) => `prisma8/contract.prisma: ${each}`,
+      .map((each) => `${prisma7}: ${each}`),
+    ...describeDifferences(schemaIssuesOf(folder, prisma8, databaseUrl)).map(
+      (each) => `${prisma8}: ${each}`,
     ),
   ];
 }

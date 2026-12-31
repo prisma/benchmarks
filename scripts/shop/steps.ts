@@ -142,7 +142,7 @@ function describe(
   { step, requests, seconds, roundTripMs }: PlannedStep,
   load: Measurement['load'],
   { tool, runtime }: Client,
-  { size: { name: shop, customers, ordersEach, products, reviewsEach } }: Plan,
+  { size: { name: shop, customers, ordersPerCustomer, products, reviewsPerProduct } }: Plan,
   database: string,
 ): [Description, ...Description[]] {
   const { name, version, build, commit, code } = tool;
@@ -151,7 +151,7 @@ function describe(
     tool: { name, version, ...(build && { build }), ...(commit && { commit }) },
     conditions: {
       ...{ runtime, database, roundTripMs, indexes: 'those of the shop' as const },
-      shop: { name: shop, customers, ordersEach, products, reviewsEach },
+      shop: { name: shop, customers, ordersPerCustomer, products, reviewsPerProduct },
       ...{ connections: CONNECTIONS, serverCores: 1, serverMemoryGb: SERVER_MEMORY_GB },
       requestTimeoutSeconds: REQUEST_TIMEOUT_SECONDS,
     },
@@ -189,7 +189,7 @@ async function trackStatements(database: pg.Client, track: 'top' | 'none'): Prom
   await database.query('select pg_sleep(0.1)');
 }
 
-const usedUp = (what: string, all: number) =>
+const usedUpError = (what: string, all: number) =>
   new Error(
     `The benchmark ran out of ${what}: all ${all} have been used. Raise their number in scripts/shop/measure.ts.`,
   );
@@ -221,11 +221,11 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
   const stock = {
     size,
     nextCart() {
-      if (carts === size.carts) throw usedUp('carts', size.carts);
+      if (carts === size.cartsToCheckOut) throw usedUpError('carts', size.cartsToCheckOut);
       return ++carts;
     },
-    packOrder() {
-      if (packed === size.openOrders) throw usedUp('open orders', size.openOrders);
+    useOpenOrder() {
+      if (packed === size.openOrders) throw usedUpError('open orders', size.openOrders);
       packed++;
     },
   };
@@ -233,6 +233,8 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
   /** Sends the traffic of a step, and returns the figures of its first measurement, and all answers. */
   async function measure(planned: PlannedStep, load: Load): Promise<[Figures, LoadResult]> {
     const { step, requests, seconds, roundTripMs } = planned;
+    // Else a tool would leave the more work to its next step, the more orders it has changed in earlier ones.
+    await fresh.database.query('vacuum');
     database.network.setRoundTrip(roundTripMs);
     const withStatements = step === 'alone, little traffic';
     if (withStatements) await trackStatements(fresh.database, 'top');

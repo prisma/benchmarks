@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Issue, withoutHabitsOfPrisma7, withoutHashes } from './descriptions.ts';
+import { describeDifferences, type Issue, withoutKnownPrisma7Differences } from './descriptions.ts';
 
 const path = (name: string) => ['database', 'public', 'Order', `index:${name}`];
 const inContract = (columns: string[]): Issue => ({
@@ -16,15 +16,24 @@ const inDatabase = (columns: string[]): Issue => ({
 });
 
 test('an index whose name differs only in the hash is the same', () => {
-  assert.deepEqual(withoutHashes([inContract(['placedAt']), inDatabase(['placedAt'])]), []);
+  assert.deepEqual(describeDifferences([inContract(['placedAt']), inDatabase(['placedAt'])]), []);
 });
 
 test('an index of other columns is not, nor is one that only one side has', () => {
   const missing = 'not in the database: Order, sql-index Order_placedAt_idx';
   const extra = 'only in the database: Order, sql-index Order_placedAt_idx';
-  assert.deepEqual(withoutHashes([inContract(['placedAt']), inDatabase(['id'])]), [missing, extra]);
-  assert.deepEqual(withoutHashes([inContract(['placedAt'])]), [missing]);
-  assert.deepEqual(withoutHashes([inDatabase(['placedAt'])]), [extra]);
+  assert.deepEqual(describeDifferences([inContract(['placedAt']), inDatabase(['id'])]), [
+    missing,
+    extra,
+  ]);
+  assert.deepEqual(describeDifferences([inContract(['placedAt'])]), [missing]);
+  assert.deepEqual(describeDifferences([inDatabase(['placedAt'])]), [extra]);
+});
+
+test('what is different on both sides is shown with both values', () => {
+  const { path, expected } = inContract(['placedAt']);
+  const [line] = describeDifferences([{ path, expected, actual: inDatabase(['id']).actual }]);
+  assert.match(line ?? '', /^different: Order, .*The schema has .*placedAt.* the database .*"id"/);
 });
 
 test('a unique index of Prisma 7 is a unique constraint, if the columns are the same', () => {
@@ -37,7 +46,8 @@ test('a unique index of Prisma 7 is a unique constraint, if the columns are the 
     path: ['database', 'public', 'Order', `unique:${columns}`],
     actual: { ...{ ...part, columns, nodeKind: 'sql-unique' } },
   });
-  const compare = (...issues: Issue[]) => withoutHashes(withoutHabitsOfPrisma7(issues));
+  const compare = (...issues: Issue[]) =>
+    describeDifferences(withoutKnownPrisma7Differences(issues));
   assert.deepEqual(compare(index, constraint(['number'])), []);
   assert.equal(compare(index, constraint(['id'])).length, 2);
 });

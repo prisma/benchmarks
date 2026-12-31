@@ -14,43 +14,46 @@ export interface FreshDatabase {
   readonly size: Size;
 }
 
-/** How much the shop holds. `each` is an average (see shop/seed.sql). */
+/** How much the shop holds. The numbers per customer and per product are averages (see shop/seed.sql). */
 export interface Size {
   readonly name: 'young' | 'grown';
   readonly customers: number;
-  readonly ordersEach: number;
+  readonly ordersPerCustomer: number;
   readonly products: number;
-  readonly reviewsEach: number;
+  readonly reviewsPerProduct: number;
   /** Customers with 1,000 orders each, whom no request of the traffic asks for. */
   readonly longHistories: number;
+  /** Products of one more category, which no request asks for either. They have the lowest ids. */
+  readonly largeCategory: number;
   /** Carts that customers are filling, each with a session of its own. At least one for each customer. */
   readonly openCarts: number;
   /** What a run uses up: carts to check out, and orders to pack. */
-  readonly carts: number;
+  readonly cartsToCheckOut: number;
   readonly openOrders: number;
 }
 
-/** A shop soon after it opened, and one that has grown. */
 export const YOUNG = {
   name: 'young',
-  ...{ customers: 5_000, ordersEach: 10, products: 1_000, reviewsEach: 10, longHistories: 0 },
+  ...{ customers: 5_000, ordersPerCustomer: 10, products: 1_000, reviewsPerProduct: 10 },
+  ...{ longHistories: 0, largeCategory: 0 },
 } as const;
 export const GROWN = {
   name: 'grown',
-  ...{ customers: 10_000, ordersEach: 50, products: 5_000, reviewsEach: 50, longHistories: 50 },
+  ...{ customers: 10_000, ordersPerCustomer: 50, products: 5_000, reviewsPerProduct: 50 },
+  ...{ longHistories: 50, largeCategory: 2000 },
 } as const;
 
 /** The number of orders, which is also the id of the latest one. */
-export const ordersIn = ({ customers, ordersEach, longHistories }: Size) =>
-  customers * ordersEach + longHistories * 1000;
+export const ordersIn = ({ customers, ordersPerCustomer, longHistories }: Size) =>
+  customers * ordersPerCustomer + longHistories * 1000;
 
-/** For all of seed.sql together. Each statement in it has the usual limit. */
+/** For the whole of seed.sql, which is sent as one query. The limit that `connect` sets for a statement stays. */
 const SEED_TIMEOUT_MS = 10 * 60_000;
 
 /** Calls `use` with a fresh copy of the shop, so that every client finds the same rows and the same next ids. */
 export type WithFreshDatabase = <T>(use: (fresh: FreshDatabase) => Promise<T>) => Promise<T>;
 
-/** Starts PostgreSQL, so that it can count statements (see queries.ts), and fills the shop. */
+/** Starts PostgreSQL, so that it can count statements (see statements.ts), and fills the shop. */
 export const prepareDatabase = (size: Size): Promise<WithFreshDatabase> =>
   fill(
     startPostgres({
@@ -64,7 +67,7 @@ export const POSTGRES_SETTINGS = {
   shared_buffers: '1GB',
   max_wal_size: '2GB',
   checkpoint_timeout: '1h',
-  // Every client gets fresh rows, so there is little to clean up.
+  // It would run at another moment for each tool. steps.ts vacuums before each step instead.
   autovacuum: 'off',
   // Notes the time of each statement, but only in the step that asks for it (see steps.ts).
   shared_preload_libraries: 'pg_stat_statements',
@@ -110,9 +113,10 @@ async function fill(url: string, size: Size): Promise<WithFreshDatabase> {
   const seeded = await connect(urlOf('seeded'));
   await seeded.query(sql('schema.sql'));
   const settings = {
-    ...{ customers: size.customers, orders_each: size.ordersEach, products: size.products },
-    ...{ reviews_each: size.reviewsEach, long_histories: size.longHistories },
-    ...{ carts: size.carts, open_carts: size.openCarts, open_orders: size.openOrders },
+    ...{ customers: size.customers, orders_each: size.ordersPerCustomer, products: size.products },
+    ...{ reviews_each: size.reviewsPerProduct, long_histories: size.longHistories },
+    large_category: size.largeCategory,
+    ...{ carts: size.cartsToCheckOut, open_carts: size.openCarts, open_orders: size.openOrders },
   };
   for (const [name, value] of Object.entries(settings)) {
     await seeded.query(`set shop.${name} = ${value}`);

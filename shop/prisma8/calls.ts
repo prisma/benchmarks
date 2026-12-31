@@ -1,7 +1,13 @@
 import { and, or } from '@prisma/orm-postgres/orm-client';
 import postgres from '@prisma/orm-postgres/runtime';
 import { contractFromJson } from '@prisma/orm-postgres/static';
-import { CATEGORY_PAGE, type Calls, CheckoutRefused, databaseUrl, newOrderOf } from '../server.ts';
+import {
+  CATEGORY_PAGE_SIZE,
+  type Calls,
+  CheckoutRefused,
+  databaseUrl,
+  newOrderOf,
+} from '../server.ts';
 import type { Contract } from './contract.d.ts';
 import contractJson from './contract.json' with { type: 'json' };
 
@@ -15,15 +21,15 @@ export const calls: Calls = {
       .include('reviews', (reviews) => reviews.orderBy((r) => r.id.desc()).limit(5))
       .first(),
 
-  async category(id, page) {
+  async productsInCategory(id, page) {
     const inCategory = Product.where((p) => p.categories.some({ id }));
     const [products, { total }] = await Promise.all([
       inCategory
         .select('id', 'name', 'priceCents', 'rating', 'reviewCount')
         .include('pictures', (pictures) => pictures.where({ position: 1 }).select('url', 'alt'))
         .orderBy((p) => p.id.desc())
-        .offset((page - 1) * CATEGORY_PAGE)
-        .limit(CATEGORY_PAGE)
+        .offset((page - 1) * CATEGORY_PAGE_SIZE)
+        .limit(CATEGORY_PAGE_SIZE)
         .all(),
       inCategory.aggregate((a) => ({ total: a.count() })),
     ]);
@@ -122,7 +128,7 @@ export const calls: Calls = {
       return order;
     }),
 
-  async spending(after) {
+  async customersWithSpending(after) {
     const customers = await Customer.where((c) => c.id.gt(after))
       .orderBy((c) => c.id.asc())
       .limit(50)
@@ -137,7 +143,7 @@ export const calls: Calls = {
     }));
   },
 
-  nextToPack: () =>
+  takeOrderToPack: () =>
     db.transaction(async (tx) => {
       const { Order } = tx.orm.public;
       const next = await Order.where({ status: 'open' })
@@ -156,5 +162,5 @@ export const calls: Calls = {
       .all();
   },
 
-  orderByTracking: (trackingNumber) => Order.where({ trackingNumber }).first(),
+  orderWithTrackingNumber: (trackingNumber) => Order.where({ trackingNumber }).first(),
 };

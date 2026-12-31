@@ -3,14 +3,14 @@ import { poolState } from './pool.ts';
 
 export const databaseUrl = process.env['SHOP_DATABASE_URL'] ?? '';
 
-export const CATEGORY_PAGE = 20;
+export const CATEGORY_PAGE_SIZE = 20;
 
 /** What each tool has to do. The answers of all tools have the same fields. */
 export interface Calls {
   /** A product with its pictures and the latest 5 reviews. */
   product(id: number): PromiseLike<object | null>;
   /** A page of a category's products, the newest first, each with its main picture, and how many there are. */
-  category(id: number, page: number): Promise<{ products: object[]; total: number }>;
+  productsInCategory(id: number, page: number): Promise<{ products: object[]; total: number }>;
   session(token: string): PromiseLike<Session | null>;
   /** Puts one more of a product into a cart, and returns what is in the cart, or null if there is no such product. */
   addToCart(cartId: number, productId: number): Promise<object[] | null>;
@@ -21,12 +21,12 @@ export interface Calls {
   /** 50 customers after an id, each with the latest 3 orders. */
   customerList(after: number): PromiseLike<object[]>;
   /** 50 customers after an id, each with how many orders they placed, and what they spent. */
-  spending(after: number): PromiseLike<object[]>;
+  customersWithSpending(after: number): PromiseLike<object[]>;
   /** Marks the oldest open order that nobody else is taking as being packed, and returns it. */
-  nextToPack(): PromiseLike<object | null>;
+  takeOrderToPack(): PromiseLike<object | null>;
   /** The latest 20 orders, or those before an order, each with its customer. */
   allOrders(before?: number): PromiseLike<object[]>;
-  orderByTracking(trackingNumber: string): PromiseLike<object | null>;
+  orderWithTrackingNumber(trackingNumber: string): PromiseLike<object | null>;
 }
 
 interface Session {
@@ -68,7 +68,8 @@ async function sessionOf(calls: Calls, { authorization }: ShopRequest) {
 
 type Answer = readonly [status: number, body: unknown];
 
-const found = (body: object | null): Answer => (body === null ? [404, 'Not found'] : [200, body]);
+const foundOr404 = (body: object | null, ifNone: string): Answer =>
+  body === null ? [404, ifNone] : [200, body];
 
 async function route(calls: Calls, request: ShopRequest): Promise<Answer> {
   const { pathname, searchParams } = new URL(request.url ?? '/', 'http://localhost');
@@ -76,8 +77,10 @@ async function route(calls: Calls, request: ShopRequest): Promise<Answer> {
   const numberOf = (name: string) => Number(searchParams.get(name) ?? undefined);
   const page = `${request.method} ${kind}`;
 
-  if (page === 'GET products') return found(await calls.product(Number(id)));
-  if (page === 'GET categories') return [200, await calls.category(Number(id), numberOf('page'))];
+  if (page === 'GET products')
+    return foundOr404(await calls.product(Number(id)), 'No such product');
+  if (page === 'GET categories')
+    return [200, await calls.productsInCategory(Number(id), numberOf('page'))];
   if (page === 'GET pool') return [200, poolState()];
 
   const session = await sessionOf(calls, request);
@@ -86,7 +89,7 @@ async function route(calls: Calls, request: ShopRequest): Promise<Answer> {
 
   switch (page) {
     case 'POST cart':
-      return found(await calls.addToCart(cartId, Number(id)));
+      return foundOr404(await calls.addToCart(cartId, Number(id)), 'No such product');
     case 'GET orders':
       return [200, await calls.myOrders(customerId)];
     case 'POST checkout':
@@ -94,18 +97,21 @@ async function route(calls: Calls, request: ShopRequest): Promise<Answer> {
     case 'GET customers':
       return [200, await calls.customerList(numberOf('after'))];
     case 'GET spending':
-      return [200, await calls.spending(numberOf('after'))];
+      return [200, await calls.customersWithSpending(numberOf('after'))];
     case 'POST packing':
-      return found(await calls.nextToPack());
+      return foundOr404(await calls.takeOrderToPack(), 'No open order is free to pack');
     case 'GET all-orders':
       return [
         200,
         await calls.allOrders(searchParams.has('before') ? numberOf('before') : undefined),
       ];
     case 'GET tracking':
-      return found(await calls.orderByTracking(id));
+      return foundOr404(
+        await calls.orderWithTrackingNumber(id),
+        'No order has this tracking number',
+      );
     default:
-      return [404, 'Not found'];
+      return [404, 'No such page'];
   }
 }
 

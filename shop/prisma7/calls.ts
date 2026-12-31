@@ -1,5 +1,11 @@
 import { PrismaPg } from '@prisma/adapter-pg';
-import { CATEGORY_PAGE, type Calls, CheckoutRefused, databaseUrl, newOrderOf } from '../server.ts';
+import {
+  CATEGORY_PAGE_SIZE,
+  type Calls,
+  CheckoutRefused,
+  databaseUrl,
+  newOrderOf,
+} from '../server.ts';
 import { PrismaClient } from './client/client.ts';
 
 const prisma = new PrismaClient({
@@ -16,14 +22,14 @@ export const calls: Calls = {
       },
     }),
 
-  async category(id, page) {
+  async productsInCategory(id, page) {
     const where = { categories: { some: { categoryId: id } } };
     const [products, total] = await Promise.all([
       prisma.product.findMany({
         where,
         orderBy: { id: 'desc' },
-        skip: (page - 1) * CATEGORY_PAGE,
-        take: CATEGORY_PAGE,
+        skip: (page - 1) * CATEGORY_PAGE_SIZE,
+        take: CATEGORY_PAGE_SIZE,
         select: {
           id: true,
           name: true,
@@ -125,7 +131,7 @@ export const calls: Calls = {
     }),
 
   // Prisma 7 has no sum inside `include`, so a second query groups the orders of these customers.
-  async spending(after) {
+  async customersWithSpending(after) {
     const customers = await prisma.customer.findMany({
       where: { id: { gt: after } },
       orderBy: { id: 'asc' },
@@ -147,7 +153,7 @@ export const calls: Calls = {
     });
   },
 
-  nextToPack: () =>
+  takeOrderToPack: () =>
     prisma.$transaction(async (tx) => {
       // Prisma 7 has no call for a row lock.
       const [next] = await tx.$queryRaw<{ id: number }[]>`
@@ -164,5 +170,6 @@ export const calls: Calls = {
       include: { customer: { select: { name: true, email: true } } },
     }),
 
-  orderByTracking: (trackingNumber) => prisma.order.findFirst({ where: { trackingNumber } }),
+  orderWithTrackingNumber: (trackingNumber) =>
+    prisma.order.findFirst({ where: { trackingNumber } }),
 };

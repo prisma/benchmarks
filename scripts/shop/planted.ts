@@ -6,16 +6,17 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { requireNode, requireOnlyRun } from '../tools.ts';
-import { answersOf, CHECKED, problemsOf, requireNoneUnexpected } from './answers.ts';
+import { answersOf, CHECK_SIZE, problemsOf, requireNoneUnexpected } from './answers.ts';
 import { type Client, prepareClients, startShop } from './clients.ts';
 import { ordersIn, prepareDatabase } from './database.ts';
-import { productOnLine, tokenOf, trackingNumberOf } from './traffic.ts';
+import { productInOpenCart, tokenOf, trackingNumberOf } from './traffic.ts';
 
 const CUSTOMER = 3;
-const [firstAdded, secondAdded] = [1, 5].map((line) => productOnLine(CHECKED, CUSTOMER, line));
-const lastSent = ordersIn(CHECKED) - CHECKED.openOrders;
+const [firstAdded, secondAdded] = [1, 5].map((line) =>
+  productInOpenCart(CHECK_SIZE, CUSTOMER, line),
+);
+const lastSent = ordersIn(CHECK_SIZE) - CHECK_SIZE.openOrders;
 
-/** A trigger that runs for the rows that `when` names. */
 const trigger = (name: string, event: string, when: string, action: string) => `
   create function ${name}() returns trigger language plpgsql as
     $$ begin ${action}; return new; end $$;
@@ -53,7 +54,7 @@ const PLANTED = [
       `POST /cart/${firstAdded} for customer ${CUSTOMER}`,
       `POST /cart/${secondAdded} for customer ${CUSTOMER}`,
       'POST /packing many times at once: the orders',
-      'stored packing orders, and how many have each status',
+      "the stored orders with the status 'packing', and how many have each status",
       `POST /checkout/${CUSTOMER}`,
       'stored orders',
     ],
@@ -81,7 +82,7 @@ const PLANTED = [
       )}`,
     expectedProblems: [
       'stored lines of carts to which products were added, and how many there are in all',
-      'stored packing orders, and how many have each status',
+      "the stored orders with the status 'packing', and how many have each status",
       'stored orders',
     ],
   },
@@ -97,7 +98,7 @@ const PLANTED = [
 requireNode();
 await requireOnlyRun();
 const clients = await prepareClients(['latest']);
-const withFreshDatabase = await prepareDatabase(CHECKED);
+const withFreshDatabase = await prepareDatabase(CHECK_SIZE);
 // The connection to PostgreSQL would keep this process alive.
 after(() => setImmediate(() => process.exit()));
 

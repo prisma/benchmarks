@@ -57,7 +57,7 @@ const NO_FIGURES: Record<Missing['reason'], string> = {
 };
 
 /** In Markdown. The first cell of each row names it. */
-export function tableOf(title: string, columns: string[], rows: string[][]): string {
+export function markdownTable(title: string, columns: string[], rows: string[][]): string {
   const lines = [['', ...columns], ['---', ...columns.map(() => '---:')], ...rows];
   return `${title}\n\n${lines.map((line) => `| ${line.join(' | ')} |`).join('\n')}`;
 }
@@ -87,7 +87,7 @@ function table(
       return found?.missing ? NO_FIGURES[found.missing.reason] : '';
     }),
   ]);
-  return tableOf(title, tools, cells);
+  return markdownTable(title, tools, cells);
 }
 
 export function tablesOf(run: Run): string {

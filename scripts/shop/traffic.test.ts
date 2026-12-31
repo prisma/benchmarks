@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { quantile } from '../report.ts';
 import { ordersIn, type Size, YOUNG } from './database.ts';
-import { productOnLine, REQUESTS, type RequestKind, randomOf, trafficOf } from './traffic.ts';
+import { productInOpenCart, REQUESTS, type RequestKind, randomOf, trafficOf } from './traffic.ts';
 
 const requests: RequestKind[] = [3, 1].map((share, i) => ({
   name: `request ${i}`,
@@ -11,8 +11,15 @@ const requests: RequestKind[] = [3, 1].map((share, i) => ({
   answerNames: /./,
   next: () => ({ method: 'GET', path: `/${i}`, status: 200 }),
 }));
-const size: Size = { ...YOUNG, customers: 1000, openCarts: 5000, carts: 2000, openOrders: 100 };
-const stock = { size, nextCart: () => 1, packOrder() {} };
+const size: Size = {
+  ...YOUNG,
+  customers: 1000,
+  largeCategory: 300,
+  openCarts: 5000,
+  cartsToCheckOut: 2000,
+  openOrders: 100,
+};
+const stock = { size, nextCart: () => 1, useOpenOrder() {} };
 const traffic = (seed: string) => [
   ...trafficOf(requests, { perSecond: 100 }, 1000, stock, randomOf(seed)),
 ];
@@ -71,9 +78,9 @@ test('requests ask only for what the shop has', () => {
     const idIn = (name: string) => Number(paths[name]?.match(/\d+$/)?.[0]);
     const between = (name: string, from: number, to: number) =>
       assert.ok(idIn(name) >= from && idIn(name) <= to, `${name}: ${paths[name]}`);
-    between('product page', 1, size.products);
+    between('product page', 301, 300 + size.products);
     between('category', 1, 3);
-    between('add to cart', 1, size.products);
+    between('add to cart', 301, 300 + size.products);
     between('customers with their latest orders', 1, size.customers - 50);
     between('customers with what they spent', 1, size.customers - 50);
     between('all orders', 21, ordersIn(size) + 1);
@@ -87,7 +94,7 @@ test('one product in ten that is added is already in the cart, from the first re
   const shareOf = (some: typeof all) =>
     some.filter(({ request: { path, token = '' } }) => {
       const session = Number(token.replace('session-', ''));
-      return path === `/cart/${productOnLine(size, session, 1)}`;
+      return path === `/cart/${productInOpenCart(size, session, 1)}`;
     }).length / some.length;
   const half = all.length / 2;
   for (const some of [all.slice(0, half), all.slice(half)]) {

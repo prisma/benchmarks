@@ -30,12 +30,12 @@ import { isRunning } from './usage.ts';
 const PLANS = {
   full: {
     ...{ warmUpSeconds: 240, maximumSeconds: 12, trafficSeconds: 60, aloneSeconds: 30 },
-    // About three times as many as `pg` would use up in a full run, calculated from a short one.
-    size: { ...GROWN, openCarts: 200_000, carts: 150_000, openOrders: 150_000 },
+    // `pg` would use up about 52,000 carts and 68,000 open orders in a full run, calculated from a short one.
+    size: { ...GROWN, openCarts: 200_000, cartsToCheckOut: 150_000, openOrders: 150_000 },
   },
   short: {
     ...{ warmUpSeconds: 10, maximumSeconds: 2, trafficSeconds: 5, aloneSeconds: 3 },
-    size: { ...YOUNG, openCarts: 50_000, carts: 50_000, openOrders: 25_000 },
+    size: { ...YOUNG, openCarts: 50_000, cartsToCheckOut: 50_000, openOrders: 25_000 },
   },
 };
 

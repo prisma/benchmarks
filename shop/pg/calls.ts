@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { CATEGORY_PAGE, type Calls, CheckoutRefused, databaseUrl } from '../server.ts';
+import { CATEGORY_PAGE_SIZE, type Calls, CheckoutRefused, databaseUrl } from '../server.ts';
 
 const pool = new pg.Pool({ connectionString: databaseUrl, max: 10 });
 // Without a listener, an idle connection that breaks would end the process. The pool opens a new one.
@@ -113,8 +113,12 @@ export const calls: Calls = {
     for (const review of product.reviews) review.createdAt = new Date(review.createdAt);
     return product;
   },
-  async category(id, page) {
-    const { rows } = await pool.query(CATEGORY, [id, CATEGORY_PAGE, (page - 1) * CATEGORY_PAGE]);
+  async productsInCategory(id, page) {
+    const { rows } = await pool.query(CATEGORY, [
+      id,
+      CATEGORY_PAGE_SIZE,
+      (page - 1) * CATEGORY_PAGE_SIZE,
+    ]);
     return rows[0];
   },
   async session(token) {
@@ -144,11 +148,11 @@ export const calls: Calls = {
     if (rows.length === 0) throw new CheckoutRefused();
     return rows[0];
   },
-  async spending(after) {
+  async customersWithSpending(after) {
     const { rows } = await pool.query(SPENDING, [after]);
     return rows;
   },
-  async nextToPack() {
+  async takeOrderToPack() {
     const { rows } = await pool.query(NEXT_TO_PACK);
     return rows[0] ?? null;
   },
@@ -156,7 +160,7 @@ export const calls: Calls = {
     const { rows } = await pool.query(ALL_ORDERS, [before]);
     return rows;
   },
-  async orderByTracking(trackingNumber) {
+  async orderWithTrackingNumber(trackingNumber) {
     const { rows } = await pool.query('select * from "Order" where "trackingNumber" = $1', [
       trackingNumber,
     ]);
