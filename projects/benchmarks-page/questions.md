@@ -1,0 +1,79 @@
+# What people ask, and what an answer contains
+
+*What the [people](people.md) want to know, and what an answer has to contain. It follows from the [goals in the brief](brief.md#what-good-looks-like).*
+
+Ten questions: those of Nora, Daniel and Priya, in the order in which each would ask them, one that all of them share, and one for Marta, who has to back up what she says. A part of the page that answers none of them has no place on it.
+
+## Nora: which tool is my new app built on?
+
+| | Question | What the answer contains | What she does next |
+| --- | --- | --- | --- |
+| **1** | Will my app be fast enough on Prisma 8? | For a task like hers: the code, roughly how long it takes, how that changes with more data and when many requests come at once, and how much memory Prisma needs. Whether her database is among those measured | Builds on Prisma 8, or takes something else |
+| **2** | What would make it slow, and what do I write instead? | Each slow way beside the better one: the code of both, and how many times slower it is, on few and on many records. Whether the app, its database schema or Prisma causes it. If Prisma has no better call, the SQL | Writes the query, or changes it |
+| **3** | Isn't Prisma slow? | How much of a request's time is Prisma's, beside the same request with `pg` | Accepts it, or uses SQL for this request |
+
+## Daniel: do we move from Prisma 7?
+
+| | Question | What the answer contains | What he does next |
+| --- | --- | --- | --- |
+| **4** | Which of my requests get faster on Prisma 8, and which get slower? | Both versions for every request under the same conditions, the slower ones as easy to see as the faster ones. Time, alone and when many requests come at once, and memory | Moves, waits, or tries the one request that worries him |
+| **5** | What can I write in Prisma 8 that Prisma 7 has no call for, and is it faster? | The code of both for the same task, and how many times faster or slower it is | Weighs it against rewriting his queries |
+
+## Anybody who uses Prisma, or may use it: where is it going?
+
+| | Question | What the answer contains | What they do next |
+| --- | --- | --- | --- |
+| **6** | Is Prisma getting faster? | Each result over many months, for the last release of Prisma 8, the unreleased build, Prisma 7 and `pg`, with the days of the releases marked. | Nora sees whether Prisma improves before she builds on it. Somebody on Prisma 8 decides whether to update. Daniel decides whether to wait. Priya and Marta see whether what they have said still holds. Jonas sees whether his change lasted |
+
+## Priya: what do I tell the people who rely on me?
+
+| | Question | What the answer contains | What she does next |
+| --- | --- | --- | --- |
+| **7** | Is this comparison fair? | For one result: the code and SQL of each tool, versions, data, server, load, and what limited it | Cites it, or proposes a correction |
+| **8** | Why does another test say the opposite? | Results for the conditions that change the outcome: the load, plain or prepared queries, Node or Bun, the number of rows and, for part of the tests, the distance to the database. And those that we don't vary: the number of connections, the processor, encryption | Explains the difference |
+| **9** | Can I repeat it? | One command, how long it takes, and how close her results should be to ours | Repeats it, and compares |
+
+## Marta: what can I prove this with?
+
+| | Question | What the answer contains | What she does next |
+| --- | --- | --- | --- |
+| **10** | Which result backs up what I want to say, or shows that it isn't true? | One of the answers above, found by the topic or in everyday words. A link to exactly this answer, which can be understood without the rest of the page. The date and versions, and whether there is a newer result | Cites it with the link, or changes what she says |
+
+## Jonas has no questions of his own
+
+He finds what to repair in the answers to 2 and 3, where Prisma is the cause, and sees in 6 whether a release helped. Which unreleased build got slower is a question for the [nightly check](../../README.md#every-night) and not for this page.
+
+## What holds for every answer
+
+**The first two questions carry the page.** 1 asks what to expect, and 2 how to build an app that performs well: the two halves of the [purpose](brief.md). 2 is what Nora and Daniel can change themselves, and it makes far more difference than the version: in [our trials](../../trials/prisma-8-first-results), reading 50 customers and their orders in a loop took about 30 times as long as in one call, in Prisma 8.
+
+**Somebody whose app is slow today asks 2 from the other end.** They write "slow" or "timed out", and hardly anybody names a pattern such as N+1. So an answer has to be found by the symptom, too, and has to help tell the app's fault from Prisma's and the host's. That is our reading of a few dozen reports.
+
+**Nobody knows our names for the requests.** So each has a description by which people recognize it in their own app: what it reads or writes, whether it loads related records, and how many rows come back.
+
+**The comparison is exact enough to rely on, and the milliseconds are approximate.** That is enough for 1: whether a request takes about 5 or about 6 ms doesn't decide whether an app is fast enough, and whether it takes 5 or 130 does.
+
+**The page shows how Prisma performs, and Nora judges whether that is fast enough.** It doesn't turn her visitors into requests per second, or advise on the size of a server. *Rejected:* a verdict such as "fast enough for 5,000 visitors a day", because it is about her app and her server, and not about Prisma.
+
+**A better way can be slow itself.** Guides replace a loop by `include`, mostly without a limit. If a customer has thousands of orders, that reads them all. So this way is measured with 5 and with 1,000 orders for each customer.
+
+## What we don't measure
+
+People report these causes, too, and an answer to 2 has to name them, so that nobody looks for them in our results: the settings of a host, a new connection for each request on serverless hosts, text search, very large writes, and slow type checking.
+
+## Which of them have been asked
+
+| Question | Asked in public |
+| --- | --- |
+| 4 | By far the most often. The best supported complaint about speed since 2025 is [Prisma 7 being slower than 6](https://github.com/prisma/orm/issues/28845). About Prisma 8, for example ["before I commit to Prisma 8 since its a massive migration effort"](https://github.com/prisma/orm/issues/28845#issuecomment-5454259697) |
+| 7, 8 | Often, about [Prisma 7](https://github.com/prisma/orm/issues/28794) and Prisma 8: why don't I see the gain that Prisma announced? |
+| 1, on servers | About memory [that grows](https://github.com/prisma/orm/issues/29331), and start time [on serverless hosts](https://github.com/prisma/orm/issues/28082) |
+| 2, by the symptom | Often: [a timeout while waiting for a connection](https://stackoverflow.com/questions/73021465/timed-out-fetching-a-new-connection-from-the-connection-pool-prisma), or [errors after a new setting at the host](https://community.vercel.com/t/fluid-compute-affecting-prisma-supabase-postgres-connection-pool/6642) |
+| 2, before writing the code | ["Is a prisma.findMany() significantly slower than a prisma.findUnique()"](https://stackoverflow.com/questions/76029959/is-a-prisma-findmany-significantly-slower-than-a-prisma-findunique-query), and [which kind of paging to choose](https://github.com/prisma/orm/discussions/29506) |
+| 3 | By users: ["What am i doing wrong?"](https://stackoverflow.com/questions/76387184/prisma-query-is-so-slow-compared-to-mysql-raw-query-what-am-i-doing-wrong), about a query that is fast in SQL |
+| 6 | ["When will ordinary ORM calls in Prisma 8 cost no more than in Prisma 7?"](https://github.com/prisma/orm/issues/31736). After each release of Prisma 7, others asked in the [issue about its speed](https://github.com/prisma/orm/issues/28845) for new measurements |
+| 9 | People who publish bare numbers are asked for their code, also [by Prisma](https://github.com/prisma/orm/issues/28845) |
+| 10 | Within Prisma, and not in public |
+| 1 as a whole, 5 | We haven't found them asked in these words. They follow from the [purpose](brief.md) or from our work |
+
+The sources are in [`trials/other-benchmarks`](../../trials/other-benchmarks). People also ask which is faster, Prisma or Drizzle. The page [leaves that out](brief.md#what-we-leave-out).
