@@ -62,7 +62,7 @@ function standIns(t: TestContext) {
   const asked = join(folder, 'asked');
   return {
     remote,
-    add: (run: Run) => writeRun(join(results, fileOf(run)), run),
+    add: (run: Run, name = fileOf(run)) => writeRun(join(results, name), run),
     /** Returns the exit code, what GitHub was asked to change, and the files of the branch. */
     publish() {
       rmSync(asked, { force: true });
@@ -131,6 +131,17 @@ test('a file that names the machine is left out alone, and nothing public names 
   assert.match(changes, /has no figures: `no route to 10\.0\.2\.100`/);
   assert.equal(files.filter((file) => file.startsWith('results/')).length, 1);
   assert.doesNotMatch(page(), /secret-name/);
+});
+
+test('a file whose name is not its start is refused, and one from the future is not named for good', (t) => {
+  const { add, publish } = standIns(t);
+  add(night(good, hoursAgo(9)), '2099-01-01T21-00-00-000Z.json');
+  add(night(good, hoursAgo(9)), '2026-01-01T21-00-00-000Z.json');
+  const { changes, files, stderr } = publish();
+  assert.deepEqual(files, ['']);
+  assert.match(stderr, /Not published: 2099/);
+  assert.match(changes, /results 2026-01-01T21-00-00-000Z\.json could not be fetched/);
+  assert.doesNotMatch(changes, /2099/);
 });
 
 test('what a tool wrote stays in its quotes, in the issue and on the page', (t) => {
