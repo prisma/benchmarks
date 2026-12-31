@@ -1,6 +1,6 @@
 # What apps ask of a database, whichever ORM they use
 
-Researched on 31 December 2026. "Counted" is our own count of source code by text search, "published" is somebody else's figure, and "our reading" is our inference. What Prisma 8 can do is from [its docs](https://www.prisma.io/docs/orm/reference/orm-client) for PostgreSQL. We ran none of it. We use this to decide what the test shop of our [planned benchmarks](../../projects/benchmarks-page/spec.md) has to do for its users, whichever tool it is built with. It adds to [the count of 19 Prisma apps](../app-query-patterns/README.md) and [the pitfalls](../prisma-pitfalls/README.md).
+Researched on 31 December 2026. "Counted" is our own count of source code by text search, which [count.py](count.py) repeats, "published" is somebody else's figure, and "our reading" is our inference. What Prisma 8 can do is from [its docs](https://www.prisma.io/docs/orm/reference/orm-client) for PostgreSQL. We ran none of it. We use this to decide what the test shop of our [planned benchmarks](../../projects/benchmarks-page/spec.md) has to do for its users, whichever tool it is built with. It adds to [the count of 19 Prisma apps](../app-query-patterns/README.md) and [the pitfalls](../prisma-pitfalls/README.md).
 
 ## Overall picture
 
@@ -14,25 +14,27 @@ Researched on 31 December 2026. "Counted" is our own count of source code by tex
 
 ## Needs, on other stacks and in Prisma
 
-We counted 8 Rails apps (Spree, Solidus, Open Food Network, Discourse, Mastodon, Forem, Chatwoot, Redmine) and 8 Django apps (Saleor, Oscar, pretix, Zulip, NetBox, Read the Docs, Paperless-ngx, wger). "R 7, D 7" means 7 uses for every 100 reads in the median Rails and Django app. Reactions are those of the request at Prisma.
+We counted 8 Rails apps (Spree, Solidus, Open Food Network, Discourse, Mastodon, Forem, Chatwoot, Redmine) and 8 Django apps (Saleor, Oscar, pretix, Zulip, NetBox, Read the Docs, Paperless-ngx, wger). "R 7, D 7" means 7 uses for every 100 reads in the median Rails and Django app. The commits, the search patterns, the folders left out and what counts as a read are in [count.py](count.py). Reactions are those of the request at Prisma.
 
 | Need | Elsewhere | Prisma 7, and what people write | Prisma 8 |
 |---|---|---|---|
 | Load related records | Every guide. R 7, D 7 | `include` | `include`, one query |
-| Newest child of each parent | A feature of its own in [Laravel](https://laravel.com/docs/12.x/eloquent-relationships#has-one-of-many); an example in [Django's docs](https://docs.djangoproject.com/en/stable/ref/models/expressions/#subquery-expressions) | `take` in `include` (233 calls, 15 apps), which reads all children by default. Or SQL | Limit in `include`, `distinctOn` |
-| Count, sum or average for each parent | [Django](https://docs.djangoproject.com/en/stable/topics/db/aggregation/) `annotate` (D 3), [Laravel](https://laravel.com/docs/12.x/eloquent-relationships#aggregating-related-models) `withCount`, `withSum` | `_count` only (234 calls, 14 apps). For sums: `groupBy`, then a merge in code (58 places, 13 apps) | `count`, `sum`, `avg` in `include`; `combine` for several |
+| Newest child of each parent | A feature of its own in [Laravel](https://laravel.com/docs/12.x/eloquent-relationships#has-one-of-many); an example in [Django's docs](https://docs.djangoproject.com/en/stable/ref/models/expressions/#subquery-expressions) | `take` in `include` (233 calls, 15 apps\*), which reads all children by default. Or SQL | Limit in `include`, `distinctOn` |
+| Count, sum or average for each parent | [Django](https://docs.djangoproject.com/en/stable/topics/db/aggregation/) `annotate` (D 3), [Laravel](https://laravel.com/docs/12.x/eloquent-relationships#aggregating-related-models) `withCount`, `withSum` | `_count` only (234 calls, 14 apps\*). For sums: `groupBy`, then a merge in code (58 places, 13 apps) | `count`, `sum`, `avg` in `include`; `combine` for several |
 | Sort or filter parents by such a total | Django: the same `annotate` | Sort by count only. Filter: [204 reactions](https://github.com/prisma/orm/issues/8935) | Sort by count. [Sort by sum](https://github.com/prisma/orm/issues/31394) and filter: SQL query builder or raw |
 | Does one exist? | R 19 (too high, as it includes lists in memory), D 12 | Read an id (609 places, 17 apps). [121 reactions](https://github.com/prisma/orm/issues/5022) | The same with `first()`; `some` and `exists` as filters |
 | Page with total | Built into Rails' pagination packages, Django and Laravel, as two queries | Two calls. [462 reactions](https://github.com/prisma/orm/issues/7550) | Two calls |
-| Lock rows, take the next job | R 3, D 1, in all 16 apps. Skipping locked rows is rarer | Raw SQL: 491 calls, 15 apps. [146 reactions](https://github.com/prisma/orm/issues/8580) | `forUpdate({ skipLocked: true })` |
+| Lock rows, take the next job | R 2, D 0.5, in 15 of the 16 apps. Mastodon locks in Redis instead. Only Chatwoot, Forem, pretix and Zulip skip locked rows | Raw SQL: 491 calls, 15 apps. [146 reactions](https://github.com/prisma/orm/issues/8580) | `forUpdate({ skipLocked: true })` |
 | Change a value from its old one | [Django](https://docs.djangoproject.com/en/stable/ref/models/expressions/#f-expressions) `F()` (D 2), Rails `update_all` (R 3) | `increment` (176 places, 16 apps). From another column: SQL | A callback with arithmetic |
-| Upsert many | Rails, [Laravel](https://laravel.com/docs/12.x/queries#upserts), [Django](https://docs.djangoproject.com/en/stable/ref/models/querysets/#bulk-create), [Ecto](https://hexdocs.pm/ecto/Ecto.Repo.html#c:insert_all/3) and [Drizzle](https://orm.drizzle.team/docs/guides/upsert) have it. Used in 3 of 8 Django apps | Loop or SQL. [621 reactions](https://github.com/prisma/orm/issues/4134) | **None.** Only skipping existing rows |
+| Upsert many | Rails, [Laravel](https://laravel.com/docs/12.x/queries#upserts), [Django](https://docs.djangoproject.com/en/stable/ref/models/querysets/#bulk-create), [Ecto](https://hexdocs.pm/ecto/Ecto.Repo.html#c:insert_all/3) and [Drizzle](https://orm.drizzle.team/docs/guides/upsert) have it. 3 of 8 Django apps use its call, and Zulip does it in raw SQL | Loop or SQL. [621 reactions](https://github.com/prisma/orm/issues/4134) | **None.** Only skipping existing rows |
 | Give many rows different values | Django `bulk_update` (7 of 8 apps), [Drizzle's guide](https://orm.drizzle.team/docs/guides/update-many-with-different-value) | Loop or SQL. [191](https://github.com/prisma/orm/issues/8238) and [116](https://github.com/prisma/orm/issues/6862) reactions | **None** |
 | Report by day, month | R 2 for grouping | Raw SQL in 14 apps. [435 reactions](https://github.com/prisma/orm/issues/6653) | Query builder, with raw SQL for the date |
 | Trees, such as categories | Packages, or recursive SQL | SQL. [334 reactions](https://github.com/prisma/orm/issues/3725) | **None.** Raw SQL |
-| Window functions | Django and Ecto have calls. R 0.2, D 0.3 | SQL | **None.** Raw SQL |
-| Text search | R 4, D 6, mostly `LIKE` | `contains`; full text in preview | `ilike`; full text with an index |
+| Window functions | Django and Ecto have calls. R 0.2, D 0.2 | SQL | **None.** Raw SQL |
+| Text search | R 4, D 5, mostly `LIKE` | `contains`; full text in preview | `ilike`; full text with an index |
 | Hide deleted records, limit to a tenant | Rails and Laravel: scopes. 7 of 8 Rails apps | Repeated filter (748 places, 13 apps), or an extension. [292 reactions](https://github.com/prisma/orm/issues/3398) | Query fragments, applied by hand |
+
+\* From a parser instead of a text search: these two can be repeated from the [data of the earlier count](../app-query-patterns/calls.json.gz), where the fields are `childTake` and `_count`.
 
 **Prisma 8 lacks some calls that Prisma 7 has:** batching of `findUnique`, filters inside JSON and on lists of values, nested upsert, and sorting groups by their total, which takes its SQL query builder.
 
@@ -83,13 +85,13 @@ Spree, Solidus and Medusa have no reviews in their core. Rails apps store counts
 | [An online bookstore](https://cs.brown.edu/~rfonseca/pubs/menasce03hierarchical.pdf), 15 days, about 64,000 function calls a day | Search 36%, product 20%, browse 18%, home 12%, add to cart 5.4%, account 2.4%, pay 1.2% | 1999; robots searched, too, so people searched less |
 | An auction site, same paper | Home 21%, search 17%, browse 15%, view 5%, bid 0.1% | 2000 |
 | [RetailRocket](https://www.kaggle.com/datasets/retailrocket/ecommerce-dataset), 2.76 million events | Product viewed 96.7%, added to cart 2.5%, bought 0.8% | 2015; no lists or searches |
-| [REES46](https://www.kaggle.com/datasets/mkechinov/ecommerce-behavior-data-from-multi-category-store), 110 million events | [94.9, 3.6 and 1.5%](https://github.com/reevanzaa/bigdata-ecommerce-demand-forecasting) | 2019; shares by a third party |
+| [REES46](https://www.kaggle.com/datasets/mkechinov/ecommerce-behavior-data-from-multi-category-store): the 110 million events of October and November 2019, of 285 million until April 2020 | Viewed 94.9%, added to cart 3.6%, bought 1.5% | Two months only, [counted by a third party](https://github.com/reevanzaa/bigdata-ecommerce-demand-forecasting); no lists or searches |
 | [Stack Exchange](https://nickcraver.com/blog/2016/02/17/stack-overflow-the-architecture-2016-edition/), one day | 505 million SQL queries for 66 million pages and 209 million requests: 7.6 and 2.4 each (calculated) | 2016; heavy caching |
 
 The three shops agree that shoppers mostly look: adding to the cart is 2.5 to 5.4%, and buying 0.8 to 1.5%. We found no published figures by query, or for the staff's side.
 
 ## Limits
 
-- **Text search miscounts:** it counts places and not runs, misses calls built elsewhere, and catches some that aren't database calls. The apps are large and known to us, not a random sample.
-- **Smaller counts** for Laravel (4 apps), Drizzle (4), Kysely (2) and Ecto (1) only confirmed the list. For SQLAlchemy and jOOQ, we read a few pages of their docs.
+- **Text search miscounts:** it counts places and not runs, misses calls built elsewhere, and catches some that aren't database calls. Totals also depend on which folders are left out: another search found 205 uses of `increment` instead of 176, in as many apps. So read the totals as rough. The apps are large and known to us, not a random sample.
+- **Smaller counts** for Laravel (4 apps), Drizzle (4), Kysely (2) and Ecto (1) only confirmed the list, and aren't in the script. For SQLAlchemy and jOOQ, we read a few pages of their docs.
 - **Not reached:** books, and a paper from 2001 on a large shopping system. We found no study that counts the queries of Rails or Django apps by kind; the known ones look for mistakes. Searches found few articles on workarounds, so that part rests on code and issues.
