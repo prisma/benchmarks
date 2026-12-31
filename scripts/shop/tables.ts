@@ -54,6 +54,7 @@ const NO_FIGURES: Record<Missing['reason'], string> = {
   'the tool failed': 'the tool failed',
   'the test failed': 'the benchmark itself failed',
   'not measured': 'not measured',
+  'not installed': 'not installed',
 };
 
 /** A row for each task and load, and a column for each tool on each runtime. */

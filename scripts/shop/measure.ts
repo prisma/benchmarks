@@ -8,7 +8,7 @@ import { answersOf, problemsOf, requireNoneUnexpected } from './answers.ts';
 import { type Client, prepareClients, type ShopServer, startShop, withLimits } from './clients.ts';
 import { POSTGRES_SETTINGS, prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
-import { type Measurement, readRun, writeRun } from './results.ts';
+import { type Measurement, type Missing, readRun, writeRun } from './results.ts';
 import {
   measurementsWithoutFigures,
   measureSteps,
@@ -145,13 +145,13 @@ await main(async () => {
     console.error(`${i + 1} of ${order.length}: ${client.name}, about ${minutes} min`);
     let shop: ShopServer | undefined;
     try {
-      if (client.notInstalled) {
-        throw new Error(`It could not be installed. ${client.notInstalled.message}`);
-      }
+      if (client.notInstalled) throw client.notInstalled;
       shop = await withFreshDatabase(({ url }) => serve(client, url));
       measurements.push(...(await measure(client, shop)));
     } catch (error) {
-      const missing = missingAfter(error);
+      const missing: Missing = client.notInstalled
+        ? { reason: 'not installed', details: client.notInstalled.message }
+        : missingAfter(error);
       console.error(`  ${missing.details}`);
       measurements.push(...measurementsWithoutFigures(client, plan, database.version, missing));
     } finally {

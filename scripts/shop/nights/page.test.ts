@@ -51,7 +51,7 @@ test('a missing night, one that ended early, and none at all are noticed', () =>
 });
 
 test('a build that could not be installed is named, and what it wrote notifies nobody', () => {
-  const broken = without(dev, missing('the test failed', 'It failed: `@somebody`\nmore'));
+  const broken = without(dev, missing('not installed', 'It failed: `@somebody`\nmore'));
   const run = night([...measured(latest), ...broken]);
   const expected = "Prisma 8 dev on Node 1 has no figures: `It failed: '@somebody'`";
   assert.deepEqual(problemsOf(run), [expected]);

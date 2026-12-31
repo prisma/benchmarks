@@ -86,7 +86,9 @@ export interface Missing {
     | 'wrong answers'
     | 'the tool failed'
     | 'the test failed'
-    | 'not measured';
+    | 'not measured'
+    /** The build of this night, for whatever reason: the tool's, the registry's or ours. */
+    | 'not installed';
   readonly details: string;
   readonly failedRequests?: FailedRequests;
 }
