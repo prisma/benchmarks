@@ -23,6 +23,7 @@ import { readRun } from '../results.ts';
 import { hoursSince, isComplete, page, problemToday } from './page.ts';
 
 const REPOSITORY = 'prisma/benchmarks';
+const REMOTE = process.env['NIGHTS_REMOTE'] ?? `git@github.com:${REPOSITORY}`;
 const BRANCH = 'shop-nights';
 const LABEL = 'shop-nights';
 /** A run that began so recently and isn't complete may still go on. */
@@ -100,12 +101,11 @@ function requireNoAddress(folder: string, machine: string[]): void {
 await main(async () => {
   const machine = process.env['NIGHTS_MACHINE']?.split(' ').filter(Boolean) ?? [];
   if (machine.length === 0) throw new Error('NIGHTS_MACHINE is not set.');
-  const origin = output(['git', 'remote', 'get-url', 'origin']).trim();
   const folder = mkdtempSync(join(tmpdir(), 'shop-nights-'));
   try {
     const git = (...args: string[]) => output(['git', ...args], folder);
     git('init', '--quiet', '--initial-branch', BRANCH);
-    git('remote', 'add', 'origin', origin);
+    git('remote', 'add', 'origin', REMOTE);
     if (git('ls-remote', '--heads', 'origin', BRANCH) !== '') {
       git('fetch', '--quiet', '--depth', '1', 'origin', BRANCH);
       git('reset', '--quiet', '--hard', 'FETCH_HEAD');
