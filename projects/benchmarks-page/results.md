@@ -24,7 +24,7 @@ There is no record for the memory of the customer list, because a server's memor
 | **Tool** | Name, version and all its packages, the commit of an unreleased build, and whether it was the last release or the unreleased build that night | Prisma 8, 8.1.0, last release |
 | **Conditions** | Runtime, database, whether it is the young or the grown shop, with the size of each and the rows that are there only for the slow patterns, such as the large category, the size of the task (the numbers that its definition leaves open, such as how many orders a customer is created with, and **how many orders each customer in the list has:** 1,000, or the usual mixture), **the indexes** (those of the shop, or which one was added or missing, the same for all tools in a comparison), round trip, connections, CPU cores and memory of the server, and the settings of PostgreSQL | Node 24, PostgreSQL 18, the grown shop: 10,000 customers with 50 orders each on average, and 5,000 products with 50 reviews each, 50 customers in the list with the usual mixture of orders, 1 ms, 10 connections, 1 core, 2 GB, 1 GB of buffers |
 | **Step and load** | Which [step of the run](#the-steps-and-what-each-measures) it was, and what was sent. In the whole traffic, also the version of its shares | this request alone, 10 per second |
-| **Run** | An identifier, the date and start, the machine, the versions of its system and of the benchmark's own code, what PostgreSQL ran in (the container engine with its version, and its network), and the order of the tools, which is random | the run of 3 February 2027, with PostgreSQL in Podman 4.9.3 and the network `slirp4netns` |
+| **Run** | An identifier, the date and start, the machine, the versions of its system and of the benchmark's own code, what PostgreSQL ran in (the container engine with its version, and its network), and the order of the tools, which is random | the run of 3 February 2027 |
 
 ## The role of a way
 
@@ -59,7 +59,7 @@ These are the thirteen slow patterns, and how each is stored:
 
 **An everyday task can have a faster option without being one of these patterns.** The category page is the first: its main way counts the products of the category, as Prisma's documentation leads to, and its faster option counts the links between products and categories. Both are measured alone, at 10 requests per second and at the maximum. In the whole traffic, only the main way is sent.
 
-**The whole traffic with prepared queries sends the next order to pack plain,** and its way says so. Prepared, this query has records only as a task alone, as a faster option that is slower. The plain call stands beside it as the main way.
+**The whole traffic with prepared queries keeps a query plain if preparing makes its task slower alone,** and its way names each such query. So far, this is the next order to pack. Prepared, it has records only as a task alone, as a faster option that is slower. The plain call stands beside it as the main way. Whoever shows the whole traffic with prepared queries also shows this pair, because it is what preparing every read would cost.
 
 **A way may return more than the task needs.** An app wants to show 20 products. The slow way reads all 2,000, and the main way 20. Both do the task, and each is checked against the answer that its own code should give.
 
@@ -98,7 +98,7 @@ These are the thirteen slow patterns, and how each is stored:
 
 - **Milliseconds are approximate,** because other programs use the same machine, and because users have other processors. Comparisons between the tools can be relied on from as many nights as [they need](architecture.md#where-the-tests-run).
 - **What is compared is the median of the last seven nights for each tool, and never a single night.** Within a night, one tool can meet a busy neighbour that another doesn't. Over several nights, that evens out, more or less, and each answer says how far its nights vary. A night without a valid figure is left out. After a release, its median begins anew.
-- **Runs with different container engines or networks never go into one median,** and aren't compared with each other. The network can slow down the connections to PostgreSQL, and [not for all tools alike](architecture.md#where-the-tests-run). If it changes, every median begins anew.
+- **Our runs with different container engines or networks never go into one median or one line of a chart.** The network can slow down the connections to PostgreSQL, and [not for all tools alike](architecture.md#where-the-tests-run). If it changes, every median begins anew. Somebody else's run may have another engine: it is compared with ours only by [the ratio of Prisma 8 to Prisma 7](architecture.md#files).
 - **At the maximum and at 80% of it, each tool has another load.** So response times from these steps aren't compared between tools. The requests per second are.
 - **If the definition of a task changes, its line in the charts ends, and a new one begins.** If only the shares of the requests change, that is true for everything measured in the whole traffic, and not for the requests alone.
 
