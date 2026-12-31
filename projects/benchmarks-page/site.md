@@ -6,7 +6,7 @@ A front page leads to five sections: Benchmarks, Best practices, Upgrading from 
 
 ## 1. Contents of the site
 
-The numbers in brackets are the [questions](questions.md) that a page answers.
+The numbers in brackets are the [questions](questions.md) that a page answers. Each entry is a page. Only Upgrading and Progress are one page each, and their entries are parts of it, each with an address of its own.
 
 **Welcome to Prisma Performance** · *what the site is, how the shop performs, and a card for each of the five sections*
 
@@ -88,9 +88,18 @@ Behind it is a page for each task. It shows:
 - the conditions, what carries over to an app of one's own in two sentences, and what the result doesn't show
 - all of it on Node and on Bun
 
-**Not every task has all figures.** The nine tasks of the shop's traffic are also measured under load. "List all orders" and "Find an order by its tracking number" have a maximum throughput of their own. The four that are done now and then, such as an import, are measured with little traffic only, and the page says why. A tool that fails under load is shown as failing, and with how many requests.
+**Not every page has all of this.** Each page says what is missing on it, and why:
 
-The title of a page names what is measured, in the term that developers use. The line below it gives the example from the shop. The table has both.
+| Pages | Alone, at 10 requests per second | Maximum throughput alone, and where the time goes | Within the shop's traffic, under load |
+| --- | --- | --- | --- |
+| The nine tasks of the shop's traffic | yes | yes | yes |
+| List all orders, and find an order by its tracking number | yes | yes | no, staff do them outside the traffic |
+| Add 100 new products, load a price list, import a customer | yes | no, they are done now and then | no |
+| 50 concurrent lookups by id | median only | no, it is a slow pattern of "List all orders", and that page has these figures | no |
+
+A tool that fails under load is shown as failing, and with how many requests.
+
+The title of a page names what is measured, in the term that developers use, and stands in [page-titles.md](page-titles.md). The line below the title gives the example from the shop, which is the name used here.
 
 | | Page | What the code does |
 | --- | --- | --- |
@@ -120,14 +129,14 @@ The tasks are those of the [spec](spec.md).
 
 ### Best practices
 
-The code is for Prisma 8. Each page shows:
+The code is for Prisma 8, with that for Prisma 7 beside it, because somebody whose app on Prisma 7 is slow can't rewrite it first. Each page shows:
 
 - the slow way and the fast one: the code, the number of queries and the time of both
 - why it is slow, and how that grows with the data
 - how to recognise it in one's own app, for example by a statement that the query log repeats for each record
 - who causes it: the app, its database schema or Prisma. If it is Prisma, whether it lacks a feature or does something inefficient
 
-If the fast way is SQL, or if the harm is done to other requests, as by a long-running transaction, it shows that. Where Prisma 7 behaves differently, the page says so.
+If the fast way is SQL, or if the harm is done to other requests, as by a long-running transaction, it shows that.
 
 - Load related records in one call, with a limit, and not in a loop (N+1)
 - Put a limit on every list
@@ -143,7 +152,7 @@ If the fast way is SQL, or if the harm is done to other requests, as by a long-r
 
 One page, in this order:
 
-1. **The whole shop on both versions:** response time, maximum throughput and memory.
+1. **The whole shop on both versions:** response time, maximum throughput, pauses, memory and cold start.
 2. **Every task on both versions,** sorted by how much changes, in both directions. Prisma 7's option `relationJoins` stands beside its default, also where it is faster than Prisma 8. The clearest gain is the latest orders of customers who have many: by default, Prisma 7 reads them all.
 3. **What you can now write in one call:** the number and the sum of related records, and taking the next unlocked row.
 4. **What Prisma 7 did that Prisma 8 doesn't:** it batches concurrent lookups, and ends a transaction after 5 seconds. When all connections are taken, a new transaction fails after 2 seconds in Prisma 7, and after 20 in Prisma 8.
@@ -183,7 +192,7 @@ Every page shows where it belongs, leads back there, and names two or three page
 
 - **An address for each result, each slow way and each chart,** which can be read and stays, such as `/customers-with-latest-orders`. It doesn't contain the section, because sections may change.
 - **A picture for each,** shown when the link is posted: the finding, the chart, Prisma's version, the conditions and the date.
-- **"Share" gives an address with a date in it.** It always shows the result as it was then. If there is a newer one, or this one was withdrawn, a line on top says so. The address in the browser always shows the newest, and says since when its figures hold. The dated address also stands in the text and in the Markdown of each finding, because people and agents copy what they see.
+- **"Share" gives an address with a date in it.** It always shows the result as it was then. If there is a newer one, or this one was withdrawn, a line on top says so. Many people copy the address in the browser instead. So when a page opens with the newest results, the browser's address gets their date, too. Links within the site and from search engines have no date and lead to the newest. The dated address also stands in the text and in the Markdown of each finding, because people and agents copy what they see.
 
 ## 5. What is made for agents
 
@@ -201,4 +210,4 @@ Results change every night. So a sentence with figures comes from the data by a 
 
 1. **The scale of the chart of all tasks.** By the few calls that we have tried, many tasks take 3 to 7 ms, and one takes 114. The sketch has to show whether to draw milliseconds, or how many times as long as `pg`, with the milliseconds as numbers.
 2. **A second database.** Every page shows Node and Bun side by side, and a shared address always contains the database and the date, and for a single figure also the runtime. Once MySQL or MongoDB follows, a page has to choose a database or let the visitor switch. This has to be settled before it does.
-3. **How much there is at launch.** There are about 30 pages. Those for the tasks come from one template and the data. The practices, the page on upgrading and the notes on progress are written by a person, and looked at again with each release. If time is short, a few practices can wait, such as cursors and bulk creation. What is unfavourable to Prisma can't.
+3. **How much there is at launch.** There are about 40 pages. Those for the tasks come from one template and the data. The practices, the page on upgrading and the notes on progress are written by a person, and looked at again with each release. If time is short, a few practices can wait, such as cursors and bulk creation. What is unfavourable to Prisma can't.

@@ -8,7 +8,7 @@ Ten questions: those of Nora, Daniel and Priya, in the order in which each would
 
 | | Question | What the answer contains | What she does next |
 | --- | --- | --- | --- |
-| **1** | Will my app be fast enough on Prisma 8? | For a task like hers: the code, the number of queries, the response time (median and 95th percentile), how it changes with more data and under load, and the maximum throughput. For the whole app, also memory. What of this carries over to her own app, and what doesn't. Whether her database is among those measured | Builds on Prisma 8, or takes something else |
+| **1** | Will my app be fast enough on Prisma 8? | For a task like hers: the code, the number of queries, the response time (median and 95th percentile), how it changes with more data and under load, and the maximum throughput. For the whole app, also pauses, memory and cold start. What of this carries over to her own app, and what doesn't. Whether her database is among those measured | Builds on Prisma 8, or takes something else |
 | **2** | What would make it slow, and what do I write instead? | Each slow way beside the better one: the code, the number of queries and the time of both, on few and on many records. How to recognise it in her own app, for example by a statement that the query log repeats for each record. Whether the app, its database schema or Prisma causes it, and if it is Prisma, whether it lacks a feature or does something inefficient. If Prisma has no better call, the SQL | Writes the query, or changes it |
 | **3** | Isn't Prisma slow? | How much of a request's time is Prisma's, beside the same request with `pg` | Accepts it, or uses SQL for this request |
 
@@ -16,7 +16,7 @@ Ten questions: those of Nora, Daniel and Priya, in the order in which each would
 
 | | Question | What the answer contains | What he does next |
 | --- | --- | --- | --- |
-| **4** | Which of my requests get faster on Prisma 8, and which get slower? | Both versions for every request under the same conditions, the slower ones as easy to see as the faster ones. Response time and maximum throughput. For the whole app, also memory | Moves, waits, or tries the one request that worries him |
+| **4** | Which of my requests get faster on Prisma 8, and which get slower? | Both versions for every task under the same conditions, the slower ones as easy to see as the faster ones. Response time and maximum throughput. For the whole app, also pauses, memory and cold start | Moves, waits, or tries the one request that worries him |
 | **5** | What can I write in Prisma 8 that Prisma 7 has no call for, and is it faster? | The code of both for the same task, and how many times faster or slower it is | Weighs it against rewriting his queries |
 
 ## Anybody who uses Prisma, or may use it: where is it going?
@@ -31,7 +31,7 @@ Ten questions: those of Nora, Daniel and Priya, in the order in which each would
 | --- | --- | --- | --- |
 | **7** | Is this comparison fair? | For one result: the code and SQL of each tool, versions, data, server, load, and what limited it | Cites it, or proposes a correction |
 | **8** | Why does another test say the opposite? | Results for the conditions that change the outcome: the load, plain or prepared queries, Node or Bun, the number of rows and, for part of the tests, the network round trip to the database. And those that we don't vary: the number of connections and the processor. What encryption and a disk change is measured once | Explains the difference |
-| **9** | Can I repeat it? | One command, how long it takes, and how close her results should be to ours | Repeats it, and compares |
+| **9** | Can I repeat it? | One command, how long it takes, what it needs (Linux and four CPU cores), and how close her results should be to ours | Repeats it, and compares |
 
 ## Marta: what can I prove this with?
 
@@ -45,13 +45,13 @@ He finds what to repair in the answers to 2 and 3, where Prisma is the cause, an
 
 ## What holds for every answer
 
-**The first two questions matter most.** 1 asks what to expect, and 2 how to build an app that performs well: the two halves of the [purpose](brief.md). 2 is what Nora and Daniel can change themselves, and it makes far more difference than the version: in [our trials](../../trials/prisma-8-first-results), reading 50 customers and their orders in a loop took about 30 times as long as in one call, in Prisma 8.
+**The first two questions matter most.** 1 asks what to expect, and 2 how to build an app that performs well: the two halves of the [purpose](brief.md). 2 is what Nora and Daniel can change themselves, and it can make more difference than the version: in [our trials](../../trials/prisma-8-first-results), reading 50 customers and their orders in a loop took about 30 times as long as in one call, in Prisma 8.
 
 **Somebody whose app is slow today asks 2 from the other end.** They write "slow" or "timed out", and hardly anybody names a pattern such as N+1. So an answer has to be found by the symptom, too, and has to help tell the app's fault from Prisma's and the host's. That is our reading of a few dozen reports.
 
 **Nobody knows our names for the tasks.** So each has a description by which people recognize it in their own app: what it reads or writes, whether it loads related records, and how many rows come back.
 
-**The comparison is exact enough to rely on, and the milliseconds are approximate.** That is enough for 1: whether a request takes about 5 or about 6 ms doesn't decide whether an app is fast enough, and whether it takes 5 or 130 does.
+**The comparison can be relied on once the results prove steady, and the milliseconds are approximate.** That is enough for 1: whether a request takes about 5 or about 6 ms doesn't decide whether an app is fast enough, and whether it takes 5 or 130 does.
 
 **The site shows how Prisma performs, and Nora judges whether that is fast enough.** It doesn't turn her visitors into requests per second, or advise on the size of a server. It does explain what a rate means: 10 requests per second are 36,000 in an hour. *Rejected:* a verdict such as "fast enough for 5,000 visitors a day", because it is about her app and her server, and not about Prisma.
 
