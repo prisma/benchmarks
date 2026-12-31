@@ -57,18 +57,28 @@ The numbers in brackets are the [questions](questions.md) that a page answers. E
 
 *Rejected:* **sections by kind of figure,** such as speed, memory and load, because nobody comes with such a question. **One long report,** because each of these people wants another part of it.
 
-## 2. The front page
+## 2. Charts first, text beside them
+
+**Most visitors scan.** They look at charts, titles and pictures, and read only what stands beside the one that interests them. So on every page:
+
+- The charts and their titles tell the story to somebody who reads nothing else.
+- A chart has at most one or two short sentences beside it: what it shows, and the condition that one needs to read it.
+- Explanations come after the chart, or on the page behind it.
+
+*Rejected:* an introduction that explains the test before the first chart. It was clear, and an essay.
+
+## 3. The front page
 
 From top to bottom:
 
-1. **What the site is,** in a few sentences.
-2. **How the shop performs:** two small charts, the median response time with little traffic and the maximum throughput, for Prisma 8, Prisma 7 and the raw driver, `pg`, with the figures as numbers. The sentence above them says what they show and why: with little traffic, a request takes slightly longer on Prisma 8 than on Prisma 7. The maximum throughput is about half, because each request takes more CPU time. Beside the charts stands what carries over to an app of one's own. The version, the date and the conditions stand below, with the only database measured so far.
-3. **Five cards.** Each has a name, the situation of the person whom it is for, and a list of things to find inside. The entries are links.
-4. **A line for the rest:** all results, read as text, data.
+1. **What the site is,** in one sentence, who makes it, and when it was updated.
+2. **Three charts:** the maximum throughput and the response time at rising load, for Prisma 8, Prisma 7 and the raw driver, `pg`, and one common mistake beside the better way. So both halves of the site's purpose are visible at once. Each leads to the page that explains it.
+3. **Five cards.** Each has a name, a line on what one finds there, and two or three entries. The entries are links.
+4. **A line for the rest:** versions and databases, all results, Markdown, JSON.
 
-"If your app is slow" is the first entry on the card of Best practices, and also linked directly below the summary, because these people are in the greatest hurry.
+"If your app is slow" is the first entry on the card of Best practices, because these people are in the greatest hurry.
 
-## 3. The sections
+## 4. The sections
 
 The sections overlap, and link to each other. Listing customers with their latest orders is a benchmark, and loading them in a loop is a mistake to avoid. Both pages tell what their reader needs, and all take their figures from the same results.
 
@@ -188,13 +198,13 @@ At launch, these charts cover only the nights since the tests began. The section
 
 Every page shows where it belongs, leads back there, and names two or three pages to read next.
 
-## 4. What is made for sharing
+## 5. What is made for sharing
 
 - **An address for each result, each slow way and each chart,** which can be read and stays, such as `/customers-with-latest-orders`. It doesn't contain the section, because sections may change.
 - **A picture for each,** shown when the link is posted: the finding, the chart, Prisma's version, the conditions and the date.
 - **"Share" gives an address with a date in it.** It always shows the result as it was then. If there is a newer one, or this one was withdrawn, a line on top says so. Many people copy the address in the browser instead. So when a page opens with the newest results, the browser's address gets their date, too. Links within the site and from search engines have no date and lead to the newest. The dated address also stands in the text and in the Markdown of each finding, because people and agents copy what they see.
 
-## 5. What is made for agents
+## 6. What is made for agents
 
 - **Each page as Markdown,** at the same address with `.md`: finding, code, figures as a table, conditions, and what the result doesn't show. And as JSON.
 - **One index of all results** (`llms.txt`): for each, the finding with its conditions and version, and the address. It also says what isn't measured.
@@ -202,11 +212,11 @@ Every page shows where it belongs, leads back there, and names two or three page
 - **Prisma's documentation links to the result where it teaches the same task,** and the result links back. So agents that read the docs find the evidence.
 - **No text tells an agent what to recommend.**
 
-## 6. Who writes the findings
+## 7. Who writes the findings
 
 Results change every night. So a sentence with figures comes from the data by a rule, which also has words for "about the same", and says from which difference on it isn't. An explanation is written by a person, together with the facts that it rests on, such as the number of queries. If one of these changes, the explanation is marked as unconfirmed until the person has looked at it again.
 
-## 7. What is still open
+## 8. What is still open
 
 1. **The scale of the chart of all tasks.** By the few calls that we have tried, many tasks take 3 to 7 ms, and one takes 114. The sketch has to show whether to draw milliseconds, or how many times as long as `pg`, with the milliseconds as numbers.
 2. **A second database.** Every page shows Node and Bun side by side, and a shared address always contains the database and the date, and for a single figure also the runtime. Once MySQL or MongoDB follows, a page has to choose a database or let the visitor switch. This has to be settled before it does.
