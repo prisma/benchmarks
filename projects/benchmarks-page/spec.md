@@ -32,11 +32,11 @@ The shop's traffic consists of nine tasks. From "Add to cart" on, each also chec
 
 **The shop is written as one would write it on Prisma 8 today,** also where Prisma 7 can't do the same, because better idioms are a reason to move. Only Prisma 8 has one call for what customers spent, and one that locks the next order to pack. Neither version has one for a page of a list with its total number.
 
-**Two more tasks of the staff are measured only alone:** list all orders, and find an order by its tracking number.
+**Two more everyday tasks of the staff are measured only alone:** list all orders, and find an order by its tracking number.
 
-**We send each task alone,** at 10 requests per second, which many apps probably never exceed, and at its maximum. **We send the traffic as a whole** at 100, 200 and 400 requests per second, because the tools began to differ in this range in our trial, at 80% of each tool's own maximum, and at the maximum. The response times of each task within it are its results under load. A tool isn't measured above 80% of its maximum, and the result says so.
+**We send each task alone,** at 10 requests per second, which many apps probably never exceed, and at its maximum. **We send the traffic as a whole** at 100, 200 and 400 requests per second, because the tools began to differ in this range in our trial, at 80% of each tool's own maximum, and at the maximum. The response times of each task within it are its results under load. For the two tasks that aren't in the traffic, those are the response times at their maximum. A tool isn't measured above 80% of its maximum, and the result says so.
 
-**For each task, and for the traffic as a whole, we measure:**
+**For each everyday task, and for the traffic as a whole, we measure:**
 
 - **Response time:** the median and the 95th percentile (p95, the time that 95% of the answers stay under). At 100 requests per second, tasks with a share of 2% show only the median. For the traffic as a whole at 10, it is worked out from the tasks.
 - **Maximum throughput:** the requests per second that one server answers at saturation, without those that failed. Each result names what limited it: the app's CPU core, the database, the number of connections, or that we don't know.
@@ -148,8 +148,8 @@ These problems that users report aren't measured either: a new connection for ea
 
 ## 9. Decisions, open choices, and assumptions
 
-- **Fixed** are the points of the brief, and with them related records, calls that Prisma 7 lacks, N+1 queries, the latest three orders, single calls, nightly charts and an ordinary virtual machine.
-- **Open to change** is everything else, such as the tasks and their shares, the loads, the other patterns and the acceptance limits.
+- **Decided** are the points of the brief, the tasks and their shares, and with them related records, calls that Prisma 7 lacks, N+1 queries, the latest three orders, single calls, nightly charts and an ordinary virtual machine. Only the rule for search can still change the shares (see "Not tried yet").
+- **Open to change** is everything else, such as the loads, the other patterns and the acceptance limits.
 - **Decided later:** before the new page goes live, its name and address, and where links to the old results lead. Whether anything changes about the old results is decided only after our own measurements.
 - **The assumption that would sink the work** is that an app with similar queries under similar conditions performs similarly. We don't test it. Developers who measure their own app will show it.
 - **Not tried yet,** and therefore first: how steady the results are, and whether search belongs in the traffic. It leaves the traffic if it makes the database the limit for Prisma 7 or 8, because that hides the difference between them. It then keeps its own result, and its share goes to the category. We [settle this](architecture.md#why-these-tasks) before the first published night.

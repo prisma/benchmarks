@@ -35,7 +35,7 @@ A developer is about to build an online shop and considers Prisma 8. Its busiest
 
 For somebody who comes to the page, in order of importance:
 
-1. **You know what performance to expect.** You find tasks like those of your app. For each, you see the response time (median and 95th percentile), also under load and with more data in the database, the maximum throughput, and pauses, which the median and the percentile hide. For our app as a whole, you see how much memory it needs and how long it takes to start.
+1. **You know what performance to expect.** You find tasks like those of your app. For each, you see the response time (median and 95th percentile), also with more data in the database, and for everyday tasks also under load, with the maximum throughput. For our app as a whole, you see pauses, which these figures hide, how much memory it needs and how long it takes to start.
 
    We assume that an app with similar queries under similar conditions performs similarly. The page names the conditions, such as the network round trip to the database, and says when a result doesn't carry over. The number of queries usually does, and milliseconds depend on the machine.
 2. **You can write your app so that it performs well.** For each task, you see the idiomatic code for Prisma 8. For common mistakes, such as N+1 queries, over-fetching (reading far more than is needed) or a missing index, you see what they cost, how to recognise them in your own app, and what to write instead. Where Prisma itself makes a query slow, the page says so, and whether Prisma lacks a feature or does something inefficient, also when there is no better way to write it yet. For Prisma 8, Prisma 7 and the raw driver, you see how many queries are sent and how long they take.
