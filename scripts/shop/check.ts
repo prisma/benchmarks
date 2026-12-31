@@ -14,10 +14,10 @@ await main(async () => {
   let expected: Answers | undefined;
   let failed = 0;
   for (const client of clients) {
-    const problems = await withCopy(async ({ url, database }) => {
-      const shop = await startShop(client, url);
+    const problems = await withCopy(async (copy) => {
+      const shop = await startShop(client, copy.url);
       try {
-        const answers = await answersOf(shop, database);
+        const answers = await answersOf(shop, copy);
         expected ??= answers;
         return problemsOf(expected, answers);
       } finally {

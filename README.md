@@ -158,7 +158,7 @@ New issues are assigned to the login in the repository's variable `NIGHTLY_ASSIG
 - **Each build is installed as you would install it,** from the npm registry, in a folder of its own. The report names the commit of prisma/orm that it was made from, and lists the packages by others of which the builds got different versions.
 - The versions of Prisma 7, `pg` and Node are in `package.json`. The samples of every round, and the versions of all packages that ran, are kept in `.builds/results`. `pnpm show <file>` prints the report of such a file again.
 
-To work on the benchmark itself, run `pnpm lint`, `pnpm test` and `pnpm typecheck`. The last one needs what a `pnpm compare` generates and installs, so run that first. `pnpm compare latest --rounds 1 --requests customer` is enough. On a system for which Prisma 7 has no engines, such as NixOS, set `PRISMA_SCHEMA_ENGINE_BINARY` to the path of any program: Prisma 7 looks for that engine, but doesn't run it here.
+To work on the benchmark itself, run `pnpm lint`, `pnpm test` and `pnpm typecheck`. The last one needs what `pnpm compare` and `pnpm shop:check` generate and install, so run both first. Of the former, `pnpm compare latest --rounds 1 --requests customer` is enough. On a system for which Prisma 7 has no engines, such as NixOS, set `PRISMA_SCHEMA_ENGINE_BINARY` to the path of any program: Prisma 7 looks for that engine, but doesn't run it here.
 
 ## The shop: a second benchmark, being built
 

@@ -21,7 +21,7 @@ const PLANTED = [
     sql: `create function one_more() returns trigger language plpgsql as
             $$ begin new.quantity = new.quantity + 1; return new; end $$;
           create trigger planted before insert on "OrderItem" for each row
-            when (new."orderId" % 7 = 0) execute function one_more()`,
+            when (new."productId" = 35) execute function one_more()`,
     found: ['stored orders'],
   },
 ];
@@ -34,11 +34,11 @@ const withCopy = await openShop(CUSTOMERS);
 after(() => setImmediate(() => process.exit()));
 
 const answersWith = (client: Client, sql: string) =>
-  withCopy(async ({ url, database }) => {
-    await database.query(sql);
-    const shop = await startShop(client, url);
+  withCopy(async (copy) => {
+    await copy.database.query(sql);
+    const shop = await startShop(client, copy.url);
     try {
-      return await answersOf(shop, database);
+      return await answersOf(shop, copy);
     } finally {
       shop.stop();
     }

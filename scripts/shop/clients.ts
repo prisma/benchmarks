@@ -32,8 +32,6 @@ export async function prepareClients(builds: string[]): Promise<Client[]> {
       app: join(folder, 'shop/prisma8/app.ts'),
     })),
   ];
-  // Bun's setting against usage data and crash reports. Those of the tools are in `NO_TELEMETRY`.
-  process.env['DO_NOT_TRACK'] = '1';
   const runtimes = [
     { name: `Node ${pinnedVersion('node')}`, program: process.execPath },
     // Not the one in `.bin`, a script whose end would leave Bun running.

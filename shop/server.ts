@@ -8,12 +8,12 @@ export interface Calls {
   session(token: string): PromiseLike<{ customerId: number; expiresAt: Date } | null>;
   /** 50 customers after an id, each with the latest 3 orders. */
   customerList(after: number): PromiseLike<object[]>;
-  /** Turns a customer's cart into an order, and returns the order. Throws `EmptyCart`. */
+  /** Turns a customer's cart into an order, and returns the order. Throws `CartConflict`. */
   checkout(customerId: number, cartId: number): PromiseLike<object>;
 }
 
-/** The customer has no such cart, or nothing is in it, or another checkout has just taken it. */
-export class EmptyCart extends Error {}
+/** The customer has no such cart, or it is empty, or it has changed since the checkout read it. */
+export class CartConflict extends Error {}
 
 interface Line {
   productId: number;
@@ -70,7 +70,7 @@ async function answer(calls: Calls, request: Request): Promise<Answer> {
   try {
     return await route(calls, request);
   } catch (error) {
-    if (error instanceof EmptyCart) return [409, 'Nothing in this cart'];
+    if (error instanceof CartConflict) return [409, 'This cart is empty or has changed'];
     console.error(error);
     return [500, String(error)];
   }

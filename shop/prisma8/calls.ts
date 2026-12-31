@@ -1,6 +1,7 @@
+import { and, or } from '@prisma/orm-postgres/orm-client';
 import postgres from '@prisma/orm-postgres/runtime';
 import { contractFromJson } from '@prisma/orm-postgres/static';
-import { type Calls, databaseUrl, EmptyCart, orderOf } from '../server.ts';
+import { type Calls, CartConflict, databaseUrl, orderOf } from '../server.ts';
 import type { Contract } from './contract.d.ts';
 import contractJson from './contract.json' with { type: 'json' };
 
@@ -27,7 +28,7 @@ export const calls: Calls = {
         // would wait for each other.
         .include('items', (items) => items.orderBy((i) => i.productId.asc()).include('product'))
         .first();
-      if (cart === null || cart.items.length === 0) throw new EmptyCart();
+      if (cart === null || cart.items.length === 0) throw new CartConflict();
 
       const { totalCents, items } = orderOf(cart.items);
       const order = await Order.create({ customerId, totalCents, items: (i) => i.create(items) });
@@ -36,8 +37,18 @@ export const calls: Calls = {
           stock: fns.subtract(p.stock, quantity),
         }));
       }
-      const count = await CartItem.where({ cartId }).deleteAndCount();
-      if (count < items.length) throw new EmptyCart();
+      // Only what was bought, so what the customer has added meanwhile stays in the cart. If they have
+      // changed a quantity, or another checkout has taken the cart, all of this is taken back.
+      const count = await CartItem.where({ cartId })
+        .where((i) =>
+          or(
+            ...items.map((item) =>
+              and(i.productId.eq(item.productId), i.quantity.eq(item.quantity)),
+            ),
+          ),
+        )
+        .deleteAndCount();
+      if (count < items.length) throw new CartConflict();
       return order;
     }),
 };

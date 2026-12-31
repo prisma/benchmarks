@@ -1,5 +1,5 @@
 import { PrismaPg } from '@prisma/adapter-pg';
-import { type Calls, databaseUrl, EmptyCart, orderOf } from '../server.ts';
+import { type Calls, CartConflict, databaseUrl, orderOf } from '../server.ts';
 import { PrismaClient } from './client/client.ts';
 
 const prisma = new PrismaClient({
@@ -27,7 +27,7 @@ export const calls: Calls = {
         // would wait for each other.
         include: { items: { orderBy: { productId: 'asc' }, include: { product: true } } },
       });
-      if (cart === null || cart.items.length === 0) throw new EmptyCart();
+      if (cart === null || cart.items.length === 0) throw new CartConflict();
 
       const { totalCents, items } = orderOf(cart.items);
       const order = await tx.order.create({
@@ -39,8 +39,12 @@ export const calls: Calls = {
           data: { stock: { decrement: quantity } },
         });
       }
-      const { count } = await tx.cartItem.deleteMany({ where: { cartId } });
-      if (count < items.length) throw new EmptyCart();
+      // Only what was bought, so what the customer has added meanwhile stays in the cart. If they have
+      // changed a quantity, or another checkout has taken the cart, all of this is taken back.
+      const { count } = await tx.cartItem.deleteMany({
+        where: { cartId, OR: items.map(({ productId, quantity }) => ({ productId, quantity })) },
+      });
+      if (count < items.length) throw new CartConflict();
       return order;
     }),
 };
