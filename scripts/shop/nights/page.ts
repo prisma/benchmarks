@@ -76,7 +76,7 @@ export function page(nights: readonly Night[]): string {
 
 **These numbers are not for comparing tools, and not to be cited.** Every night, we measure an online shop, written with \`pg\`, Prisma 7, and the last release and the newest unreleased build of Prisma 8. We do that to find out how much the results vary. They vary a lot, because the machine shares its processor with other programs: from one run to the next, the order of two tools can turn round.
 
-**Prisma looks better beside \`pg\` than it is,** and every night in the same way. All tools reach PostgreSQL through a proxy, because nothing of a night may run as root, and the proxy slows \`pg\` down the most. In a first comparison, it lowered some maximums of \`pg\` by about a quarter, and the median of all tools by 7%.
+**Prisma looks better beside \`pg\` than it is,** and every night in the same way. All tools reach PostgreSQL through a proxy, because nothing of a night may run as root, and the proxy slows \`pg\` down the most. In a first comparison, with one short run, it lowered the maximums of \`pg\` by up to about a quarter, and those of all tools by 7% in the median.
 
 How it is measured stands in [the README](https://github.com/prisma/benchmarks/blob/performance-site/README.md#measure-it).
 

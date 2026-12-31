@@ -81,6 +81,7 @@ function fetchNewResults(sshArgs: string[], results: string): void {
     () => onMachine(`ls ${remote}`),
   );
   const refused: string[] = [];
+  const now = new Date().toISOString().replace(/[:.]/g, '-');
   for (const name of names?.split('\n') ?? []) {
     const file = join(results, name);
     if (!/^\d{4}-\d\d-\d\dT[\dZ-]+\.json$/.test(name) || existsSync(file)) continue;
@@ -90,6 +91,10 @@ function fetchNewResults(sshArgs: string[], results: string): void {
       if (namesMachine(text, sshArgs)) throw new Error('It says where we measure.');
       writeFileSync(file, text);
       const run = readUntrustedRun(file);
+      // The names give the order of the nights.
+      if (name !== `${run.start.replace(/[:.]/g, '-')}.json`) {
+        throw new Error(`The run began at ${run.start}, which its name doesn't say.`);
+      }
       if (isShort(run)) console.log(`Not published, because it was measured with --short: ${name}`);
       else isKept = isComplete(run) || hoursSince(run, new Date()) > STILL_RUNNING_HOURS;
     } catch (error) {
@@ -101,7 +106,9 @@ function fetchNewResults(sshArgs: string[], results: string): void {
   // One that was refused stays on the machine. Once a later night is published, nobody has to know any more.
   const newest = readdirSync(results).toSorted().at(-1) ?? '';
   for (const name of refused) {
-    if (name > newest) problems.push(`The results ${name} could not be fetched, or were refused.`);
+    // One from the future would be named every day, for good.
+    if (name > newest && name < now)
+      problems.push(`The results ${name} could not be fetched, or were refused.`);
   }
 }
 

@@ -14,6 +14,7 @@ import {
   missingAfter,
   missingForKind,
   requireFewFailed,
+  waitUntilIdle,
   withoutWrongFigures,
 } from './steps.ts';
 import { bottleneckOf, tablesOf } from './tables.ts';
@@ -180,4 +181,16 @@ test('up to 1% of failed requests are stored beside the figures, and more are a 
 
 test('a tool that could not be measured has the conditions of one that was, so that its failure is found', () => {
   for (const { conditions } of measurements) assert.equal(conditions.database, 'PostgreSQL 1.0');
+});
+
+test('the next step waits until the server has done its old work, but not for ever', async () => {
+  const busy = { inUse: 10, waiting: 3 };
+  const idle = { inUse: 0, waiting: 0 };
+  const states = [busy, busy, idle, busy, idle, idle, idle, idle, idle, busy];
+  let asked = 0;
+  const ask = async () => ({ status: 200, body: states[asked++] });
+  assert.equal(await waitUntilIdle({ ask }, { everyMs: 0 }), true);
+  assert.equal(asked, 9);
+  const always = { ask: async () => ({ status: 200, body: busy }) };
+  assert.equal(await waitUntilIdle(always, { seconds: 0.05, everyMs: 5 }), false);
 });
