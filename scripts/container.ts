@@ -20,6 +20,14 @@ export function findEngine(alternative = ''): string {
   return program;
 }
 
+/** Downloads the image of PostgreSQL, for a run that will have no internet. */
+export function pullPostgres(): void {
+  const { status, stderr } = spawnSync(findEngine(), ['pull', '--quiet', IMAGE], {
+    encoding: 'utf8',
+  });
+  if (status !== 0) throw new Error(`Could not download PostgreSQL: ${stderr}`);
+}
+
 interface PostgresOptions {
   readonly alternative?: string;
   /** For `docker run`. */
@@ -59,6 +67,19 @@ export function startPostgres({
   const { stdout } = spawnSync(program, ['port', NAME, '5432/tcp'], { encoding: 'utf8' });
   const [address = ''] = stdout.trim().split('\n');
   return `postgresql://postgres@${address}/postgres`;
+}
+
+/** What PostgreSQL runs in, such as `podman 4.9.3`, and the kind of network that leads to it. */
+export function containerOfPostgres(): { engine: string; network: string } {
+  // On some systems, the command `docker` is Podman, so the name comes from its answer, too.
+  const { stdout } = spawnSync(findEngine(), ['--version'], { encoding: 'utf8' });
+  const [, name, version] = /^(\w+) version ([\w.-]+)/i.exec(stdout) ?? [];
+  if (name === undefined)
+    throw new Error(`The version of the container engine is not known: ${stdout}`);
+  return {
+    engine: `${name.toLowerCase()} ${version}`,
+    network: inspectPostgres('{{.HostConfig.NetworkMode}}'),
+  };
 }
 
 /** What Docker or Podman say about the container that `startPostgres` started, in the given format. */

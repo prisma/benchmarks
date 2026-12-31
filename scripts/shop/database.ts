@@ -2,9 +2,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type pg from 'pg';
 import { root } from '../builds.ts';
-import { inspectPostgres, startPostgres } from '../container.ts';
+import { containerOfPostgres, inspectPostgres, startPostgres } from '../container.ts';
 import { connect, connectWhenReady } from '../database.ts';
 import { type Network, networkOf } from './network.ts';
+import type { Run } from './results.ts';
 
 const sql = (file: string) => readFileSync(join(root, 'shop', file), 'utf8');
 
@@ -80,6 +81,7 @@ export interface MeasuredDatabase<Name extends string = Size['name']> {
   readonly pid: number;
   /** Such as `PostgreSQL 18.7`. */
   readonly version: string;
+  readonly container: Run['databaseContainer'];
 }
 
 /** Like `prepareDatabase`, but for measuring: with the files in memory, on the given cores, and on a network that can be delayed. */
@@ -103,7 +105,7 @@ export async function prepareMeasuredDatabase<Name extends string>(
   for (const [name, size] of Object.entries<Size>(sizes)) {
     shops[name] = await fill(url.href, size, name);
   }
-  return { shops, network, pid, version };
+  return { shops, network, pid, version, container: containerOfPostgres() };
 }
 
 /** `name` tells the shops in one PostgreSQL apart. */

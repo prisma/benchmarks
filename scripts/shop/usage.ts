@@ -25,6 +25,17 @@ export function stolenMs(): number {
   return Number(stolen) * 10;
 }
 
+/** How long in ms a core has worked since the machine started, whatever for. */
+export function coreBusyMs(core: number): number {
+  const line = new RegExp(`^cpu${core} (.*)$`, 'm').exec(readFileSync('/proc/stat', 'utf8'))?.[1];
+  const [user, nice, system, , , interrupts, softInterrupts] = (line ?? '').split(' ').map(Number);
+  // In hundredths of a second.
+  return (
+    [user, nice, system, interrupts, softInterrupts].reduce<number>((a, b) => a + (b ?? NaN), 0) *
+    10
+  );
+}
+
 /** The most memory that a process has had so far, in MB: its resident set. */
 export function highestMemoryOf(pid: number): number {
   const status = readFileSync(`/proc/${pid}/status`, 'utf8');

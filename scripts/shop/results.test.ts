@@ -15,6 +15,7 @@ import {
   missingForKind,
   requireFewFailed,
   stepsOf,
+  waitUntilIdle,
   withoutWrongFigures,
 } from './steps.ts';
 import { bottleneckOf, tablesOf } from './tables.ts';
@@ -45,7 +46,10 @@ const measured = (one: Client, ms: number) =>
     if (missing?.reason === 'left out on purpose') return { ...each, missing };
     const responseTimes = countsOf([...Array(150).fill(ms * 1000), ...Array(50).fill(9000)]);
     const machine = {
-      ...{ busyCores: { server: 0.96, database: 1, loadGenerator: 0.1 }, stolenCores: 0 },
+      ...{
+        busyCores: { server: 0.96, database: 1, loadGenerator: 0.1, onLoadCore: 0.1 },
+        stolenCores: 0,
+      },
       measuredRoundTripMs: [1, 1] as [number, number],
     };
     return { ...each, figures: { perSecond: 1234, cpuMsPerRequest: ms, responseTimes, machine } };
@@ -57,6 +61,7 @@ const run: Omit<Run, 'format'> = {
   benchmarkCommit: 'abc',
   machine: { processor: 'x', cores: 4, memoryGb: 12, system: 'Linux' },
   databaseSettings: {},
+  databaseContainer: { engine: 'docker 1', network: 'bridge' },
   clientOrder: [client.name],
   packages: {},
   measurements,
@@ -65,7 +70,7 @@ const run: Omit<Run, 'format'> = {
 test('a run is read back as it was written, and its tables follow from the file alone', () => {
   const file = join(folder, 'new/run.json');
   writeRun(file, run);
-  assert.deepEqual(readRun(file), { format: 1, ...run });
+  assert.deepEqual(readRun(file), { format: 2, ...run });
   const row = /^\| checkout, alone, 10 per second \| 4\.0\d, (8\.9|9\.0)\d \|$/m;
   assert.match(tablesOf(readRun(file)), row);
 });
@@ -73,8 +78,8 @@ test('a run is read back as it was written, and its tables follow from the file 
 test('a file of another form is refused, and so is a measurement without figures or a reason', () => {
   const file = join(folder, 'run.json');
   writeRun(file, run);
-  writeFileSync(file, readFileSync(file, 'utf8').replace('"format": 1', '"format": 2'));
-  assert.throws(() => readRun(file), /has format 2/);
+  writeFileSync(file, readFileSync(file, 'utf8').replace('"format": 2', '"format": 1'));
+  assert.throws(() => readRun(file), /has format 1/);
   const [first] = measurements;
   assert(first);
   const { figures: _, ...without } = first;
@@ -141,7 +146,7 @@ test('the course of the CPU time counts the answers between two readings', () =>
 
 test('the limit is the app, then the database, then the connections, and otherwise not known', () => {
   const machine = (server: number, database: number, timesAllInUse: number) => ({
-    ...{ busyCores: { server, database, loadGenerator: 0.1 }, stolenCores: 0 },
+    ...{ busyCores: { server, database, loadGenerator: 0.1, onLoadCore: 0.1 }, stolenCores: 0 },
     ...{ measuredRoundTripMs: [1, 1] as [number, number] },
     connections: {
       timesAsked: 100,
@@ -283,4 +288,18 @@ test('the tables show a faster option after the main way, with its limit and CPU
   );
   has(/whole traffic, maximum, 5 ms to the database \| 4\.00 → 2\.00 \| 4\.00 → 3\.00/);
   assert.match(tables, /with prepared queries sends "next order to pack" as without the option/);
+});
+
+test('the next step waits until the server has done its old work, but not for ever', async () => {
+  const busy = { inUse: 10, waiting: 3 };
+  const idle = { inUse: 0, waiting: 0 };
+  const states = [busy, busy, idle, busy, idle, idle, idle, idle, idle, busy];
+  let asked = 0;
+  const ask = async () => ({ status: 200, body: states[asked++] });
+  assert.equal(await waitUntilIdle([{ ask }], { everyMs: 0 }), true);
+  assert.equal(asked, 9);
+  const other = { ask: async () => ({ status: 200, body: idle }) };
+  const always = { ask: async () => ({ status: 200, body: busy }) };
+  assert.equal(await waitUntilIdle([always], { seconds: 0.05, everyMs: 5 }), false);
+  assert.equal(await waitUntilIdle([other, always], { seconds: 0.05, everyMs: 5 }), false);
 });

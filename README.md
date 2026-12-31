@@ -162,7 +162,7 @@ To work on the benchmark itself, run `pnpm lint`, `pnpm test` and `pnpm typechec
 
 ## The shop: a second benchmark, being built
 
-The benchmark above measures the CPU time of single calls. We are building another one, which will show whether an app is fast enough on Prisma 8: an online shop under load, on `pg`, Prisma 7 and Prisma 8, each on Node and on Bun. So far, nothing runs every night yet.
+The benchmark above measures the CPU time of single calls. We are building another one, which will show whether an app is fast enough on Prisma 8: an online shop under load, on `pg`, Prisma 7 and Prisma 8, each on Node and on Bun. It is still being built. [Its nights](#its-nights) are a trial.
 
 ### Check that all tools do the same work
 
@@ -213,7 +213,7 @@ Each tool also has a way that needs an extra step. We measure it beside the plai
 
 If several builds of Prisma 8 are named, only the first one is also measured with prepared queries.
 
-**If preparing makes a task of Prisma 8 slower alone, the whole traffic sends its query unprepared,** and the result names the task. So far, this is only the next order to pack, which becomes many times slower in the grown shop. It is only 2% of the traffic, but prepared, it would hide what all the other requests gain. Alone, we measure it prepared as well as plain, so that you can see what it costs.
+**If preparing makes a task slower alone, the whole traffic sends its query unprepared,** and the result names the task. This holds for Prisma 8 and for `pg` with named statements. `pg` has no such task so far. Prisma 8 has one, the next order to pack, which becomes many times slower in the grown shop. It is only 2% of the traffic, but prepared, it would hide what all the other requests gain. Alone, we measure it prepared as well as plain, so that you can see what it costs.
 
 The cause is that Prisma 8 sends the `'open'` in this query as a parameter. From the sixth time on that a connection runs a prepared query, PostgreSQL may use the same plan for all values, and a plan for every status can't use the index that has only the open orders.
 
@@ -245,9 +245,18 @@ A faster option goes through all but the step "Traffic". The server opens the yo
 - **What limited a maximum** stands beside it: the app, if its core was at least 95% busy; else the database, if its two cores were at least 85% busy; else the 10 connections, if all of them were in use in at least 90% of the moments at which we asked the server. Otherwise we don't know. If it wasn't the app, the tool can answer at least that many requests, and maybe more with another database or more connections. The server says how many of its connections are in use, at `GET /pool`. For that, `shop/pool.ts` wraps the `connect` of `pg`'s pool, for all tools alike.
 - **A pause** is a period in which answers take over 30 ms longer than the median of the same request in the same step.
 - **A tool that answers wrongly gets no figures** for that request, nor for the whole traffic. Each server is asked the questions of `pnpm shop:check` before and after its steps, in both shops.
-- **A request fails** if its answer has another status than it should, or doesn't come within 10 seconds. While the load is on, the content isn't compared. If up to 1% of the requests of a step fail, their number stands beside the figures. Above that, the result of this step is that the tool failed. A step in which nothing was sent, because of what happened in an earlier one, is marked as not measured. An error of the measurement itself is marked as such, and says nothing about the tool.
+- **A request fails** if its answer has another status than it should, or doesn't come within 10 seconds. While the load is on, the content isn't compared. If up to 1% of the requests of a step fail, their number stands beside the figures. Above that, the result of this step is that the tool failed. A step in which nothing was sent, because of what happened in an earlier one, is marked as not measured. Before each step, we wait for up to a minute until the server has worked off all requests of the one before, in both shops. If it is still busy then, this step is marked as not measured, too. An error of the measurement itself is marked as such, and says nothing about the tool.
 - **"Sent late"** beside a response time means that the program that sends the requests was over 5 ms late with 5% of them. Its delay is part of the response time then.
 - **The results** are in `.builds/shop-results`, one file for each run. `scripts/shop/results.ts` says what they hold. All response times are kept as counts for ranges of 1%, so that any percentile can be worked out later.
 - **The young shop** is on the same server, below the path `/young`. So the same process answers for both shops, and only the data differ.
 - **The requests and their shares of the traffic** are in `scripts/shop/traffic.ts`, and nowhere else.
 - **`pnpm shop:test-measure`** shows that the numbers are true. It measures a server whose delay, stops and CPU time are known, and a known round trip. Run it when you change how something is measured.
+
+### Its nights
+
+**A machine can measure the shop every night, and the branch `shop-nights` then shows the last night,** with links to the data of all. It is a trial that shows how much the results vary, and not a comparison to cite. `pg` is even held back there, by a proxy through which all tools reach PostgreSQL. Everything is in `scripts/shop/nights`:
+
+- **`set-up.sh`** sets up an Ubuntu machine that measures what is on the branch `performance-site` every night, with the last release of Prisma 8 and its newest unreleased build. A build that can't be installed gets no figures, and the others are measured all the same.
+- **Nothing that is installed or measured in a night runs as root,** because it runs the newest builds of many packages. All of it belongs to a user without sudo and without Docker: installing, the servers, and PostgreSQL in Podman. While it measures, this user has no internet.
+- **`publish.ts`** runs on another machine. It has to be started there every morning. It fetches the new results, writes the page, and pushes both to the branch `shop-nights`. The machine that measures runs many packages by others, so it has no key and can't publish.
+- **An issue with the label `shop-nights`** says when a night is missing, ended early, or has answers that were wrong. It closes by itself.

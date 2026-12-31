@@ -1,11 +1,19 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type Apps, packagesOf, prepareBuilds, readManifest, root } from '../builds.ts';
+import {
+  type Apps,
+  type FailedBuild,
+  output,
+  packagesOf,
+  prepareBuilds,
+  readManifest,
+  root,
+} from '../builds.ts';
 import { startApp } from '../clients.ts';
 import { packagesIn } from '../lockfiles.ts';
 import { run } from '../processes.ts';
 import { pinnedVersion } from '../tools.ts';
-import type { FailedRequests, Way } from './results.ts';
+import { clientNameOf, type FailedRequests, type Way } from './results.ts';
 
 /** `pg`, Prisma 7, or a build of Prisma 8. */
 export interface Tool {
@@ -35,6 +43,8 @@ export interface Client {
   /** Its name and version. */
   readonly runtime: string;
   readonly command: string[];
+  /** Why it can't be started: its build could not be installed. */
+  readonly installError?: string;
 }
 
 const SHOP_APPS: Apps = {
@@ -53,7 +63,9 @@ const RELATION_JOINS_REQUESTS = [
 /**
  * The tasks that are slower alone when Prisma 8's query is prepared. The whole traffic sends these unprepared,
  * because one of them could hide what all others gain, and its result names them. Alone, they go to this path,
- * where the query is prepared. If a run shows the same of another task, it belongs here, too.
+ * where the query is prepared. Full measurements decide which tasks belong here, by the rule in
+ * projects/benchmarks-page/architecture.md, "A prepared query that is slower", because short runs contradict
+ * each other.
  */
 const SLOWER_WHEN_PREPARED = {
   // PostgreSQL then can't use the index of only the open orders (see shop/prisma8/prepared-queries.ts).
@@ -84,9 +96,13 @@ async function generatePrisma7(): Promise<void> {
 
 /**
  * `pg`, Prisma 7 and the named builds of Prisma 8, each on Node and on Bun, and each also with its faster
- * option. Of Prisma 8, only the first build has that.
+ * option. Of Prisma 8, only the first build has that. With `keepGoing`, a build that can't be installed is
+ * among them, too, so that the others can still be measured.
  */
-export async function prepareClients(builds: string[]): Promise<Client[]> {
+export async function prepareClients(
+  builds: string[],
+  { keepGoing = false } = {},
+): Promise<Client[]> {
   const { dependencies } = readManifest(root);
   await generatePrisma7();
   const packages = packagesIn(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8'));
@@ -122,24 +138,41 @@ export async function prepareClients(builds: string[]): Promise<Client[]> {
       requestsAlone: RELATION_JOINS_REQUESTS,
     },
   ];
-  for (const [i, build] of (await prepareBuilds(builds, SHOP_APPS)).entries()) {
-    const tool = {
-      name: 'Prisma 8',
-      version: build.version,
-      build: build.name,
-      commit: build.commit,
-      buildFolder: build.folder,
-      packages: packagesOf(build),
-    };
-    const folder = join(build.folder, 'shop/prisma8');
+  const failed: FailedBuild[] = [];
+  const installed = await prepareBuilds(
+    builds,
+    SHOP_APPS,
+    keepGoing ? (each) => failed.push(each) : undefined,
+  );
+  const prisma8 = [
+    ...installed.map((build) => ({
+      tool: {
+        name: 'Prisma 8',
+        version: build.version,
+        build: build.name,
+        commit: build.commit,
+        buildFolder: build.folder,
+        packages: packagesOf(build),
+      },
+      folder: join(build.folder, 'shop/prisma8'),
+    })),
+    ...failed.map(({ name, version = 'unknown', commit, error }) => ({
+      tool: {
+        ...{ name: 'Prisma 8', version, build: name, ...(commit && { commit }), packages: [] },
+      },
+      ...{ folder: '', installError: error.message },
+    })),
+  ];
+  for (const { folder, ...about } of prisma8) {
     ways.push({
-      tool,
+      ...about,
       way: { role: 'main', code: 'shop/prisma8/calls.ts' },
       app: join(folder, 'app.ts'),
     });
-    if (i > 0) continue;
+    // Not the first that could be installed, or another build would have the option in such a night.
+    if (about.tool.build !== builds[0]) continue;
     ways.push({
-      tool,
+      ...about,
       way: {
         ...{ role: 'faster option', option: 'prepared queries' },
         code: 'shop/prisma8/prepared-queries.ts',
@@ -156,23 +189,27 @@ export async function prepareClients(builds: string[]): Promise<Client[]> {
   return ways.flatMap(({ app, ...about }) =>
     runtimes.map((runtime) => ({
       ...about,
-      name: `${nameOf(about)} on ${runtime.name}`,
+      name: clientNameOf(about.tool, about.way, runtime.name),
       runtime: runtime.name,
       command: [runtime.program, app],
     })),
   );
 }
 
-/** Such as `Prisma 8.0.1 with prepared queries`. */
-const nameOf = ({ tool, way }: Pick<Client, 'tool' | 'way'>) =>
-  `${tool.name.replace(/ \d+$/, '')} ${tool.version}${way.option ? ` with ${way.option}` : ''}`;
+const PREPARED = join(output, 'shop-clients.json');
+
+export const writePreparedClients = (clients: Client[]): void =>
+  writeFileSync(PREPARED, JSON.stringify(clients));
+
+export const readPreparedClients = (): Client[] => JSON.parse(readFileSync(PREPARED, 'utf8'));
 
 /**
  * Runs a command in a control group of its own. Both runtimes adapt their garbage collection to its
  * memory, and Linux counts the CPU time of all that runs in it. The command keeps its process id.
  */
 export const withMemoryLimit = (memoryGb: number): string[] => [
-  ...['systemd-run', '--user', '--scope', '--quiet', '--collect'],
+  // The slice lets nights/run.sh find what an earlier run left behind.
+  ...['systemd-run', '--user', '--scope', '--quiet', '--collect', '--slice', 'shop-servers'],
   ...['--property', `MemoryMax=${memoryGb}G`, '--property', 'MemorySwapMax=0'],
 ];
 

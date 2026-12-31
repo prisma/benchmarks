@@ -7,10 +7,11 @@ import {
   type Measurement,
   type Missing,
   type Run,
+  toolNameOf,
 } from './results.ts';
 
 const toolOf = ({ tool, conditions }: Measurement) =>
-  `${tool.name} (${tool.version}), ${conditions.runtime.split(' ')[0]}`;
+  `${toolNameOf(tool)}, ${conditions.runtime.split(' ')[0]}`;
 
 const isMain = ({ way }: Measurement) => way.role === 'main';
 
@@ -60,6 +61,7 @@ const NO_FIGURES: Record<Missing['reason'], string> = {
   'the test failed': 'the benchmark itself failed',
   'not measured': 'not measured',
   'left out on purpose': 'left out on purpose',
+  'not installed': 'not installed',
 };
 
 /** In Markdown. The first cell of each row names it. */
@@ -82,6 +84,21 @@ function cellOf(
   return `${show(figures, seconds) ?? ''}${failedNote(figures)}${lateNote(figures)}`;
 }
 
+/** The measurement of a row that belongs into a column. */
+function theOnly(
+  row: readonly Measurement[],
+  columnOf: (each: Measurement) => string,
+  column: string,
+): Measurement | undefined {
+  const [found, another] = row.filter((each) => columnOf(each) === column);
+  if (found && another) {
+    throw new Error(
+      `"${rowLabel(found)}" was measured twice with ${column}, for example in two shops, and this table can't show the difference.`,
+    );
+  }
+  return found;
+}
+
 /** A row for each task and load, and a column for the main way of each tool on each runtime. */
 function table(
   title: string,
@@ -99,12 +116,7 @@ function table(
   const rows = Map.groupBy(some, rowLabel);
   const cells = [...rows].map(([name, each]) => [
     name,
-    ...tools.map((tool) =>
-      cellOf(
-        each.find((one) => toolOf(one) === tool),
-        show,
-      ),
-    ),
+    ...tools.map((tool) => cellOf(theOnly(each, toolOf, tool), show)),
   ]);
   return markdownTable(title, tools, cells);
 }
@@ -117,27 +129,22 @@ function optionTable(
   show: (figures: Figures) => string | undefined,
 ): string {
   const some = run.measurements.filter(isIn);
-  const options = Map.groupBy(
-    some.filter((each) => !isMain(each)),
-    (each) => `${toolOf(each)}, ${each.way.option}`,
-  );
-  const columns = [...options].sort(([a], [b]) => a.localeCompare(b));
-  const rows = [...new Set(columns.flatMap(([, each]) => each.map(rowLabel)))].map((row) => [
-    row,
-    ...columns.map(([, each]) => {
-      const faster = each.find((one) => rowLabel(one) === row);
-      if (faster === undefined) return '';
-      const main = some.find(
-        (one) => isMain(one) && rowLabel(one) === row && toolOf(one) === toolOf(faster),
-      );
-      return `${cellOf(main, show)} → ${cellOf(faster, show)}`;
-    }),
-  ]);
-  return markdownTable(
-    title,
-    columns.map(([name]) => name),
-    rows,
-  );
+  const optionOf = (each: Measurement) => `${toolOf(each)}, ${each.way.option}`;
+  const faster = some.filter((each) => !isMain(each));
+  const columns = [...new Set(faster.map(optionOf))].sort();
+  const rows = [...Map.groupBy(faster, rowLabel)].map(([name, each]) => {
+    const mains = some.filter((one) => isMain(one) && rowLabel(one) === name);
+    return [
+      name,
+      ...columns.map((column) => {
+        const option = theOnly(each, optionOf, column);
+        if (option === undefined) return '';
+        const main = theOnly(mains, toolOf, toolOf(option));
+        return `${cellOf(main, show)} → ${cellOf(option, show)}`;
+      }),
+    ];
+  });
+  return markdownTable(title, columns, rows);
 }
 
 /** Which requests go without the option in the whole traffic. */
@@ -146,7 +153,7 @@ const mainWayNotesOf = ({ measurements }: Run): string[] => [
     measurements.flatMap(({ way, tool }) =>
       (way.mainWayFor ?? []).map(
         (name) =>
-          `In the whole traffic, ${tool.name} (${tool.version}) with ${way.option} sends "${name}" as without the option, because the option makes it slower. Alone, it is measured with the option.`,
+          `In the whole traffic, ${toolNameOf(tool)} with ${way.option} sends "${name}" as without the option, because the option makes it slower. Alone, it is measured with the option.`,
       ),
     ),
   ),
