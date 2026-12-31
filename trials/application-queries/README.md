@@ -69,7 +69,7 @@ The share differs widely, from none in two apps to 59%, with a median of 25%. A 
 | of several parents, with or without `take` | 259 | 30, in 11 apps |
 | of one parent or several, with `take` | 100 | 8 |
 
-For one of the three, an index on one of the key's two columns should do. We expect the tables of the other two to be small, but can't see it. Among the 30 are some that can grow, such as the comments of a note. Whether Prisma 8 also gets slower than Prisma 7 for children without `take`, we haven't tested.
+For one of the three, an index on one of the key's two columns should do. We expect the tables of the other two to be small, but can't see it. Among the 30 are some that can grow, such as the comments of a note. A later upgrade showed that the missing index also slows Prisma 8 for children without `take`. Whether Prisma 8 is then slower than Prisma 7, we can't say.
 
 **How we counted:** [foreign_keys.py](foreign_keys.py) reads the schemas and prints the figures of each app, at the commits in [count.py](count.py). A foreign key is a relation field with `fields:`. It has an index if one begins with its columns, in any order: `@@index`, `@@unique`, `@unique`, `@id` or `@@id`, as a B-tree or hash index. Then it replays the SQL migrations of the 18 apps that have some. The children are from the calls of [the earlier count](../app-query-patterns/README.md), whose code we read again: 1,701 of 1,703 could be followed.
 

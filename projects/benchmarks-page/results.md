@@ -33,7 +33,7 @@ The same task needs different code in different tools: SQL with `pg`, sometimes 
 | Role | Where | What it is |
 | --- | --- | --- |
 | **Main way** | all tasks except the export | how users of this tool do the task, as its documentation teaches. Each tool has exactly one. For `pg`, it is good SQL |
-| **Faster option** | some tasks | another way that takes an extra step, such as prepared queries, `relationJoins`, several bulk creates instead of a nested one, or SQL sent through Prisma. It isn't faster in every case: without the right index, `relationJoins` can be slower |
+| **Faster option** | some tasks | another way that takes an extra step, such as prepared queries, `relationJoins`, several bulk creates instead of a nested one, a count of the links instead of the products in a category, or SQL sent through Prisma. It isn't faster in every case: without the right index, `relationJoins` can be slower |
 | **Slow way** | tasks with a slow pattern | the code that makes an app slow, such as a loop with a query for each customer |
 | **One of several** | the export | reading all rows at once, in a loop, with `cursor`, or page by page. None of them is the main way, so each has a name, and tools are compared by the same name |
 
@@ -56,6 +56,8 @@ These are the thirteen slow patterns, and how each is stored:
 | Load a supplier's price list | bulk upsert | the main way of Prisma 7 and 8: an upsert for each | a faster option: one SQL statement, sent through Prisma |
 | Import a customer with 20 orders | nested create | the main way of Prisma 7 and 8 | a faster option: one create and two bulk creates |
 | Sales by day | adding up in the app | a slow way: all orders of these days are read | the main way: grouping in the database, by the SQL query builder in Prisma 8 and raw SQL in Prisma 7 |
+
+**An everyday task can have a faster option without being one of these patterns.** The category page is the first: its main way counts the products of the category, as Prisma's documentation leads to, and its faster option counts the links between products and categories. Both are measured alone, at 10 requests per second and at the maximum. In the whole traffic, only the main way is sent.
 
 **A way may return more than the task needs.** An app wants to show 20 products. The slow way reads all 2,000, and the main way 20. Both do the task, and each is checked against the answer that its own code should give.
 
@@ -118,7 +120,7 @@ A rule may change later, and must then hold for past nights, too. Ratios, median
 ## What a person writes
 
 - **That a record is withdrawn,** with the date and the reason.
-- **Who causes a slow query,** with the date and the SQL that they judged. If a new version sends other SQL, somebody has to judge again.
+- **Who causes a slow query,** also in an everyday task that takes far longer with Prisma than with `pg`, with the date and the SQL that they judged. If a new version sends other SQL, somebody has to judge again.
 - **A description of each task by which developers recognise it in their own app:** what it reads or writes, whether it loads related records, and how many rows come back.
 
 ## A missing figure has a reason
