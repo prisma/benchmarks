@@ -8,9 +8,17 @@ import { answersOf, problemsOf } from './answers.ts';
 import { type Client, inGroupOf, prepareClients, type ShopServer, startShop } from './clients.ts';
 import { MEASURED_SETTINGS, prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
-import { type Measurement, readRun, writeRun } from './results.ts';
-import { measuredNothing, measureSteps, SERVER_MEMORY_GB, withoutWrongAnswers } from './steps.ts';
+import { type Measurement, type Missing, readRun, writeRun } from './results.ts';
+import {
+  measuredNothing,
+  measureSteps,
+  missingAfter,
+  SERVER_MEMORY_GB,
+  ToolFailed,
+  withoutWrongAnswers,
+} from './steps.ts';
 import { tablesOf } from './tables.ts';
+import { isRunning } from './usage.ts';
 
 /** Seconds for each step, and the size of the shop. */
 const PLANS = {
@@ -24,6 +32,9 @@ const PLANS = {
     ...{ customers: 5_000, carts: 100_000 },
   },
 };
+
+/** A question was answered with the wrong status, or not at all. */
+class WrongAnswers extends Error {}
 
 await main(async () => {
   requireNode();
@@ -93,12 +104,18 @@ await main(async () => {
 
   /** A client that starts to answer wrongly may look fast, so the same server is asked before and after. */
   async function measure(client: Client, shop: ShopServer): Promise<Measurement[]> {
-    const problemsNow = async () => problemsOf(expected, await answersWithFreshRows(shop));
+    const problemsNow = async () => {
+      const answers = await answersWithFreshRows(shop).catch((error: Error) => {
+        throw new WrongAnswers(error.message);
+      });
+      return problemsOf(expected, answers);
+    };
     const problems = await problemsNow();
     const measured = await withFreshDatabase((fresh) =>
       measureSteps({ client, shop, fresh, database, generator, loadCore, plan, id }),
     );
-    problems.push(...(await problemsNow()));
+    // A server that has ended can't be asked, and its measurements say so.
+    if (isRunning(shop.pid)) problems.push(...(await problemsNow()));
     for (const problem of problems) console.error(`  ${problem}`);
     return withoutWrongAnswers(measured, problems);
   }
@@ -108,12 +125,17 @@ await main(async () => {
     console.error(`${i + 1} of ${order.length}: ${client.name}`);
     let shop: ShopServer | undefined;
     try {
-      shop = await withFreshDatabase(({ url }) => serve(client, url));
+      shop = await withFreshDatabase(({ url }) => serve(client, url)).catch((error: Error) => {
+        throw new ToolFailed(error.message);
+      });
       measurements.push(...(await measure(client, shop)));
     } catch (error) {
-      const details = error instanceof Error ? error.message : String(error);
-      console.error(`  ${details}`);
-      measurements.push(...measuredNothing(client, plan, details));
+      const missing: Missing =
+        error instanceof WrongAnswers
+          ? { reason: 'wrong answers', details: error.message }
+          : missingAfter(error);
+      console.error(`  ${missing.details}`);
+      measurements.push(...measuredNothing(client, plan, missing));
     } finally {
       shop?.stop();
     }
@@ -121,12 +143,18 @@ await main(async () => {
   }
   console.log(tablesOf(readRun(file)));
   console.error(`The results are in ${file}`);
-  const failed = measurements.filter(({ missing }) =>
-    ['wrong answers', 'failed'].includes(missing?.reason ?? ''),
+  // A tool that fails at some load is a result. One without any figures points to a mistake of ours.
+  const withFigures = new Set(
+    measurements
+      .filter(({ figures }) => figures)
+      .map(({ tool, conditions }) => `${tool.name} ${tool.version} ${conditions.runtime}`),
   );
-  if (failed.length > 0) {
+  const refused = measurements.filter(
+    ({ missing }) => missing?.reason === 'wrong answers' || missing?.reason === 'the test failed',
+  );
+  if (refused.length > 0 || withFigures.size < order.length) {
     throw new Error(
-      `${failed.length} of ${measurements.length} measurements have no figures, because answers were wrong or requests failed. The details are above, and in the results.`,
+      `${refused.length} of ${measurements.length} measurements have no figures, because answers were wrong or the test failed, and ${order.length - withFigures.size} of ${order.length} servers have none at all. The details are above, and in the results.`,
     );
   }
 });

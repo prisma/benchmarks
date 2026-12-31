@@ -38,8 +38,8 @@ type output struct {
 	Due  []int64 `json:"due"`
 	Sent []int64 `json:"sent"`
 	End  []int64 `json:"end"`
-	// These have no times above.
-	Failed       int     `json:"failed"`
+	// The kinds of the requests that failed. They have no times above.
+	Failed       []int   `json:"failed"`
 	FirstFailure string  `json:"firstFailure"`
 	CpuMs        float64 `json:"cpuMs"`
 }
@@ -104,7 +104,7 @@ func main() {
 	var lock sync.Mutex
 	// The memory is there from the start, because copying a list that grows would hold up the requests.
 	const many = 1 << 21
-	out := output{Kind: make([]int, 0, many), Due: make([]int64, 0, many), Sent: make([]int64, 0, many), End: make([]int64, 0, many)}
+	out := output{Failed: []int{}, Kind: make([]int, 0, many), Due: make([]int64, 0, many), Sent: make([]int64, 0, many), End: make([]int64, 0, many)}
 
 	<-ready
 	start := time.Now()
@@ -120,7 +120,7 @@ func main() {
 		lock.Lock()
 		defer lock.Unlock()
 		if err != nil {
-			if out.Failed++; out.Failed == 1 {
+			if out.Failed = append(out.Failed, r.kind); len(out.Failed) == 1 {
 				out.FirstFailure = fmt.Sprintf("%s %s: %v", r.method, r.path, err)
 			}
 			return false

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 /** The folder in which Linux counts what a process, and all that it starts, uses. */
 function groupOf(pid: number): string {
@@ -6,6 +6,8 @@ function groupOf(pid: number): string {
   if (path === undefined) throw new Error('The measurement needs a Linux with cgroups v2.');
   return `/sys/fs/cgroup${path}`;
 }
+
+export const isRunning = (pid: number): boolean => existsSync(`/proc/${pid}`);
 
 /** Returns a function that reads the CPU time in ms of the control group of a process. */
 export function cpuReaderOf(pid: number): () => number {

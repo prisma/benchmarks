@@ -1,6 +1,6 @@
 import { quantile } from '../report.ts';
-import { quantileOf } from './counts.ts';
-import type { Figures, Measurement, Run } from './results.ts';
+import { type Counts, quantileOf, sizeOf } from './counts.ts';
+import { DATABASE_CORES, type Figures, type Measurement, type Run } from './results.ts';
 
 const toolOf = ({ tool, conditions }: Measurement) =>
   `${tool.name} (${tool.version}), ${conditions.runtime.split(' ')[0]}`;
@@ -12,6 +12,27 @@ function loadOf({ load, conditions, step }: Measurement): string {
 }
 
 const digits = (value: number) => (value < 10 ? value.toFixed(2) : value.toFixed(0));
+
+/** The p95 needs enough answers. */
+const medianAndP95Of = (times: Counts) =>
+  digits(quantileOf(times, 0.5)) +
+  (sizeOf(times) >= 200 ? `, ${digits(quantileOf(times, 0.95))}` : '');
+
+/**
+ * What limited the throughput. In this order, because with 32 requests under way some nearly always wait
+ * for a connection, also when the server or the database is what is slow.
+ */
+export function limitOf(machine: Figures['machine']): string {
+  if (machine === undefined) return 'not known';
+  const { serverCores, databaseCores, connections } = machine;
+  if (serverCores >= 0.95) return 'app';
+  if (databaseCores >= 0.9 * DATABASE_CORES) return 'database';
+  if (connections && connections.allInUse >= 0.9 * connections.asked) return 'connections';
+  return 'not known';
+}
+
+const failedOf = ({ failed }: Figures) =>
+  failed ? ` (${((100 * failed.requests) / failed.of).toFixed(2)}% failed)` : '';
 
 /** A row for each task and load, and a column for each tool on each runtime. */
 function table(
@@ -32,7 +53,8 @@ function table(
     name,
     ...tools.map((tool) => {
       const found = each.find((one) => toolOf(one) === tool);
-      if (found?.figures) return show(found.figures, found.seconds) ?? '';
+      if (found?.figures)
+        return `${show(found.figures, found.seconds) ?? ''}${failedOf(found.figures)}`;
       return found?.missing?.reason ?? '';
     }),
   ]);
@@ -48,16 +70,17 @@ export function tablesOf(run: Run): string {
   const { processor, cores, memoryGb, system } = run.machine;
   return [
     `Run ${run.id}, on ${processor} (${cores} cores, ${memoryGb} GB), ${system}`,
-    table('Response time in ms: median, and 95th percentile', run, hasRate, ({ responseTimes }) =>
-      responseTimes?.length
-        ? `${digits(quantileOf(responseTimes, 0.5))}, ${digits(quantileOf(responseTimes, 0.95))}`
-        : undefined,
+    table(
+      'Response time in ms: median, and 95th percentile if there are at least 200 answers',
+      run,
+      hasRate,
+      ({ responseTimes }) => (responseTimes?.length ? medianAndP95Of(responseTimes) : undefined),
     ),
     table(
-      'Maximum throughput: answers per second',
+      'Maximum throughput: answers per second, and what limited it',
       run,
       (each) => isMaximum(each) && (isWhole(each) || isAlone(each)),
-      ({ perSecond }) => perSecond.toFixed(0),
+      ({ perSecond, machine }) => `${perSecond.toFixed(0)}, ${limitOf(machine)}`,
     ),
     table(
       'CPU time of the server in ms for each request',

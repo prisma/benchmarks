@@ -7,6 +7,9 @@ import type { Load } from './traffic.ts';
 /** Counts up when the form changes so that `readRun` can't read older files any more. */
 const FORM = 1;
 
+/** The cores that PostgreSQL has to itself. */
+export const DATABASE_CORES = 2;
+
 /** One run, as it is stored in a file: what holds for all of it, and what was measured. */
 export interface Run {
   readonly form: typeof FORM;
@@ -70,14 +73,30 @@ export interface Measurement {
 }
 
 export interface Missing {
-  readonly reason: 'above 80% of the maximum' | 'wrong answers' | 'failed';
+  /** If the tool failed, that is its result. If the test failed, nobody knows anything about the tool. */
+  readonly reason:
+    | 'above 80% of the maximum'
+    | 'wrong answers'
+    | 'the tool failed'
+    | 'the test failed';
   readonly details: string;
+  readonly failed?: Failed;
+}
+
+export interface Failed {
+  readonly requests: number;
+  /** Of so many that were sent. */
+  readonly of: number;
+  /** What happened to the first of the step. */
+  readonly why: string;
 }
 
 /** Each step has only the figures that it can measure. */
 export interface Figures {
   /** Answers per second. At the maximum, this is the throughput. */
   readonly perSecond: number;
+  /** Requests that failed, if any did. They don't count in the other figures. */
+  readonly failed?: Failed;
   /** The times from when a request was due until its answer was complete. */
   readonly responseTimes?: Counts;
   /** How long after they were due the requests were sent. */
@@ -95,6 +114,17 @@ export interface Figures {
     readonly serverCores: number;
     readonly databaseCores: number;
     readonly senderCores: number;
+    /**
+     * At the maximum: how often the server was asked for the state of its connections, how many were in use
+     * on average, how often all were, and how often a call waited for one. With little traffic, asking
+     * would add too much to what is measured.
+     */
+    readonly connections?: {
+      readonly inUse: number;
+      readonly asked: number;
+      readonly allInUse: number;
+      readonly waiting: number;
+    };
     /** The time of the smallest query, before and after the step. */
     readonly roundTripMs: [before: number, after: number];
   };

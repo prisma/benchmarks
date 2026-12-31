@@ -49,7 +49,7 @@ async function measure(
     const stock = { customers: 1, nextCart: () => 1 };
     const traffic = trafficOf([request], load, seconds, stock, randomOf('known'));
     const sent = await send(generator, [loadCore], server.url, traffic, load, seconds);
-    assert.equal(sent.failed, 0, sent.firstFailure);
+    assert.equal(sent.failed.length, 0, sent.firstFailure);
     const times = countsOf(sent.end.map((end, i) => end - (sent.due[i] ?? 0)));
     const late = countsOf(sent.sent.map((at, i) => at - (sent.due[i] ?? 0)));
     return {

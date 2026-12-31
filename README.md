@@ -205,8 +205,9 @@ One server after the other, in random order, goes through these steps:
 
 - **Requests arrive at random moments and don't wait for slow answers,** as with real users, and an answer's time counts from the moment when its request was due. If a server stands still for 300 ms, a program that waited for it would send nothing meanwhile, and its numbers would hide the stop. Only for the maximum are there always 32 requests under way.
 - **A server has one core and 2 GB of memory,** PostgreSQL has two cores and keeps its files in memory, and what sends the requests has the fourth core. The round trip is 1 ms unless a step says otherwise.
+- **What limited a maximum** stands beside it: the app, if its core was at least 95% busy; else the database, if its two cores were at least 90% busy; else the 10 connections, if all of them were in use in at least 90% of the moments at which we asked the server. Otherwise we don't know.
 - **A pause** is a period in which answers take over 30 ms longer than the median of the same request in the same step.
-- **A tool that answers wrongly gets no figures** for that request, nor for the whole traffic. Each server is asked the questions of `pnpm shop:check` before and after its steps. A step in which a request fails has no figures either.
+- **A tool that answers wrongly gets no figures** for that request, nor for the whole traffic. Each server is asked the questions of `pnpm shop:check` before and after its steps. If up to 1% of the requests of a step fail, their number stands beside the figures. Above that, the result is that the tool failed.
 - **The results** are in `.builds/shop-results`, one file for each run. `scripts/shop/results.ts` says what they hold. All response times are kept as counts for ranges of 1%, so that any percentile can be worked out later.
 - **The requests and their shares of the traffic** are in `scripts/shop/traffic.ts`, and nowhere else. The shares are provisional.
 - **`pnpm shop:test-measure`** shows that the numbers are true. It measures a server whose delay, stops and CPU time are known, and a known round trip. Run it when you change how something is measured.

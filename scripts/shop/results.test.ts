@@ -6,8 +6,8 @@ import { after, test } from 'node:test';
 import type { Client } from './clients.ts';
 import { countsOf } from './counts.ts';
 import { type Run, readRun, writeRun } from './results.ts';
-import { courseOf, measuredNothing, withoutWrongAnswers } from './steps.ts';
-import { tablesOf } from './tables.ts';
+import { courseOf, failedOf, measuredNothing, ToolFailed, withoutWrongAnswers } from './steps.ts';
+import { limitOf, tablesOf } from './tables.ts';
 
 const folder = mkdtempSync(join(tmpdir(), 'results-'));
 after(() => rmSync(folder, { recursive: true }));
@@ -20,10 +20,15 @@ const client: Client = {
 };
 const plan = { customers: 5000, carts: 1, warmUp: 1, maximum: 1, traffic: 1, alone: 1 };
 /** As if every step had been measured. */
-const measurements = measuredNothing(client, plan, '').map(({ missing: _, ...each }) => ({
-  ...each,
-  figures: { perSecond: 1234, responseTimes: countsOf([4000, 4000, 9000]) },
-}));
+const measurements = measuredNothing(client, plan, { reason: 'the test failed', details: '' }).map(
+  ({ missing: _, ...each }) => ({
+    ...each,
+    figures: {
+      perSecond: 1234,
+      responseTimes: countsOf([...Array(150).fill(4000), ...Array(50).fill(9000)]),
+    },
+  }),
+);
 const run: Omit<Run, 'form'> = {
   id: 'one',
   start: '2026-12-31T00:00:00.000Z',
@@ -81,4 +86,26 @@ test('the course of the CPU time counts the answers between two readings', () =>
     { second: 5, cpuMs: 2 },
     { second: 10, cpuMs: 1 },
   ]);
+});
+
+test('the limit is the app, then the database, then the connections, and otherwise not known', () => {
+  const machine = (serverCores: number, databaseCores: number, allInUse: number) => ({
+    ...{ serverCores, databaseCores, senderCores: 0.1, roundTripMs: [1, 1] as [number, number] },
+    connections: { asked: 100, inUse: 10, allInUse, waiting: allInUse },
+  });
+  assert.equal(limitOf(machine(0.96, 1.9, 100)), 'app');
+  assert.equal(limitOf(machine(0.9, 1.9, 100)), 'database');
+  assert.equal(limitOf(machine(0.9, 1.7, 100)), 'connections');
+  assert.equal(limitOf(machine(0.9, 1.7, 50)), 'not known');
+});
+
+test('up to 1% of failed requests are stored beside the figures, and more are a failure of the tool', () => {
+  const sent = { kind: [...Array(990).fill(0), ...Array(99).fill(1)], firstFailure: 'no answer' };
+  assert.equal(failedOf({ ...sent, failed: [] }), undefined);
+  const few = { ...sent, failed: Array(10).fill(0) };
+  assert.deepEqual(failedOf(few), { requests: 10, of: 1099, why: 'no answer' });
+  assert.equal(failedOf(few, 1), undefined);
+  assert.throws(() => failedOf({ ...sent, failed: Array(12).fill(0) }), ToolFailed);
+  // Few of all, and too many of the kind that failed.
+  assert.throws(() => failedOf({ ...sent, failed: [1, 1] }, 1), /2 of 101 requests failed/);
 });

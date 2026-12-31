@@ -33,7 +33,8 @@ export interface Sent extends Samples {
   /** Unix time in ms. */
   readonly start: number;
   readonly sent: number[];
-  readonly failed: number;
+  /** The kind of each request that failed. */
+  readonly failed: number[];
   readonly firstFailure: string;
   readonly cpuMs: number;
 }
