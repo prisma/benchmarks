@@ -13,33 +13,28 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: before, ref: 68860aaa2c257f9483029cf59ba8282d50887e72 }
-          - { name: columns, ref: f034e2c9f2d05e62c12b10f1d9724970d6042b9d }
+          - { name: main, ref: 120ba9c46777484dbce78d0958d60bd62dcd4961 }
+          - { name: repair, ref: 6a8be3f142651bac9b53df47c79bc995a6e79aed }
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
           repository: prisma/orm
           ref: ${{ matrix.ref }}
-          path: wip/orm
           persist-credentials: false
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
         with:
-          package_json_file: package.json
+          run_install: false
       - run: pnpm install --frozen-lockfile
-      - run: pnpm install --frozen-lockfile
-        working-directory: wip/orm
-      - run: pnpm keep ${{ matrix.name }} ./wip/orm
+      - run: pnpm turbo run build --filter='./packages/**'
+      - run: |
+          mkdir out
+          for p in orm-postgres orm-framework orm-family-sql orm-target-postgres orm-toolchain orm-extension-supabase; do (cd packages/9-public/@prisma/$p && pnpm pack --pack-destination "$GITHUB_WORKSPACE/out"); done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: build-${{ matrix.name }}
-          path: .builds/kept/${{ matrix.name }}
-          include-hidden-files: true
+          name: tgz-${{ matrix.name }}
+          path: out
           if-no-files-found: error
   measure:
     needs: build
@@ -49,23 +44,31 @@ jobs:
       matrix:
         n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+    env:
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 266b21b146428d5ed84e1c3b4a0595d2bcf239af
           persist-credentials: false
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-      - run: pnpm install --frozen-lockfile
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: build-*
-          path: .builds/kept
-      - run: cd .builds/kept && for d in build-*; do mv "$d" "${d#build-}"; done; ls
-      - run: pnpm compare before columns
+          pattern: tgz-*
+          path: probe
+      - run: grep -m1 'model name' /proc/cpuinfo; node -v; bash probe/run.sh bench.mjs 4 'plain wrapped' main 8.0.1 repair
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: run-${{ matrix.n }}
-          path: .builds/results/*.json
-          include-hidden-files: true
+          path: probe/results.txt
           if-no-files-found: error
