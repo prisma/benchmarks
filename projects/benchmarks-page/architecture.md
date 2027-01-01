@@ -475,11 +475,11 @@ A separate pass without timing records what PostgreSQL received for each task, e
 
 **How we find the longest chain:** in this pass, a small program of ours stands between the server and PostgreSQL, and holds each answer back for 10 ms. A statement that needs an earlier answer can only be sent after that one has arrived. One that doesn't is sent before. So a chain can't be found too short. It could be too long if the app stood still for 10 ms between two independent statements. So each request is counted twice, and the shorter chain is taken. With 20 ms instead of 10, all chains were the same. In every run, PostgreSQL counts the statements, too, and if the two numbers differ, there is no figure.
 
-**What is counted:** each kind of request for which the number of statements can differ. For the checkout, that is a cart with 1, 2, 3, 4 and 5 items. For "add to cart", it is a product that is not yet in the cart and one that is, because Prisma 8 then sends one statement more. "My orders" is counted only for a customer with about the average number of orders. One customer in ten has none, and for them Prisma 7 sends fewer statements. So its distance comes out a little too long.
+**What is counted:** every task. If the number of statements depends on the size of the task, which is what its definition leaves open, each size is counted by itself. For the checkout, that is a cart with 1, 2, 3, 4 and 5 items. For "add to cart", it is a product that is not yet in the cart and one that is, because Prisma 8 then sends one statement more. "My orders" is counted only for a customer with about the average number of orders. One customer in ten has none, and for them Prisma 7 sends fewer statements. So for Prisma 7, the distance of this task comes out a little too long.
 
 **What a reader may rely on:**
 
-- **The SQL, the number of statements, the longest chain and the rows returned** are the same in every run, unless the code, the data or a version changes. They don't depend on the machine.
+- **The SQL, the number of statements, the longest chain and the rows returned** follow from the code, the data and the versions, and not from how fast a machine is. They were the same each time that we counted, on one machine. Only the chain can come out too long, if the app stands still at the wrong moment in both counts.
 - **The rows looked at** hold only for these data and for the plan that PostgreSQL chose. It chooses by statistics from a random sample, so it can take another plan in another run. Rows that a filter removes count, too, and what a foreign key checks inside PostgreSQL doesn't. Each request is sent 12 times before it is counted, because PostgreSQL may change the plan of a prepared statement from the sixth time on.
 - **The division of the time,** described next, is rough if it comes from a short run with about 15 answers for each request.
 
@@ -487,7 +487,7 @@ A separate pass without timing records what PostgreSQL received for each task, e
 
 | Part | How it is worked out |
 |---|---|
-| Distance | the longest chain, times the round trip that we measured before and after the step (the mean of both). If a request has several kinds, the mean of their chains, each counted by its share of these requests |
+| Distance | the longest chain, times the round trip that we measured before and after the step (the mean of both). If a task is counted in several sizes, the mean of their chains, each counted by its share of these requests |
 | Database | the time that PostgreSQL reports for planning and running the statements |
 | App | the CPU time of the server's process |
 | Rest | what these three don't explain |
