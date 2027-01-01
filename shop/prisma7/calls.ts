@@ -1,18 +1,7 @@
-import { PrismaPg } from '@prisma/adapter-pg';
-import {
-  CATEGORY_PAGE_SIZE,
-  type Calls,
-  CheckoutRefused,
-  databaseUrl,
-  newOrderOf,
-} from '../server.ts';
-import { PrismaClient } from './client/client.ts';
+import { CATEGORY_PAGE_SIZE, type Calls, CheckoutRefused, newOrderOf } from '../server.ts';
+import type { PrismaClient } from './client/client.ts';
 
-const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: databaseUrl, max: 10 }),
-});
-
-export const calls: Calls = {
+export const callsOf = (prisma: PrismaClient): Calls => ({
   product: (id) =>
     prisma.product.findUnique({
       where: { id },
@@ -172,4 +161,4 @@ export const calls: Calls = {
 
   orderWithTrackingNumber: (trackingNumber) =>
     prisma.order.findFirst({ where: { trackingNumber } }),
-};
+});

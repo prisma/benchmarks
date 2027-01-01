@@ -75,8 +75,8 @@ export const POSTGRES_SETTINGS = {
   'pg_stat_statements.track_planning': 'on',
 };
 
-export interface MeasuredDatabase {
-  readonly withFreshDatabase: WithFreshDatabase;
+export interface MeasuredDatabase<Name extends string = Size['name']> {
+  readonly shops: Record<Name, WithFreshDatabase>;
   readonly network: Network;
   readonly pid: number;
   /** Such as `PostgreSQL 18.7`. */
@@ -84,25 +84,28 @@ export interface MeasuredDatabase {
 }
 
 /** Like `prepareDatabase`, but for measuring: in a container that `startMeasuredPostgres` started, and on a network that can be delayed. */
-export async function prepareMeasuredDatabase(
-  size: Size,
+export async function prepareMeasuredDatabase<Name extends string>(
+  sizes: Record<Name, Size>,
   postgres: MeasuredPostgres,
-): Promise<MeasuredDatabase> {
+): Promise<MeasuredDatabase<Name>> {
+  const { url, pid } = postgres;
   const network = networkOf(postgres);
-  const withFreshDatabase = await fill(postgres.url, size);
-  const version = await withFreshDatabase(async ({ database }) => {
-    const { rows } = await database.query('show server_version');
-    return `PostgreSQL ${rows[0].server_version.split(' ')[0]}`;
-  });
-  return { withFreshDatabase, network, pid: postgres.pid, version };
+  const { rows } = await (await connectWhenReady(url)).query('show server_version');
+  const version = `PostgreSQL ${rows[0].server_version.split(' ')[0]}`;
+  const shops: Record<string, WithFreshDatabase> = {};
+  for (const [name, size] of Object.entries<Size>(sizes)) {
+    shops[name] = await fill(url, size, name);
+  }
+  return { shops, network, pid, version };
 }
 
-async function fill(url: string, size: Size): Promise<WithFreshDatabase> {
+/** `name` tells the shops in one PostgreSQL apart. */
+async function fill(url: string, size: Size, name = 'shop'): Promise<WithFreshDatabase> {
   const admin = await connectWhenReady(url);
-  const urlOf = (name: string) => Object.assign(new URL(url), { pathname: name }).href;
+  const urlOf = (database: string) => Object.assign(new URL(url), { pathname: database }).href;
 
-  await admin.query('create database seeded');
-  const seeded = await connect(urlOf('seeded'));
+  await admin.query(`create database seeded_${name}`);
+  const seeded = await connect(urlOf(`seeded_${name}`));
   await seeded.query(sql('schema.sql'));
   const settings = {
     ...{ customers: size.customers, orders_each: size.ordersPerCustomer, products: size.products },
@@ -110,8 +113,8 @@ async function fill(url: string, size: Size): Promise<WithFreshDatabase> {
     large_category: size.largeCategory,
     ...{ carts: size.cartsToCheckOut, open_carts: size.openCarts, open_orders: size.openOrders },
   };
-  for (const [name, value] of Object.entries(settings)) {
-    await seeded.query(`set shop.${name} = ${value}`);
+  for (const [setting, value] of Object.entries(settings)) {
+    await seeded.query(`set shop.${setting} = ${value}`);
   }
   const seed = { text: sql('seed.sql'), query_timeout: SEED_TIMEOUT_MS };
   await seeded.query(seed);
@@ -119,11 +122,11 @@ async function fill(url: string, size: Size): Promise<WithFreshDatabase> {
   await seeded.end();
 
   return async (use) => {
-    await admin.query('drop database if exists shop with (force)');
-    await admin.query('create database shop template seeded');
-    const database = await connect(urlOf('shop'));
+    await admin.query(`drop database if exists ${name} with (force)`);
+    await admin.query(`create database ${name} template seeded_${name}`);
+    const database = await connect(urlOf(name));
     try {
-      return await use({ url: urlOf('shop'), database, size });
+      return await use({ url: urlOf(name), database, size });
     } finally {
       await database.end();
     }

@@ -43,7 +43,10 @@ export async function statementCountsOf(
   };
   const stock = { size, nextCart: () => 1, useOpenOrder() {} };
   for (const { name, next } of REQUESTS) {
-    const cases = several[name] ?? { '': next(stock, randomOf(name)) };
+    const planned = next(stock, randomOf(name));
+    const cases = several[name] ?? {
+      '': { ...planned, path: shop.pathsAlone?.[name] ?? planned.path },
+    };
     for (const [which, each] of Object.entries(cases)) {
       counts[which ? `${name}, ${which}` : name] = await countStatements(database, shop, each);
     }

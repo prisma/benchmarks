@@ -9,9 +9,11 @@ pg.Pool.prototype.connect = function (this: pg.Pool, ...args: unknown[]) {
   return connect.apply(this, args);
 } as typeof pg.Pool.prototype.connect;
 
-/** How many connections are in use now, and how many calls wait for one. */
-export function poolState(): { inUse: number; waiting: number } | null {
-  const [pool, another] = pools;
+/** How many connections to a database are in use now, and how many calls wait for one. */
+export function poolState(databaseUrl: string): { inUse: number; waiting: number } | null {
+  const [pool, another] = [...pools].filter(
+    ({ options }) => options.connectionString === databaseUrl,
+  );
   if (pool === undefined || another !== undefined) return null;
   return { inUse: pool.totalCount - pool.idleCount, waiting: pool.waitingCount };
 }

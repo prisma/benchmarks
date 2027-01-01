@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import type { Problem } from './answers.ts';
 import { type Client, ToolFailed } from './clients.ts';
 import { countsOf } from './counts.ts';
-import { YOUNG } from './database.ts';
+import { GROWN, YOUNG } from './database.ts';
 import { type Run, readRun, writeRun } from './results.ts';
 import {
   cpuOverTimeOf,
@@ -14,6 +14,7 @@ import {
   missingAfter,
   missingForKind,
   requireFewFailed,
+  stepsOf,
   waitUntilIdle,
   withoutWrongFigures,
 } from './steps.ts';
@@ -25,25 +26,35 @@ after(() => rmSync(folder, { recursive: true }));
 
 const client: Client = {
   name: 'pg 1.0.0 on Node 1',
-  tool: { name: 'pg', version: '1.0.0', code: 'calls.ts', packages: ['pg@1.0.0'] },
+  tool: { name: 'pg', version: '1.0.0', packages: ['pg@1.0.0'] },
+  way: { role: 'main', code: 'calls.ts' },
   runtime: 'Node 1',
   command: [],
 };
+const stock = { openCarts: 10_000, cartsToCheckOut: 1, openOrders: 1 };
 const plan = {
-  size: { ...YOUNG, openCarts: YOUNG.customers, cartsToCheckOut: 1, openOrders: 1 },
-  ...{ warmUpSeconds: 1, maximumSeconds: 1, trafficSeconds: 1, aloneSeconds: 1 },
+  sizes: { young: { ...YOUNG, ...stock }, grown: { ...GROWN, ...stock } },
+  ...{ warmUpSeconds: 1, youngWarmUpSeconds: 1, maximumSeconds: 1, trafficSeconds: 1 },
+  aloneSeconds: 1,
 };
-/** As if every step had been measured. */
-const measurements = measurementsWithoutFigures(client, plan, 'PostgreSQL 1.0', {
-  reason: 'the test failed',
-  details: '',
-}).map(({ missing: _, ...each }) => ({
-  ...each,
-  figures: {
-    perSecond: 1234,
-    responseTimes: countsOf([...Array(150).fill(4000), ...Array(50).fill(9000)]),
-  },
-}));
+/** As if every step had been measured, with a median of `ms`. */
+const measured = (one: Client, ms: number) =>
+  measurementsWithoutFigures(one, plan, 'PostgreSQL 1.0', {
+    reason: 'the test failed',
+    details: '',
+  }).map(({ missing, ...each }) => {
+    if (missing?.reason === 'left out on purpose') return { ...each, missing };
+    const responseTimes = countsOf([...Array(150).fill(ms * 1000), ...Array(50).fill(9000)]);
+    const machine = {
+      ...{
+        busyCores: { server: 0.96, database: 1, loadGenerator: 0.1, onLoadCore: 0.1 },
+        stolenCores: 0,
+      },
+      measuredRoundTripMs: [1, 1] as [number, number],
+    };
+    return { ...each, figures: { perSecond: 1234, cpuMsPerRequest: ms, responseTimes, machine } };
+  });
+const measurements = measured(client, 4);
 const run: Omit<Run, 'format'> = {
   id: 'one',
   start: '2026-12-31T00:00:00.000Z',
@@ -59,7 +70,7 @@ const run: Omit<Run, 'format'> = {
 test('a run is read back as it was written, and its tables follow from the file alone', () => {
   const file = join(folder, 'new/run.json');
   writeRun(file, run);
-  assert.deepEqual(readRun(file), { format: 1, ...run });
+  assert.deepEqual(readRun(file), { format: 2, ...run });
   const row = /^\| checkout, alone, 10 per second \| 4\.0\d, (8\.9|9\.0)\d \|$/m;
   assert.match(tablesOf(readRun(file)), row);
 });
@@ -67,8 +78,8 @@ test('a run is read back as it was written, and its tables follow from the file 
 test('a file of another form is refused, and so is a measurement without figures or a reason', () => {
   const file = join(folder, 'run.json');
   writeRun(file, run);
-  writeFileSync(file, readFileSync(file, 'utf8').replace('"format": 1', '"format": 2'));
-  assert.throws(() => readRun(file), /has format 2/);
+  writeFileSync(file, readFileSync(file, 'utf8').replace('"format": 2', '"format": 1'));
+  assert.throws(() => readRun(file), /has format 1/);
   const [first] = measurements;
   assert(first);
   const { figures: _, ...without } = first;
@@ -79,10 +90,11 @@ test('a file of another form is refused, and so is a measurement without figures
 const problem = (answerName: string, reason: Problem['reason'] = 'wrong answers'): Problem => ({
   ...{ answerName, reason, details: `${answerName}: details` },
 });
+const inGrown = measurements.filter(({ conditions }) => conditions.shop.name === 'grown');
 /** For each task, the reason why it has no figures. */
 const reasonsAfter = (...problems: Problem[]) =>
   Object.fromEntries(
-    withoutWrongFigures(measurements, problems).map(({ task, missing }) => [
+    withoutWrongFigures(inGrown, 'grown', problems).map(({ task, missing }) => [
       task.name,
       missing?.reason,
     ]),
@@ -183,14 +195,111 @@ test('a tool that could not be measured has the conditions of one that was, so t
   for (const { conditions } of measurements) assert.equal(conditions.database, 'PostgreSQL 1.0');
 });
 
+test('a wrong answer of one shop takes no figures from the other', () => {
+  const after = withoutWrongFigures(measurements, 'young', [problem('GET /products/499')]);
+  const wrong = after.filter(({ missing }) => missing);
+  assert.deepEqual(
+    wrong.map(({ task, conditions }) => [task.name, conditions.shop.name]),
+    [['product page', 'young']],
+  );
+});
+
+const faster: Client = {
+  ...client,
+  way: { role: 'faster option', option: 'relationJoins', code: 'calls.ts' },
+  requestsAlone: ['checkout', 'my orders'],
+};
+
+test('a faster option has the maximum of the whole traffic, and its requests alone in both shops', () => {
+  const steps = stepsOf(plan, faster).filter(({ leftOut }) => leftOut === undefined);
+  const alone = steps.filter(({ step }) => step.startsWith('alone'));
+  assert.deepEqual(
+    alone
+      .map(({ step, shopName, requests }) => `${step}, ${shopName}, ${requests[0]?.name}`)
+      .sort(),
+    ['checkout', 'my orders']
+      .flatMap((name) => [
+        `alone, little traffic, grown, ${name}`,
+        `alone, little traffic, young, ${name}`,
+        `alone, maximum, grown, ${name}`,
+      ])
+      .sort(),
+  );
+  assert.deepEqual(
+    steps
+      .filter(({ step }) => !step.startsWith('alone'))
+      .map(({ step, shopName, roundTripMs }) => `${step}, ${shopName}, ${roundTripMs} ms`),
+    [
+      'warm-up, grown, 1 ms',
+      'whole traffic, maximum, grown, 1 ms',
+      'whole traffic, maximum, grown, 5 ms',
+      'warm-up, young, 1 ms',
+    ],
+  );
+});
+
+test('what is left out on purpose has a record that says so, also if the tool fails or answers wrongly', () => {
+  const failed = measurementsWithoutFigures(faster, plan, 'PostgreSQL 1.0', {
+    ...{ reason: 'the tool failed', details: '' },
+  });
+  assert.equal(failed.length, measurements.length);
+  const leftOut = withoutWrongFigures(failed, 'grown', [problem('something else')]).filter(
+    ({ missing }) => missing?.reason === 'left out on purpose',
+  );
+  // The whole traffic at 4 rates, with 8 requests in it, and 8 requests in 3 steps alone.
+  assert.equal(leftOut.length, 4 * 9 + 8 * 3);
+});
+
+const PACKING = 'next order to pack';
+const prepared: Client = {
+  ...client,
+  way: { role: 'faster option', option: 'prepared queries', code: 'calls.ts' },
+  pathsAlone: { [PACKING]: '/packing/prepared' },
+};
+
+test('a request with a path of its own is sent there only alone, and the records of the traffic say so', () => {
+  const size = { ...GROWN, ...stock };
+  const pathsIn = (isAlone: boolean) =>
+    new Set(
+      stepsOf(plan, prepared)
+        .filter(({ step }) => step.startsWith('alone') === isAlone)
+        .flatMap(({ requests }) => requests.filter(({ name }) => name === PACKING))
+        .map(({ next }) => next({ size, nextCart: () => 1, useOpenOrder() {} }, () => 0).path),
+    );
+  assert.deepEqual([...pathsIn(true)], ['/packing/prepared']);
+  assert.deepEqual([...pathsIn(false)], ['/packing']);
+  for (const { step, way } of measured(prepared, 3)) {
+    assert.deepEqual(way.mainWayFor, step.startsWith('alone') ? undefined : [PACKING]);
+  }
+});
+
+test('the tables show a faster option after the main way, with its limit and CPU time, and only there', () => {
+  const file = join(folder, 'options.json');
+  const all = [...measurements, ...measured(faster, 3), ...measured(prepared, 2)];
+  writeRun(file, { ...run, measurements: all });
+  const tables = tablesOf(readRun(file));
+  const has = (row: RegExp) => assert.match(tables, new RegExp(`^\\| ${row.source} \\|$`, 'm'));
+  has(/checkout, alone, 10 per second \| 4\.0\d, (8\.9|9\.0)\d/);
+  has(
+    /checkout, alone, 10 per second, young shop \| 4\.\d\d, \S+ → 1\.99, \S+ \| 4\.\d\d, \S+ → 3\.\d\d, \S+/,
+  );
+  has(
+    /whole traffic, maximum, 5 ms to the database \| 1234, app → 1234, app \| 1234, app → 1234, app/,
+  );
+  has(/whole traffic, maximum, 5 ms to the database \| 4\.00 → 2\.00 \| 4\.00 → 3\.00/);
+  assert.match(tables, /with prepared queries sends "next order to pack" as without the option/);
+});
+
 test('the next step waits until the server has done its old work, but not for ever', async () => {
   const busy = { inUse: 10, waiting: 3 };
   const idle = { inUse: 0, waiting: 0 };
   const states = [busy, busy, idle, busy, idle, idle, idle, idle, idle, busy];
   let asked = 0;
   const ask = async () => ({ status: 200, body: states[asked++] });
-  assert.equal(await waitUntilIdle({ ask }, { everyMs: 0 }), true);
+  assert.equal(await waitUntilIdle([{ ask }], { everyMs: 0 }), true);
   assert.equal(asked, 9);
+  const other = { ask: async () => ({ status: 200, body: idle }) };
   const always = { ask: async () => ({ status: 200, body: busy }) };
-  assert.equal(await waitUntilIdle(always, { seconds: 0.05, everyMs: 5 }), false);
+  assert.equal(await waitUntilIdle([always], { seconds: 0.05, everyMs: 5 }), false);
+  assert.equal(await waitUntilIdle([other, always], { seconds: 0.05, everyMs: 5 }), false);
 });

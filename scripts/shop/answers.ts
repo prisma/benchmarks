@@ -247,25 +247,40 @@ async function answerToAddingWhileEmptied(ask: Ask, { database, size }: FreshDat
   return (await added).body;
 }
 
-/** Takes the oldest open orders, first while a colleague is taking the oldest one, and then many at once. */
-async function answersToPacking(ask: Ask, { database }: FreshDatabase): Promise<Answers> {
-  const pack = async (status = 200) => (await ask([status], 'POST', '/packing', tokenOf(1))).body;
-  await database.query('begin');
-  await database.query(`select from "Order" where status = 'open' order by id limit 1 for update`);
-  const besideColleague = await pack().finally(() => database.query('commit'));
-  const atOnce = await Promise.all(Array.from({ length: PACKED_AT_ONCE }, () => pack()));
+/**
+ * Takes the oldest open orders, first while a colleague is taking the oldest one, and then many at once. Then the
+ * same as this server does it when it is measured alone, which is another way for Prisma 8 with prepared queries.
+ */
+async function answersToPacking(
+  ask: Ask,
+  { database }: FreshDatabase,
+  pathAlone: string,
+): Promise<Answers> {
+  const answers: Answers = {};
+  for (const [name, path] of [
+    ['POST /packing', '/packing'],
+    ['POST /packing as measured alone,', pathAlone],
+  ] as const) {
+    const pack = async () => (await ask([200], 'POST', path, tokenOf(1))).body;
+    await database.query('begin');
+    await database.query(
+      `select from "Order" where status = 'open' order by id limit 1 for update`,
+    );
+    answers[`${name} while a colleague takes the oldest order`] = await pack().finally(() =>
+      database.query('commit'),
+    );
+    const atOnce = await Promise.all(Array.from({ length: PACKED_AT_ONCE }, pack));
+    answers[`${name} many times at once: the orders`] =
+      atOnce.find(isUnexpected) ??
+      atOnce.sort((a, b) => (a as StoredOrder).id - (b as StoredOrder).id);
+  }
   const { rows } = await database.query(
     `select (select json_agg(o order by id) from "Order" o where status = 'packing') packing,
       (select json_object_agg(status, count order by status) from (
         select status, count(*) from "Order" group by status) by_status) counts`,
   );
-  return {
-    'POST /packing while a colleague takes the oldest order': besideColleague,
-    'POST /packing many times at once: the orders':
-      atOnce.find(isUnexpected) ??
-      atOnce.sort((a, b) => (a as StoredOrder).id - (b as StoredOrder).id),
-    "the stored orders with the status 'packing', and how many have each status": rows[0],
-  };
+  answers["the stored orders with the status 'packing', and how many have each status"] = rows[0];
+  return answers;
 }
 
 /** A client's answers to every request, and the rows that it stored. */
@@ -303,7 +318,11 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
     read(401, '/orders', 'unknown'),
     read(401, '/orders', 'expired'),
   ]);
-  Object.assign(answers, await answersToAdding(ask, fresh), await answersToPacking(ask, fresh));
+  Object.assign(
+    answers,
+    await answersToAdding(ask, fresh),
+    await answersToPacking(ask, fresh, shop.pathsAlone?.['next order to pack'] ?? '/packing'),
+  );
 
   const checkOut = (cart: number) => `/checkout/${cart}`;
   const placed = await Promise.all(

@@ -9,8 +9,8 @@ import { clients, measured, missing, night, plan, without } from './example.ts';
 import { isComplete, lastNightProblem, nightProblemsOf, page } from './page.ts';
 import { isShort, quoted, readUntrustedRun } from './untrusted-run.ts';
 
-const [latest, dev] = clients;
-const good = night([...measured(latest), ...measured(dev)]);
+const [latest, dev, prepared] = clients;
+const good = night(clients.flatMap(measured));
 const morning = new Date('2026-01-02T06:00:00Z');
 
 test('a night in which all was measured has no problem, also if a tool failed at some load', () => {
@@ -28,17 +28,28 @@ test('a missing night, one that ended early, and none at all are noticed', () =>
     /No results .* 2026-01-01 at 21:00 UTC/,
   );
   assert.deepEqual(nightProblemsOf(night(measured(latest))), [
-    'it ended early: 1 of 2 servers were measured',
+    'it ended early: 1 of 3 servers were measured',
   ]);
   assert.match(lastNightProblem(undefined, morning) ?? '', /no results of a night/);
 });
 
 test('a build that could not be installed is named, and what it wrote notifies nobody', () => {
   const broken = without(dev, missing('not installed', 'It failed: `@somebody`\nmore'));
-  const run = night([...measured(latest), ...broken]);
+  const run = night([...measured(latest), ...broken, ...measured(prepared)]);
   const expected = "Prisma 8 dev on Node 1 has no figures: `It failed: '@somebody'`";
   assert.deepEqual(nightProblemsOf(run), [expected]);
   assert.match(page([{ file: 'one.json', run }]), /has no figures: `It failed/);
+});
+
+test('a faster option that is missing or failed is not hidden by the main way of its tool', () => {
+  const others = [...measured(latest), ...measured(dev)];
+  assert.deepEqual(nightProblemsOf(night(others)), [
+    'it ended early: 2 of 3 servers were measured',
+  ]);
+  const failed = without(prepared, missing('the tool failed', 'It ended'));
+  assert.deepEqual(nightProblemsOf(night([...others, ...failed])), [
+    'Prisma 8 latest with prepared queries on Node 1 has no figures: `It ended`',
+  ]);
 });
 
 test('the page shows the last night, and links to all', () => {

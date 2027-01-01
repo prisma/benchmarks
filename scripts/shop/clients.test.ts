@@ -6,7 +6,8 @@ const start = (script: string) =>
   startShop(
     {
       name: 'pg on Node',
-      tool: { name: 'pg', version: '1.0.0', code: '', packages: [] },
+      tool: { name: 'pg', version: '1.0.0', packages: [] },
+      way: { role: 'main', code: 'calls.ts' },
       runtime: 'Node 1',
       command: [process.execPath, '-e', script],
     },

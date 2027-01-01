@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util';
 import { commitAt, output, root } from '../builds.ts';
 import { run as runProgram } from '../processes.ts';
 import { allowedCores, main, onCores, requireNode, requireOnlyRun, shuffled } from '../tools.ts';
-import { answersOf, problemsOf, requireNoneUnexpected } from './answers.ts';
+import { answersOf, type Problem, problemsOf, requireNoneUnexpected } from './answers.ts';
 import {
   type Client,
   prepareClients,
@@ -13,11 +13,13 @@ import {
   startShop,
   withMemoryLimit,
   writePreparedClients,
+  youngShopOf,
 } from './clients.ts';
 import { GROWN, ordersIn, POSTGRES_SETTINGS, prepareMeasuredDatabase, YOUNG } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
 import { postgresFromOutside, runInside, startMeasuredPostgres } from './postgres.ts';
 import {
+  clientNameOf,
   FULL_WARM_UP_SECONDS,
   type Measurement,
   type Missing,
@@ -36,21 +38,27 @@ import {
 import { tablesOf } from './tables.ts';
 import { isRunning } from './usage.ts';
 
-/** Seconds for each step, and the size of the shop. */
+// The young shop has only a short warm-up and 10 requests per second, so it needs few carts and open orders.
+const YOUNG_SIZE = { ...YOUNG, openCarts: 50_000, cartsToCheckOut: 10_000, openOrders: 10_000 };
+
+/** Seconds for each step, and the sizes of the shops. */
 const PLANS = {
   full: {
-    ...{
-      warmUpSeconds: FULL_WARM_UP_SECONDS,
-      maximumSeconds: 12,
-      trafficSeconds: 60,
-      aloneSeconds: 30,
-    },
+    ...{ warmUpSeconds: FULL_WARM_UP_SECONDS, youngWarmUpSeconds: 10 },
+    ...{ maximumSeconds: 12, trafficSeconds: 60, aloneSeconds: 30 },
     // `pg` would use up about 52,000 carts and 68,000 open orders in a full run, calculated from a short one.
-    size: { ...GROWN, openCarts: 200_000, cartsToCheckOut: 150_000, openOrders: 150_000 },
+    sizes: {
+      grown: { ...GROWN, openCarts: 200_000, cartsToCheckOut: 150_000, openOrders: 150_000 },
+      young: YOUNG_SIZE,
+    },
   },
   short: {
-    ...{ warmUpSeconds: 10, maximumSeconds: 2, trafficSeconds: 5, aloneSeconds: 3 },
-    size: { ...YOUNG, openCarts: 50_000, cartsToCheckOut: 50_000, openOrders: 25_000 },
+    ...{ warmUpSeconds: 5, youngWarmUpSeconds: 2 },
+    ...{ maximumSeconds: 1, trafficSeconds: 2, aloneSeconds: 1.5 },
+    sizes: {
+      grown: { ...GROWN, openCarts: 50_000, cartsToCheckOut: 25_000, openOrders: 25_000 },
+      young: YOUNG_SIZE,
+    },
   },
 };
 
@@ -109,7 +117,12 @@ await main(async () => {
   if (!values.offline && fromOutside === undefined) {
     writePreparedClients(await prepareClients(positionals.length > 0 ? positionals : ['latest']));
   }
-  const clients = readPreparedClients();
+  const all = readPreparedClients();
+  // A short run measures the faster options only on Node. Their code is the same on Bun, and `shop:check`
+  // compares the answers on both.
+  const clients = values.short
+    ? all.filter(({ way, runtime }) => way.role === 'main' || runtime.startsWith('Node'))
+    : all;
   const [reference] = clients;
   if (reference === undefined) throw new Error('There is nothing to measure.');
   const postgres = fromOutside ?? startMeasuredPostgres([databaseCore, secondDatabaseCore]);
@@ -119,10 +132,10 @@ await main(async () => {
   const [pin, pinArgs] = onCores([loadCore], []);
   await runProgram([pin, '--all-tasks', '--pid', ...pinArgs.slice(1), String(process.pid)], root);
   console.error(
-    `Filling the shop with ${plan.size.customers} customers and ${ordersIn(plan.size)} orders`,
+    `Filling two shops: a grown one with ${ordersIn(plan.sizes.grown)} orders, and a young one with ${ordersIn(plan.sizes.young)}`,
   );
-  const database = await prepareMeasuredDatabase(plan.size, postgres);
-  const { withFreshDatabase, network } = database;
+  const database = await prepareMeasuredDatabase(plan.sizes, postgres);
+  const { shops, network } = database;
   network.setRoundTrip(1);
 
   const start = new Date().toISOString();
@@ -145,41 +158,73 @@ await main(async () => {
     packages: Object.fromEntries(clients.map(({ tool }) => [toolNameOf(tool), tool.packages])),
   };
 
-  const serve = (client: Client, url: string) =>
-    startShop(client, url, { cores: [serverCore], memoryGb: SERVER_MEMORY_GB }).catch(
-      async (error) => {
+  const serve = (client: Client) =>
+    shops
+      .grown((grown) =>
+        shops.young((young) =>
+          startShop(client, grown.url, {
+            limits: { cores: [serverCore], memoryGb: SERVER_MEMORY_GB },
+            youngDatabaseUrl: young.url,
+          }),
+        ),
+      )
+      .catch(async (error) => {
         // If this fails, too, the tool isn't to blame.
         await requireMemoryLimit();
         throw error;
-      },
-    );
-  const answersWithFreshRows = (shop: ShopServer) =>
-    withFreshDatabase((fresh) => answersOf(shop, fresh));
+      });
+  const answersIn = {
+    grown: (shop: ShopServer) => shops.grown((fresh) => answersOf(shop, fresh)),
+    young: (shop: ShopServer) => shops.young((fresh) => answersOf(youngShopOf(shop), fresh)),
+  };
 
-  const model = await withFreshDatabase(({ url }) => serve(reference, url));
-  const expected = requireNoneUnexpected(await answersWithFreshRows(model).finally(model.stop));
+  const model = await serve(reference);
+  const expected = await (async () => ({
+    grown: requireNoneUnexpected(await answersIn.grown(model)),
+    young: requireNoneUnexpected(await answersIn.young(model)),
+  }))().finally(model.stop);
 
   /** A client that starts to answer wrongly may look fast, so the same server is asked before and after. */
   async function measure(client: Client, shop: ShopServer): Promise<Measurement[]> {
-    const problemsNow = async () => problemsOf(expected, await answersWithFreshRows(shop));
-    const problems = await problemsNow();
-    const measured = await withFreshDatabase((fresh) =>
-      measureSteps({ client, shop, fresh, database, generator, loadCore, plan, id }),
-    );
+    const problems: Record<'grown' | 'young', Problem[]> = { grown: [], young: [] };
     // A server that has ended can't be asked, and its measurements say so.
-    if (isRunning(shop.pid)) problems.push(...(await problemsNow()));
-    for (const { details } of problems) console.error(`  ${details}`);
-    return withoutWrongFigures(measured, problems);
+    const ask = async (name: 'grown' | 'young') => {
+      if (isRunning(shop.pid)) {
+        problems[name].push(...problemsOf(expected[name], await answersIn[name](shop)));
+      }
+    };
+    await ask('grown');
+    const measured = await shops.grown((grown) =>
+      measureSteps({
+        ...{ client, shop, grown, database, generator, loadCore, plan, id },
+        async withYoung(use) {
+          await ask('young');
+          return shops.young(use);
+        },
+      }),
+    );
+    await ask('grown');
+    await ask('young');
+    for (const { details } of problems.grown) console.error(`  ${details}`);
+    for (const { details } of problems.young) console.error(`  In the young shop: ${details}`);
+    const withoutGrown = withoutWrongFigures(measured, 'grown', problems.grown);
+    return withoutWrongFigures(withoutGrown, 'young', problems.young);
   }
 
-  const minutes = Math.ceil(stepsOf(plan).reduce((sum, { seconds }) => sum + seconds, 0) / 60);
+  const minutesOf = (client: Client) =>
+    Math.ceil(
+      stepsOf(plan, client).reduce(
+        (sum, { seconds, leftOut }) => sum + (leftOut ? 0 : seconds),
+        0,
+      ) / 60,
+    );
   const measurements: Measurement[] = [];
   for (const [i, client] of order.entries()) {
-    console.error(`${i + 1} of ${order.length}: ${client.name}, about ${minutes} min`);
+    console.error(`${i + 1} of ${order.length}: ${client.name}, about ${minutesOf(client)} min`);
     let shop: ShopServer | undefined;
     try {
       if (client.installError) throw new Error('It is not installed.');
-      shop = await withFreshDatabase(({ url }) => serve(client, url));
+      shop = await serve(client);
       measurements.push(...(await measure(client, shop)));
     } catch (error) {
       const missing: Missing = client.installError
@@ -198,7 +243,7 @@ await main(async () => {
   const withFigures = new Set(
     measurements
       .filter(({ figures }) => figures)
-      .map(({ tool, conditions }) => `${toolNameOf(tool)} ${conditions.runtime}`),
+      .map(({ tool, way, conditions }) => clientNameOf(tool, way, conditions.runtime)),
   );
   const refused = measurements.filter(
     ({ missing }) => missing?.reason === 'wrong answers' || missing?.reason === 'the test failed',
