@@ -50,6 +50,17 @@ const MODEL_IN_ANSWER: Readonly<Record<string, string>> = {
   'order by tracking number': 'Order',
   'check out with a payment': 'Order',
   'import a customer': 'Customer',
+  'read 1 customer': 'Customer',
+  'read 50 customers': 'Customer',
+  'read 5,000 customers': 'Customer',
+  'read 50 customers with their latest 3 orders': 'Customer',
+  'add up the orders of 50 customers': 'Customer',
+  'read the latest order of each of 50 customers': 'Order',
+  'take the next open order': 'Order',
+  'create 1 product': 'Product',
+  'update 1 product': 'Product',
+  'upsert 1 product': 'Product',
+  'delete 1 product': 'Product',
 };
 /**
  * The model of a list, by its name, where no record around it tells the model: in the answers with a list and a
@@ -62,6 +73,7 @@ const WITHOUT_RECORDS: readonly string[] = [
   'add new products',
   'load a price list',
   'sales by day',
+  'create 100 products',
 ];
 
 const JSON_TYPES = [114, 3802];

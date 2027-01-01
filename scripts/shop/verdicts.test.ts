@@ -453,6 +453,22 @@ test('if a server ended in its warm-up, all steps of the night count as worst, a
   assert.equal(stateOf(lastNightsOf(four, dayOf(7), checkouts.of)), 'its server does not run');
 });
 
+test('a single call that failed says so, also if the server of its tool did not run', () => {
+  const isPrisma8 = ({ tool }: Measurement) => tool.name === 'Prisma 8' && tool.build !== 'dev';
+  const night = nightOf(1, [
+    (each) => {
+      if (!isPrisma8(each) || each.step === 'counting queries') return undefined;
+      const { missing, ...rest } = without(each, 'the tool failed');
+      const { failedRequests: _, ...ended } = missing;
+      const isCheckout = each.step === 'alone, little traffic' && each.task.name === 'checkout';
+      const call = { task: { name: 'read 1 customer', version: 1 }, step: 'single calls' } as const;
+      return { ...rest, ...(isCheckout && call), missing: ended };
+    },
+  ]);
+  const find = finder((each) => isPrisma8(each) && each.step === 'single calls');
+  assert.equal(lastNightsOf([night], dayOf(1), find)[0]?.reason, 'the tool failed');
+});
+
 test('for the highest memory, a night counts if the server ended, and not if only requests failed', () => {
   const ended: Change = (each) => {
     const failed = maximumOf('Prisma 8', 'the tool failed')(each);

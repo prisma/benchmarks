@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import { CheckoutRefused, type MoreCalls, PaymentRefused } from '../server.ts';
+import { CheckoutRefused, itemsOfNewOrders, type MoreCalls, PaymentRefused } from '../server.ts';
 import { checkoutWith } from './calls.ts';
 
 const ADD_PRODUCTS = `
@@ -71,14 +71,7 @@ export const moreCallsOf = (pool: pg.Pool): MoreCalls => ({
         [customer.email, customer.name, customer.city, customer.country],
       );
       const { rows } = await client.query(ADD_ORDERS, [stored.id, JSON.stringify(orders)]);
-      // PostgreSQL doesn't promise to return the orders in the order given. So each is found by a value that only one
-      // order of this customer has: here, its time. An import often has a number for that.
-      const items = rows.flatMap(({ id, placedAt }) =>
-        (orders.find((order) => order.placedAt.getTime() === placedAt.getTime())?.items ?? []).map(
-          (item) => ({ orderId: id, ...item }),
-        ),
-      );
-      await client.query(ADD_ITEMS, [JSON.stringify(items)]);
+      await client.query(ADD_ITEMS, [JSON.stringify(itemsOfNewOrders(rows, orders))]);
       await client.query('commit');
       return stored;
     } catch (error) {

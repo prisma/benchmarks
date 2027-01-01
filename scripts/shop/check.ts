@@ -16,6 +16,7 @@ import { schemaDifferencesOf } from './descriptions.ts';
 import { caseNameOf, countQueries, prepareToCount } from './queries.ts';
 import { startQueryLog } from './query-log.ts';
 import { plainTextOf } from './results.ts';
+import { singleAnswersOf, startCaller } from './single-calls.ts';
 import { clientTable, numberAndChain } from './tables.ts';
 
 await main(async () => {
@@ -37,6 +38,7 @@ await main(async () => {
 
   let expected: Answers | undefined;
   let expectedOfSlow: Answers | undefined;
+  let expectedOfCalls: Answers | undefined;
   const columns: Parameters<typeof clientTable>[1][number][] = [];
   let failed = 0;
   const problemsInOtherWays = (client: Client) =>
@@ -69,6 +71,16 @@ await main(async () => {
     const right = expectedOfSlow;
     const found = await ask((shop, fresh) => slowProblemsOf(shop, fresh, right));
     return found.map(({ details }) => details);
+  };
+  /** The calls without a web server. */
+  const problemsInSingleCalls = async (client: Client) => {
+    if (client.singleCalls === undefined) return [];
+    const answers = await withFreshDatabase(async (fresh) => {
+      const caller = startCaller(client, fresh.url, fresh.size);
+      return singleAnswersOf(caller, fresh).finally(caller.stop);
+    });
+    expectedOfCalls ??= requireNoneUnexpected(answers);
+    return problemsOf(expectedOfCalls, answers).map(({ details }) => details);
   };
   for (const client of clients) {
     let failure: Error | undefined;
@@ -119,6 +131,7 @@ await main(async () => {
         ...found,
         ...(await problemsInSlowQueries(client)),
         ...(await problemsInOtherWays(client)),
+        ...(await problemsInSingleCalls(client)),
       ])
       .catch((error: Error) => {
         failure = error;

@@ -1,5 +1,11 @@
 import { and, or } from '@prisma/orm-postgres/orm-client';
-import { CATEGORY_PAGE_SIZE, type Calls, CheckoutRefused, newOrderOf } from '../server.ts';
+import {
+  CATEGORY_PAGE_SIZE,
+  type Calls,
+  CheckoutRefused,
+  itemsOfNewOrders,
+  newOrderOf,
+} from '../server.ts';
 import type { openDatabase } from './calls.ts';
 
 /** Faster ways to do some of the tasks in calls.ts and more-calls.ts. */
@@ -136,18 +142,10 @@ export function otherWaysOf(db: ReturnType<typeof openDatabase>) {
         db.transaction(async (tx) => {
           const { Customer, Order, OrderItem } = tx.orm.public;
           const stored = await Customer.create(customer);
-          // Nothing promises that the orders come back in the order given. So each is found by a value that only one
-          // order of this customer has: here, its time. An import often has a number for that.
           const created = await Order.select('id', 'placedAt').createAll(
             orders.map(({ items: _, ...order }) => ({ ...order, customerId: stored.id })),
           );
-          await OrderItem.createAndCount(
-            created.flatMap(({ id, placedAt }) =>
-              (
-                orders.find((order) => order.placedAt.getTime() === placedAt.getTime())?.items ?? []
-              ).map((item) => ({ ...item, orderId: id })),
-            ),
-          );
+          await OrderItem.createAndCount(itemsOfNewOrders(created, orders));
           return stored;
         }),
     },

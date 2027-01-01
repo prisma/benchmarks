@@ -39,10 +39,13 @@ export function callsOf(db: ReturnType<typeof openDatabase>): Calls {
       if (product === null) return null;
       // `upsert()` can't add to the quantity that a line has. A checkout may delete the line between
       // these two calls, so they are repeated until one of them has counted the product.
+      // Without `conflictOn`, a line that breaks another unique constraint would be skipped, too, and never be
+      // found by the update, so this would go on for ever. With it, such a line throws.
       let counted = 0;
       while (counted === 0) {
         counted = await CartItem.createAndCount([{ cartId, productId, quantity: 1 }], {
           onConflict: 'skip',
+          conflictOn: ['cartId', 'productId'],
         });
         if (counted === 0) {
           counted = await CartItem.where({ cartId, productId }).updateAndCount((i, { fns }) => ({

@@ -1,5 +1,7 @@
+import { dirname } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import type pg from 'pg';
+import type { KindName } from '../../shop/caller.ts';
 import { shuffled } from '../tools.ts';
 import type { Problem } from './answers.ts';
 import { indexesOf, type SlowCase, slowCasesOf } from './cases.ts';
@@ -24,6 +26,7 @@ import {
   type Missing,
   type Observed,
   plainTextOf,
+  SINGLE_CALLS,
   type Step,
   type Supplies,
   type SuppliesUsed,
@@ -44,7 +47,7 @@ import { coreBusyMs, cpuReaderOf, highestMemoryOf, isRunning, stolenMs } from '.
 
 export const SERVER_MEMORY_GB = 2;
 /** The default of all three tools. */
-const CONNECTIONS = 10;
+export const CONNECTIONS = 10;
 /** Enough that the server always has a request waiting. */
 const AS_MANY_AS_POSSIBLE = { atOnce: 32 };
 const HIGHEST_SHARE_OF_MAXIMUM = 0.8;
@@ -150,6 +153,9 @@ export interface Plan {
   readonly manyCaseAnswers: number;
   /** For the payments beside product pages. */
   readonly paymentSeconds: number;
+  /** For the calls without a web server: all kinds together, and then each by itself, in each of its two ways. */
+  readonly singleWarmUpSeconds: number;
+  readonly singleSeconds: number;
 }
 
 export interface PlannedStep {
@@ -222,6 +228,52 @@ export const slowStepsOf = (plan: Plan, client: Client): PlannedStep[] => {
     },
   );
 };
+
+/** Where each tool has the call. Those that the shop makes, too, are in its own files. */
+export const FILES_OF_SINGLE_CALLS: Record<KindName, string> = {
+  'read 1 customer': 'single-calls.ts',
+  'read 50 customers': 'single-calls.ts',
+  'read 5,000 customers': 'single-calls.ts',
+  'read 50 customers with their latest 3 orders': 'calls.ts',
+  'create 1 product': 'single-calls.ts',
+  'update 1 product': 'single-calls.ts',
+  'upsert 1 product': 'single-calls.ts',
+  'delete 1 product': 'single-calls.ts',
+  'create 100 products': 'more-calls.ts',
+  'add up the orders of 50 customers': 'calls.ts',
+  'read the latest order of each of 50 customers': 'single-calls.ts',
+  'take the next open order': 'calls.ts',
+};
+
+/** One at a time tells what a call costs, and as many as there are connections, what changes on a busy server. */
+const CALLS_AT_ONCE = [1, CONNECTIONS];
+
+/** Each kind of call by itself, in a random order. They have a process of their own (see single-calls.ts). */
+export const singleStepsOf = (
+  plan: Plan,
+  { way, singleCalls }: Client,
+  callsAtOnce: readonly number[] = CALLS_AT_ONCE,
+): (PlannedStep & { readonly load: { readonly atOnce: number } })[] =>
+  singleCalls === undefined
+    ? []
+    : shuffled(SINGLE_CALLS.flatMap((name) => callsAtOnce.map((atOnce) => ({ name, atOnce })))).map(
+        ({ name, atOnce }) => ({
+          ...{ step: 'single calls', shopName: 'grown', load: { atOnce } },
+          ...{ seconds: plan.singleSeconds, roundTripMs: 0 },
+          requests: [
+            {
+              ...{ name, version: 1, share: 0, answerNames: /^$/ },
+              next() {
+                throw new Error(`"${name}" is no request to a server.`);
+              },
+            },
+          ],
+          way: {
+            role: 'main',
+            code: `${dirname(way.code)}/${FILES_OF_SINGLE_CALLS[name]}`,
+          },
+        }),
+      );
 
 export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
   const { way, requestsAlone, requestsWithOptionOnlyAlone = [], otherWays = {} } = client;
@@ -313,7 +365,8 @@ const leftOutBecause = (why: string): Missing => ({
 });
 
 const measuresOneRequest = (step: Step) =>
-  step.startsWith('alone') || step === 'slow queries' || step === 'counting queries';
+  step.startsWith('alone') ||
+  ['slow queries', 'single calls', 'counting queries'].some((one) => one === step);
 
 type Description = Omit<Measurement, 'start' | 'figures' | 'missing'>;
 
@@ -863,7 +916,11 @@ export const measurementsWithoutFigures = (
   plan: Plan,
   database: string,
   missing: Missing,
-  steps: readonly PlannedStep[] = [...stepsOf(plan, client), ...slowStepsOf(plan, client)],
+  steps: readonly PlannedStep[] = [
+    ...stepsOf(plan, client),
+    ...slowStepsOf(plan, client),
+    ...singleStepsOf(plan, client),
+  ],
 ): Measurement[] =>
   steps
     .filter(({ onlyPrepares }) => !onlyPrepares)

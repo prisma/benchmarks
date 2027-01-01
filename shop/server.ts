@@ -95,6 +95,22 @@ export type Pay = (totalCents: number) => Promise<boolean>;
 
 export class PaymentRefused extends Error {}
 
+/**
+ * The items of each new order, with its id. Nothing promises that new orders come back in the order given. So each is
+ * found by a value that only one order of this customer has: here, its time. An import often has a number for that.
+ */
+export function itemsOfNewOrders(
+  created: readonly { id: number; placedAt: Date }[],
+  orders: NewCustomer['orders'],
+) {
+  return created.flatMap(({ id, placedAt }) => {
+    const order = orders.find((each) => each.placedAt.getTime() === placedAt.getTime());
+    if (order === undefined)
+      throw new Error(`The new order ${id} has the time of none that was given`);
+    return order.items.map((item) => ({ ...item, orderId: id }));
+  });
+}
+
 interface Session {
   customerId: number;
   cartId: number;
@@ -134,7 +150,7 @@ const payWith =
 const numbersUpTo = (count: number) => Array.from({ length: count }, (_, i) => i + 1);
 const skuOf = (product: number) => `SKU-${String(product).padStart(8, '0')}`;
 
-const productsOf = (batch: number, count: number): NewProduct[] =>
+export const productsOf = (batch: number, count: number): NewProduct[] =>
   numbersUpTo(count).map((n) => ({
     ...{ sku: `NEW-${batch}-${n}`, name: `New product ${n} of batch ${batch}` },
     description: `What a customer reads about this product. `.repeat(12),
@@ -148,7 +164,7 @@ const PRODUCTS_IN_EACH_SHOP = 1000;
  * Every second line is a product that the shop has: with 100 lines, batch n has the 50 products from 50n + 1 on, and
  * begins again at 1 after the last one.
  */
-const priceListOf = (batch: number, count: number): PriceLine[] =>
+export const priceListOf = (batch: number, count: number): PriceLine[] =>
   numbersUpTo(count).map((n) => ({
     sku:
       n % 2 === 0

@@ -36,7 +36,7 @@ const CUSTOMER_ADDING_WHILE_EMPTIED = 7;
 const PACKED_AT_ONCE = 20;
 
 /** Stands where the answer would, so that one bad answer doesn't hide the others. */
-interface Unexpected {
+export interface Unexpected {
   readonly unexpected: true;
   readonly reason: Problem['reason'];
   readonly details: string;
