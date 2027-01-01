@@ -128,8 +128,16 @@ export interface Run {
   readonly packages: Record<string, string[]>;
   /** Each SQL text that the tools sent while their queries were counted, by the id that the figures name. */
   readonly sqlTexts?: Readonly<Record<string, ForeignText>>;
+  /**
+   * By the name of the server, as in `clientOrder`. A server that ended early has used up less than usual. Older files
+   * don't say it, nor does any for a server that didn't start. The counting of queries and the slow queries have copies
+   * of the shops of their own, and don't count here.
+   */
+  readonly suppliesUsed?: SuppliesUsed;
   readonly measurements: Measurement[];
 }
+
+export type SuppliesUsed = Readonly<Record<string, Partial<Record<'young' | 'grown', Supplies>>>>;
 
 /** Two builds may have the same version, or none that is known, so the name says which build it was. */
 export const toolNameOf = ({ name, version, build }: Measurement['tool']): string =>
@@ -208,6 +216,12 @@ export interface Measurement {
   readonly missing?: Missing;
 }
 
+/** Of a slow query, in any step. */
+export const isSlowCase = ({ step, conditions: { taskSize } }: Measurement): boolean =>
+  step === 'slow queries' ||
+  step === 'payments beside product pages' ||
+  (taskSize !== undefined && taskSize.share === undefined);
+
 export const REASONS = [
   ...(['above 80% of the maximum', 'wrong answers'] as const),
   /** A result of the tool in this step. */
@@ -226,6 +240,37 @@ export interface Missing {
   readonly reason: (typeof REASONS)[number];
   readonly details: ForeignText;
   readonly failedRequests?: FailedRequests;
+  readonly observed?: Observed;
+}
+
+/**
+ * What was seen in a step in which over 1% of the requests failed. It helps to find the cause, and is never a result of
+ * the tool: only the answers that came have a time, so a tool would look faster the more of its requests fail. The busy
+ * and stolen cores are averages over the whole step here, and in `Figures` from the first request to the last answer.
+ * Without `machine`, its state could not be read. Older files don't have any of this.
+ */
+export type Observed = Pick<Figures, 'responseTimes' | 'sendDelays' | 'pauses' | 'machine'>;
+
+/** What a server used up in its copy of one shop, and how many there were. When none is left, the test itself fails. */
+export interface Supplies {
+  readonly carts: Supply;
+  readonly openOrders: Supply;
+}
+interface Supply {
+  /** With those for requests that the load generator had read ahead and never sent. */
+  readonly used: number;
+  readonly of: number;
+}
+
+/**
+ * A measurement whose answers turned out to be wrong, or didn't come, when the server was checked. If its step had failed
+ * before, what was seen there stays, and only wrong answers change the reason, so that they don't go unmentioned.
+ */
+export function withoutFigures(measurement: Measurement, because: Missing): Measurement {
+  const { figures: _, missing, ...about } = measurement;
+  if (missing?.failedRequests === undefined) return { ...about, missing: because };
+  if (because.reason !== 'wrong answers') return measurement;
+  return { ...about, missing: { ...missing, ...because } };
 }
 
 export interface FailedRequests {

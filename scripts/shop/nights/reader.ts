@@ -10,11 +10,14 @@ import {
   INDEXES,
   type Measurement,
   type Missing,
+  type Observed,
   type Queries,
   REASONS,
   ROLES,
   type Run,
   STEPS,
+  type Supplies,
+  type SuppliesUsed,
   TASK_SIZES,
   TASKS,
   TOOLS,
@@ -182,10 +185,8 @@ const queries = object<Queries>({
 });
 
 type Machine = NonNullable<Figures['machine']>;
-const figures = object<Figures>({
-  perSecond: optional(number),
-  queries: optional(queries),
-  failedRequests: optional(failedRequests),
+/** Also for a step in which too many requests failed. */
+const observedFields: Fields<Observed> = {
   responseTimes: optional(counts),
   sendDelays: optional(counts),
   pauses: optional(
@@ -194,17 +195,6 @@ const figures = object<Figures>({
       each: list(object<Pause>({ startMs: number, lengthMs: number, delayedAnswers: count })),
     }),
   ),
-  cpuMsPerRequest: optional(number),
-  cpuOverTime: optional(
-    list(
-      object<NonNullable<Figures['cpuOverTime']>[number]>({
-        second: number,
-        cpuMsPerRequest: number,
-      }),
-    ),
-  ),
-  databaseMsPerRequest: optional(number),
-  highestMemoryMb: optional(number),
   machine: optional(
     object<Machine>({
       busyCores: object<Machine['busyCores']>({
@@ -220,6 +210,23 @@ const figures = object<Figures>({
       measuredRoundTripMs: pair(number),
     }),
   ),
+};
+const figures = object<Figures>({
+  perSecond: optional(number),
+  queries: optional(queries),
+  failedRequests: optional(failedRequests),
+  ...observedFields,
+  cpuMsPerRequest: optional(number),
+  cpuOverTime: optional(
+    list(
+      object<NonNullable<Figures['cpuOverTime']>[number]>({
+        second: number,
+        cpuMsPerRequest: number,
+      }),
+    ),
+  ),
+  databaseMsPerRequest: optional(number),
+  highestMemoryMb: optional(number),
 });
 
 type Conditions = Measurement['conditions'];
@@ -289,9 +296,14 @@ const measurement = object<Measurement>({
       reason: oneOf(REASONS),
       details: foreign(LONGEST_TEXT),
       failedRequests: optional(failedRequests),
+      observed: optional(object<Observed>(observedFields)),
     }),
   ),
 });
+
+const clientName = whole(`${TOOL}( with (${WAYS.join('|')}))? on ${RUNTIME}`);
+const supply = object<Supplies['carts']>({ used: count, of: count });
+const supplies = object<Supplies>({ carts: supply, openOrders: supply });
 
 const run = object<Run>({
   format: oneOf([FORMAT]),
@@ -312,12 +324,18 @@ const run = object<Run>({
     engine: whole(String.raw`(docker|podman) \d{1,4}(\.\d{1,4}){1,3}`),
     network: oneOf(['none', 'pasta', 'slirp4netns', 'bridge', 'default', 'host']),
   }),
-  clientOrder: atLeastOne(whole(`${TOOL}( with (${WAYS.join('|')}))? on ${RUNTIME}`)),
+  clientOrder: atLeastOne(clientName),
   packages: map(
     whole(TOOL),
     list(whole(String.raw`(@[a-z0-9._-]{1,80}/)?[A-Za-z0-9._-]{1,80}@\d[\w.+-]{0,80}`)),
   ),
   sqlTexts: optional(map(whole('[0-9a-f]{12}'), foreign(LONGEST_TEXT))),
+  suppliesUsed: optional(
+    map(
+      clientName,
+      object<SuppliesUsed[string]>({ young: optional(supplies), grown: optional(supplies) }),
+    ),
+  ),
   measurements: atLeastOne(measurement),
 });
 
