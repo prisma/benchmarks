@@ -268,19 +268,17 @@ test('a server that leaks is told from one that does not', async () => {
   const seconds = 40;
   // 80 of 100 requests per second leak, so in the second half, this is about 80 MB.
   const [leaking, usual] = await measureLeaks([50_000, 0], { seconds });
-  const grownIn = (
-    measurement: Measurement | undefined,
-    figure: 'memoryOverTime' | 'memoryInUse',
-  ) => {
-    const over = measurement?.figures?.[figure] ?? [];
-    return (
-      (memoryAtQuarter(over, 4, seconds) ?? Number.NaN) -
-      (memoryAtQuarter(over, 2, seconds) ?? Number.NaN)
+  const grownIn = (measurement: Measurement | undefined) => {
+    const [half, end] = [2, 4].map((quarter) =>
+      memoryAtQuarter(measurement?.figures?.memoryOverTime ?? [], quarter, seconds),
     );
+    return (end ?? Number.NaN) - (half ?? Number.NaN);
   };
-  isBetween(grownIn(leaking?.steady, 'memoryOverTime'), 50, 130, 'MB more in the second half');
-  isBetween(grownIn(leaking?.steady, 'memoryInUse'), 50, 110, 'MB more in use');
-  isBetween(grownIn(usual?.steady, 'memoryOverTime'), -40, 30, 'MB more without the leak');
+  const inUse = leaking?.steady.figures?.memoryInUse ?? [];
+  isBetween(grownIn(leaking?.steady), 50, 130, 'MB more in the second half');
+  // From the first to the last collection, whenever they were.
+  isBetween((inUse.at(-1)?.mb ?? 0) - (inUse[0]?.mb ?? 0), 50, 170, 'MB more in use');
+  isBetween(grownIn(usual?.steady), -40, 30, 'MB more without the leak');
   isBetween(usual?.little.figures?.memoryMb ?? 0, 50, 200, 'MB with little traffic');
 });
 

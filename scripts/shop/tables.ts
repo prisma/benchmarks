@@ -4,6 +4,7 @@ import { DELAY_THRESHOLD_MS } from './pauses.ts';
 import type { RecordCounts } from './records.ts';
 import {
   DATABASE_CORES,
+  EXPORT_WAYS,
   type Figures,
   hasOwnServers,
   isSingleCall,
@@ -622,18 +623,19 @@ export const tablesWithMachineOf = (run: Run): string =>
   `${plainTextOf(run.machine.processor)}, ${plainTextOf(run.machine.system)}\n\n${tablesOf(run)}`;
 
 /**
- * The median of what was seen around the end of a quarter of the step, counted from 1. A single value would depend on
- * when the last garbage collection was.
+ * The median of what was seen in the second half of a quarter of the step, counted from 1. A single value would depend on
+ * when the last garbage collection was. Full collections are rare, so what was in use after them is asked of the `whole`
+ * quarter.
  */
 export function memoryAtQuarter(
   over: readonly MemoryAt[],
   quarter: number,
   seconds: number,
+  { whole = false } = {},
 ): number | undefined {
-  const [from, until] = [quarter - 0.5, quarter].map((each) => (each * seconds) / 4) as [
-    number,
-    number,
-  ];
+  const [from, until] = [quarter - (whole ? 1 : 0.5), quarter].map(
+    (each) => (each * seconds) / 4,
+  ) as [number, number];
   const last = over.filter(({ second }) => second > from && second <= until + 1);
   return last.length > 0
     ? quantile(
@@ -653,8 +655,14 @@ function memoryTablesOf({ measurements }: Run): string[] {
   ) => (some.length === 0 ? [] : [tableOf(title, some, labelOf, figuresOf)]);
   const ofTraffic = all.filter(({ step, task }) => step === 'memory' && task.shares);
   const isSteady = ({ load }: Measurement) => 'perSecond' in load && load.perSecond === 100;
-  const grown = (over: readonly MemoryAt[] | undefined, seconds: number) => {
-    const [half, end] = [2, 4].map((quarter) => memoryAtQuarter(over ?? [], quarter, seconds));
+  const grown = (
+    over: readonly MemoryAt[] | undefined,
+    seconds: number,
+    options?: { readonly whole: boolean },
+  ) => {
+    const [half, end] = [2, 4].map((quarter) =>
+      memoryAtQuarter(over ?? [], quarter, seconds, options),
+    );
     return half === undefined || end === undefined
       ? undefined
       : `${half.toFixed(0)} → ${end.toFixed(0)}`;
@@ -672,7 +680,8 @@ function memoryTablesOf({ measurements }: Run): string[] {
     ),
     ...show(
       'Memory of an export of 100,000 order items, in MB: of the new server before it → the most until its end',
-      all.filter(({ task }) => task.name === 'export'),
+      // They are measured in a random order.
+      EXPORT_WAYS.flatMap((way) => all.filter((each) => each.way.option === way)),
       (each) => requestOptionOf(each) ?? '',
       ({ memoryMb: before, highestMemoryMb: most }) =>
         before === undefined || most === undefined
@@ -692,10 +701,11 @@ function memoryTablesOf({ measurements }: Run): string[] {
       ({ memoryOverTime }, { seconds }) => grown(memoryOverTime, seconds),
     ),
     ...show(
-      'Of that, what was still in use right after full garbage collections, in MB, in the same two moments. Only Node says it',
+      'Of that, what was still in use right after full garbage collections, in MB, in the same two quarters. Only Node says it',
       ofTraffic.filter((each) => isSteady(each) && each.conditions.runtime.startsWith('Node')),
       (each) => `${minutesOf(each)} at 100 per second`,
-      ({ memoryInUse }, { seconds }) => grown(memoryInUse, seconds) ?? 'too few collections',
+      ({ memoryInUse }, { seconds }) =>
+        grown(memoryInUse, seconds, { whole: true }) ?? 'too few collections',
     ),
   ];
 }
