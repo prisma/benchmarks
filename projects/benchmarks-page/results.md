@@ -66,6 +66,8 @@ These are the thirteen slow patterns, and how each is stored:
 | | `pg` | one statement | a slow way, `same steps as Prisma`: each step of Prisma's main way in a statement of its own |
 | Take the next order to pack | Prisma 7 and 8 | a query that locks the order, and an update, in a transaction | a faster option, `one statement`: one update with that query in its condition |
 
+**Three more come with a later part of the work:** add to cart without looking the product up, in Prisma 7 and 8, and in Prisma 7 the customers' orders in raw SQL with the usual histories, and the product page with three reads at once. Each is a faster option ([why these](architecture.md#the-everyday-tasks-compared-with-pg)).
+
 **Whoever shows what `links counted` gains shows the maximum.** The page asks for the list and the total at the same time, so at 10 requests per second its response time [can hardly change](architecture.md#the-total-of-the-category-page), and doesn't show what the database is spared.
 
 **The whole traffic with prepared queries keeps a query plain if preparing makes its task slower alone,** and its way names each task that is therefore sent as in the main way. That holds for Prisma 8 and for `pg` with named statements. So far, there is one, in Prisma 8: the next order to pack. Prepared, it has records only as a task alone, as a faster option that is slower. The plain call stands beside it as the main way. Whoever shows the whole traffic with prepared queries also shows this pair, because it is what preparing this query costs its task.

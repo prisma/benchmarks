@@ -140,7 +140,7 @@ The rule doesn't fit the long-running transaction, because its SQL is fine. What
 - **With only the index on the customer,** the loop still needs much less CPU time: with 1,000 orders each, it took 16 ms, and the call 95, in a trial. But the single answer of the loop took 128 ms there, and that of the call 112. That is so for customers who haven't ordered for a month, like these ([why](architecture.md#the-loop-and-the-one-call-with-long-histories)).
 - **In Prisma 8, the call is always better:** 5 ms with every length of history, if there is an index on customer and order id.
 
-**What to write instead in Prisma 7: only the orders in raw SQL.** With an index on customer and order id, this took 5 ms and 1 ms of CPU time with every length of history, and 17 to 19 ms at a round trip of 5 ms. With only the index on the customer, it took 39 ms and 7 ms of CPU time with 1,000 orders each, at a round trip of 1 ms. That is still much less than the 112 and 95 of the one call. It changes no other call:
+**What to write instead in Prisma 7: only the orders in raw SQL.** With an index on customer and order id, this took 5 ms and 1 ms of CPU time with every length of history, and 17 to 19 ms at a round trip of 5 ms. With only the index on the customer, it took 39 ms and 7 ms of CPU time with 1,000 orders each, at a round trip of 1 ms. That is still much less than the 112 and 95 of the one call. It changes no other call. **It also helps with short histories:** with our shop's 50 orders for each customer and only the index on the customer, the list took 7.3 ms instead of 10.2 in a try on Node, and the server answered almost four times as many at its maximum:
 
 ```ts
 // Prisma 7. Needs @@index([customerId, id]) on Order.
@@ -155,7 +155,7 @@ const list = customers.map((customer) => ({ ...customer, orders: orders.filter((
 **Or switch on the preview feature `relationJoins`,** and keep the one call. With the same index, it took 4 ms and 1 ms of CPU time. But it changes every call that loads related records. In a try, a far page by offset got about ten times slower with it, 22 ms instead of 2.3, for [the same reason as in Prisma 8](#a-later-page-by-its-number-in-prisma-8). For such a list, set `relationLoadStrategy: 'query'` in the call, which brings back the usual way. The nights don't measure later pages with `relationJoins`.
 
 - **What raw SQL costs:** TypeScript doesn't check the names in it, and it needs a change when the table gets another name.
-- **Without the index on customer and order id,** both are still much cheaper for the app, but the database reads and sorts all orders of each customer. With 1,000 orders each, `relationJoins` then needed 122 to 135 ms in the database alone, so it is no faster than the usual call.
+- **Without the index on customer and order id,** both are still much cheaper for the app, but the database reads and sorts all orders of each customer. With 50 orders each, `relationJoins` took 12.4 ms in the first whole night, and the usual call 11.4. With 1,000 orders each, `relationJoins` then needed 122 to 135 ms in the database alone, so it is no faster than the usual call.
 - **The loop with all its queries at once,** with `Promise.all`, took 11 ms, but 4 ms of CPU time, and one such answer takes all 10 connections.
 - **What the figures are:** they are from tries and short runs, and not from a night. The nights will measure the one call, the loop and the orders in raw SQL for 1,000 orders each, all with [the index on customer and order id](architecture.md#cases-and-new-servers). In a short run with five answers each, they took 113, 70 and 7 ms, which agrees with the try. The figures with only the index on the customer are from a trial with 20 answers each, also on a shared machine, and for the loop and the raw SQL, the nights won't measure that index. Those of `relationJoins` are from three short runs. The others are medians of two turns with 25 requests each, and of one turn for raw SQL and `Promise.all`, one at a time, with the web server, on Node, at a round trip of 1 ms and with the index on customer and order id, on a shared machine ([in full](architecture.md#the-loop-and-the-one-call-with-long-histories)).
 
@@ -194,9 +194,28 @@ const orders = await Order.where((o) => o.id.in(rows.map(({ id }) => id)))
 - **What to do:** don't prepare such a query. Prisma's documentation offers preparing for a query that runs [many times with different values](https://www.prisma.io/docs/orm/reference/transactions-and-runtime#prepared-statements-postgresql), and this one has no value that changes. But one of its examples has none either, and it doesn't warn of this. If you want to prepare it all the same, an ordinary index on the constant's column and the one that sorts, here status and id, kept it fast in a try. That index is larger than the partial one, and [costs more with each write](architecture.md#a-prepared-query-that-is-slower).
 - **How we measure it:** prepared, as this task alone, beside the plain call. **The whole traffic with prepared queries keeps a query plain if preparing makes its task slower alone,** because a developer decides for each query whether to prepare it. The same holds for `pg`. Slower means that the median response time of the task alone, at 10 requests per second in the grown shop, is longer by more than [the limit for this figure](results.md#when-a-tool-counts-as-faster-or-slower). The result names each query that stays plain. Beside the gain, it shows the cost: how much slower each of these tasks is when prepared, and that whoever prepares every read may gain no throughput. In a short run with every read prepared, they hardly did, if at all. With this one query plain, the whole traffic gained about 40% in the first whole night ([more](architecture.md#a-prepared-query-that-is-slower)).
 
-**If an everyday task takes far longer with Prisma than with `pg`, the result says why:** what causes it, by [the rule for the patterns](#2-thirteen-patterns-that-make-an-app-slow), and what to write instead, if there is a better way. That way is measured beside the task, at 10 requests per second and at maximum throughput. So far, we have looked into three tasks: the category page, the checkout and the next order to pack. In the checkout and the next order to pack, slow SQL isn't the reason: in our tries, the database needed under 0.5 ms for a checkout of 3 items with every tool, and about 0.1 ms for the next order to pack.
+**If an everyday task is far from `pg`, the result says why:** what causes it, by [the rule for the patterns](#2-thirteen-patterns-that-make-an-app-slow), and what to write instead, if there is a better way.
 
-**What we compare for this is the response time:** the median of the task alone, at 10 requests per second in the grown shop, because that is what the users of an app wait for. How it is divided then shows where the difference comes from: more round trips, more time in the database, or Prisma's own work in the app's process. From which difference on a task counts as far is decided with the first full measurement.
+**A task is far from `pg` if Prisma adds at least 2 ms to its median response time, or at least 1 ms of CPU time to a request at its maximum,** on Node or on Bun. The response time is that of the task alone, at 10 requests per second in the grown shop and a round trip of 1 ms. The difference must also be larger than [the limit for its kind of figure](results.md#when-a-tool-counts-as-faster-or-slower). Both numbers are provisional, and a task is judged by the median of seven nights.
+
+**No user notices 2 ms.** [About 100 ms still feel instant](https://www.nngroup.com/articles/response-times-3-important-limits/), and with little traffic, none of our ten tasks feels slower with Prisma. We look all the same, for two reasons. If the 2 ms are two needless round trips, they become 10 ms with a database 5 ms away. And CPU time is what a busy server runs out of ([more](architecture.md#the-everyday-tasks-compared-with-pg)).
+
+In the first whole night, six of the ten tasks were far in at least one version. The times are what Prisma adds to `pg`, on Node / Bun:
+
+| Task | Prisma 7 | Prisma 8 | Cause | What to write instead |
+|---|---:|---:|---|---|
+| Add to cart | 2.9 / 2.8 ms | 3.1 / 2.4 ms | the app asks first whether the product exists. Beside that, Prisma 7 reads the cart with two queries, and Prisma 8 needs time for its own work | [no lookup](#a-query-that-waits-although-it-neednt) |
+| List my orders | 3.0 / 2.6 ms | not far | Prisma 7 reads the orders, their items and the products one after the other | in Prisma 7, [`relationJoins`](#a-query-that-waits-although-it-neednt), with care |
+| Check out | 14.2 / 13.7 ms | 14.6 / 13.9 ms | the steps of the transaction wait for each other | fewer calls, below under "The second cause" |
+| List customers with their latest orders | 4.5 / 4.5 ms | 2.4 / 2.2 ms | Prisma 7 loads all 2,500 orders for the 135 that it returns. In Prisma 8, its own work | in Prisma 7, [the orders in raw SQL](#customers-with-many-orders-in-prisma-7). In Prisma 8, [preparing helps a little](#prisma-8s-own-work) |
+| Take the next order to pack | 4.2 / 3.8 ms | 5.0 / 4.5 ms | as in the checkout | one statement, below under "The second cause" |
+| List customers with what they spent | not far, by 0.03 ms | 1.6 / 1.3 ms, and 1.2 / 1.0 ms of CPU time | Prisma 8's own work | [preparing](#prisma-8s-own-work) |
+
+The product page, the category page, all orders and the order by its tracking number are within the limit. The first two have a better way all the same. It is one night, so tasks near the limit can still change sides, above all what customers spent.
+
+**Before you `await`, ask whether the next query needs this answer.** If it needs only an id that you already have, start both at once. If you only ask whether something exists, let the foreign key tell you. That is the shortest advice that follows from these tasks.
+
+**Each better way is measured beside its task,** at 10 requests per second and at maximum throughput. Three aren't yet, and come with a later part of the work: add to cart without the lookup, the customers' orders in raw SQL with the usual histories, and the product page with three reads at once.
 
 **The first cause: the total of a list that is filtered by a many-to-many relation.** Our category page shows 20 products and how many there are in the category. Posts with a tag or users in a team have the same form. Prisma's documentation leads to one filter for both the list and its total. But to count the 500 products of a category, the database then goes through all 7,000 of the shop. It is enough to count the links, the rows of the table that connects products and categories.
 
@@ -319,6 +338,71 @@ await tx.execute(
 
 **If the app isn't what limits a tool,** but the database or the connections, its maximum throughput is marked "at least", and the result says beside each percentage which way it errs. For example, if the database limits Prisma 7 and not Prisma 8, Prisma 8 looks better than it is. The CPU time for each request still compares them.
 
+### A query that waits although it needn't
+
+**The third cause: a query waits for another, although the app already has what it needs, or the database could find it by itself.** Each wait costs a round trip. Outside transactions, this is most of what Prisma 7 adds, except for the customers with their latest orders. In Prisma 8, it happens only in our own code for the cart.
+
+**Add to cart: write at once, and let the foreign key answer.** Our shop first reads the product to see whether it exists. By our rule, that is the app's fault. Without the lookup, it took 5.8 ms instead of 7.1 with Prisma 7 and 5.1 instead of 6.3 with Prisma 8 on Node, and 22.1 instead of 27.5 and 17.5 instead of 23.0 at a round trip of 5 ms. The maximum rose by 18 to 30%.
+
+```ts
+// Only if the lookup asks for nothing but whether the product exists, and not in a transaction.
+// Prisma 7
+try {
+  await prisma.cartItem.upsert({
+    where: { cartId_productId: { cartId, productId } },
+    create: { cartId, productId, quantity: 1 },
+    update: { quantity: { increment: 1 } },
+  });
+} catch (error) {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') return null; // no such product
+  throw error;
+}
+
+// Prisma 8. upsert() can't add to the quantity, so this is repeated until one of the two calls has counted the product.
+try {
+  let counted = 0;
+  while (counted === 0) {
+    counted = await CartItem.createAndCount([{ cartId, productId, quantity: 1 }], { onConflict: 'skip' });
+    if (counted === 0) {
+      counted = await CartItem.where({ cartId, productId })
+        .updateAndCount((i, { fns }) => ({ quantity: fns.add(i.quantity, 1) }));
+    }
+  }
+} catch (error) {
+  if (error instanceof Error && 'sqlState' in error && error.sqlState === '23503') return null; // no such product
+  throw error;
+}
+```
+
+- **Keep the lookup if it asks more,** such as whether the product may still be sold.
+- **Not in a transaction:** after the failed statement, PostgreSQL refuses all that follow.
+- **The database must have the foreign key.** With `relationMode = "prisma"`, Prisma 7 creates none, and a product that doesn't exist would end up in the cart.
+- **The same error comes if the cart doesn't exist.** In our shop, the login check rules that out.
+- **Where the codes come from:** Prisma 7 [documents `P2003`](https://www.prisma.io/docs/orm/v7/reference/error-reference#p2003). Prisma 8's documentation [shows such a `catch`](https://www.prisma.io/docs/orm/fundamentals/writing-data) for `23505`, a value that exists already. `23503` is PostgreSQL's code for a foreign key.
+
+**The product page in Prisma 7: three reads at once.** One call with `include` reads the product first, and then its pictures and reviews. But the address already holds the id, so nothing has to wait:
+
+```ts
+// Prisma 7. Only if the key of the related records is known beforehand.
+const [product, pictures, reviews] = await Promise.all([
+  prisma.product.findUnique({ where: { id } }),
+  prisma.picture.findMany({ where: { productId: id }, orderBy: { position: 'asc' } }),
+  prisma.review.findMany({ where: { productId: id }, orderBy: { id: 'desc' }, take: 5 }),
+]);
+return product && { ...product, pictures, reviews };
+```
+
+It took 2.0 ms instead of 3.3, about as long as `pg`, and 6.1 instead of 11.5 at a round trip of 5 ms. It sends as many queries as before, so the maximum hardly changes. It uses three connections at one moment instead of two.
+
+**My orders in Prisma 7:** the items need the ids of the orders, and only the database can spare that wait, by a join. With `relationJoins`, the task took 4.9 ms instead of 6.9 on Node in the first whole night, and 4.7 instead of 6.5 on Bun. But the database then works more than twice as long for it, so the maximum rose by 9% on Node and fell by 15% on Bun. And the option [changes every other call](#customers-with-many-orders-in-prisma-7) that loads related records.
+
+### Prisma 8's own work
+
+**The fourth cause: Prisma 8 needs CPU time to build each query and to turn the rows into objects.** Outside transactions, this is most of what it adds to `pg`. Its SQL is good there: apart from the cart, no query waits that needn't, and only for the category page does the database work clearly longer.
+
+- **The only help in your code that we have measured is to prepare reads.** In the first whole night, that took away 19 to 65% of the CPU time that Prisma 8 adds to the eight tasks outside transactions, and 0.3 to 1.2 ms of their response time. It helps least where many records come back, as in the customers with their latest orders. And [one kind of query gets much slower](#3-pg-and-prisma-7-beside-every-result).
+- **The rest is for Prisma to improve.** In the same night, the newest unreleased build added 38 to 73% less CPU time than 8.0.1 on Node, and 15 to 57% less on Bun, depending on the task. With it, both lists of customers would have been within the limit. That is one build in one night. It doesn't say what a release will bring.
+
 ## 4. Single calls without a web server
 
 In a request, the work of the web server hides what Prisma costs. So we also measure twelve calls by themselves, with each tool: reads of 1 to 5,000 rows, related records, writes, and calls that are new in Prisma 8, for which Prisma 7 uses what it has, or raw SQL.
@@ -366,7 +450,7 @@ These problems that users report aren't measured either: a new connection for ea
 - **Open to change** is everything else, such as the loads, the other patterns and the acceptance limits.
 - **Decided later:** before the new page goes live, its name and address, and where links to the old results lead. Whether anything changes about the old results is decided only after our own measurements.
 - **The assumption that would sink the work** is that an app with similar queries under similar conditions performs similarly. We don't test it. Developers who measure their own app will show it.
-- **Provisional:** how many nights a comparison needs, and [the limits](results.md#when-a-tool-counts-as-faster-or-slower) from which a tool counts as faster or slower. Both rest on seven runs within 13 hours, with an earlier set-up, and are worked out again from seven real nights.
+- **Provisional:** from which difference on a task counts as [far from `pg`](#3-pg-and-prisma-7-beside-every-result). Also how many nights a comparison needs, and [the limits](results.md#when-a-tool-counts-as-faster-or-slower) from which a tool counts as faster or slower. These two rest on seven runs within 13 hours, with an earlier set-up, and are worked out again from seven real nights.
 
 ## 10. Acceptance criteria
 

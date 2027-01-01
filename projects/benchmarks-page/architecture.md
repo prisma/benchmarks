@@ -51,6 +51,8 @@ A better way of a single task needs no server of its own. Each server of Prisma 
 - the checkout with [fewer calls](#a-transaction-with-several-statements),
 - the next order to pack [in one statement](#a-transaction-with-several-statements).
 
+**Three more come with a later part of the work,** beside the plain call: add to cart without looking the product up, in both versions, and in Prisma 7 the customers' orders in raw SQL with the usual histories and the product page with three reads at once ([why these](#the-everyday-tasks-compared-with-pg)). They will make a night about 14 minutes longer (calculated).
+
 **`pg` also has the checkout in the same steps as Prisma,** one statement after the other, as a request of its own on its server with ordinary calls. It shows which part of the difference comes from the steps, and which from Prisma.
 
 Prisma 7's package for PostgreSQL also has an option for named statements (`statementNameGenerator`). Its documentation doesn't teach it, so we don't measure it.
@@ -97,7 +99,7 @@ We made these calls once on 31 December 2026 on PostgreSQL 18, with Prisma 7.10.
 
 ## Who causes a slow pattern
 
-The spec compares Prisma's SQL with SQL that a developer would write to return exactly what the app's calls ask for. Calls that the app makes at the same time count together, because Prisma could batch them. Calls of which each waits for the one before don't, because Prisma can't know what comes next. Raw SQL counts as a part of Prisma's call if it is only a function or an expression in it, and not if it is a query or carries another value for each record. We tested the rule on the patterns, on the category page, on a prepared query, on the checkout, on the next order to pack and on three others:
+The spec compares Prisma's SQL with SQL that a developer would write to return exactly what the app's calls ask for. Calls that the app makes at the same time count together, because Prisma could batch them. Calls of which each waits for the one before don't, because Prisma can't know what comes next. Raw SQL counts as a part of Prisma's call if it is only a function or an expression in it, and not if it is a query or carries another value for each record. We tested the rule on the patterns, on the category page, on a prepared query, on the checkout, on the next order to pack on the other everyday tasks, and on three others:
 
 | Pattern | Would hand-written SQL do clearly less work for the same calls? | Has Prisma a better call, or is an index missing? | Cause |
 |---|---|---|---|
@@ -121,6 +123,10 @@ The spec compares Prisma's SQL with SQL that a developer would write to return e
 | Checkout: a savepoint around the nested create, Prisma 8 | yes, for a single call: one statement can store the order and its items, and leaves nothing if it fails | yes, two creates | Prisma 8 is inefficient. The savepoint is there by design |
 | Checkout: steps instead of one statement | no, the calls come one after the other | no call writes to several tables in one statement | Prisma lacks a feature |
 | Next order to pack: a query that locks it, then an update | no, the same | no. One update needs the query that locks in SQL, in Prisma 8 as a part of the call | Prisma lacks a feature |
+| Add to cart: looking the product up first | no, the calls come one after the other | yes, the write alone, because the foreign key refuses a product that doesn't exist | the app |
+| Add to cart: a second write if the product is in the cart already, Prisma 8 | no, the same | no, `upsert()` can't add to a value | Prisma 8 lacks a feature |
+| Related records read after the ones that they belong to, as on the product page and in my orders, Prisma 7 | yes, for a single call: one statement with a join | `relationJoins`. If the key is known beforehand, also several calls at once | Prisma 7 is inefficient |
+| Customers with what they spent: the count and the sum each read the orders, Prisma 8 | yes, for a single call: one subquery can return both | no | Prisma 8 is inefficient, but that is only a small part of its time here |
 | Adding up orders by day in the app | no, all orders were asked for | yes, SQL that groups. The ORM itself has no call for it | the app. Prisma 7 also lacks a feature |
 | **Transaction that waits for another service** | no | no | **the rule gives a wrong answer:** "Prisma lacks a feature" |
 | *Not in the spec:* only the latest order (`distinct`), Prisma 7 | yes, for a single call | | Prisma 7 is inefficient |
@@ -379,6 +385,73 @@ We tried it with Prisma 8.0.1, Node 24.24.0 and PostgreSQL 18.7 in the grown sho
 - **Why the whole traffic keeps it plain:** preparing is chosen query by query, and whoever sees one get slower turns it back. With this query prepared, the result would hide what the others gain.
 - **The rule for other queries:** a task counts as slower if its median response time is longer, alone at 10 requests per second in the grown shop, by more than [the limit for this figure](results.md#when-a-tool-counts-as-faster-or-slower). If a task has several reads, only the one that causes it stays plain, which its time in the database shows. This is decided with the full measurements, and not anew each night. If the list of plain queries of a tool changes, its line of the whole traffic with prepared queries begins anew. All this holds for `pg` with named statements, too.
 - **`pg` can have a similar fault:** with a name, our statement for all orders was slower than without, because one condition served both the first page and the later ones (`$1::int is null or id < $1`). So it is two statements.
+
+## The everyday tasks, compared with `pg`
+
+**In Prisma 7, and in the transactions of both versions, most of the additional time is spent on statements that wait for each other. The customers with their latest orders are an exception: there, Prisma 7 loads far too many records. Outside transactions, most of what Prisma 8 adds is its own work.** All figures here are from the first whole night, if nothing else is said, with Prisma 7.10.1 and 8.0.1. They are what Prisma adds to `pg`. By [the limit in the spec](spec.md#3-pg-and-prisma-7-beside-every-result), the first six tasks were far from `pg`, but my orders only in Prisma 7, and what customers spent only in Prisma 8:
+
+| Task | Prisma | Median response time, Node / Bun | At 5 ms, Node (calculated) | CPU time at the maximum, Node / Bun | Statements that wait for each other, `pg` → Prisma | Distance + database + app, Node |
+|---|---|---:|---:|---:|---:|---:|
+| Add to cart | 7 | 2.9 / 2.8 | 10.9 | 0.6 / 0.3 | 3 → 5 | 2.2 - 0.1 + 0.9 |
+| | 8 | 3.1 / 2.4 | 7.5 | 0.8 / 0.7 | 3 → 4.1 | 1.3 + 0.0 + 3.0 |
+| My orders | 7 | 3.0 / 2.6 | 11.0 | 0.7 / 0.4 | 2 → 4 | 2.2 + 0.0 + 1.2 |
+| | 8 | 1.5 / 0.9 | 1.5 | 0.9 / 0.7 | 2 → 2 | 0.0 + 0.1 + 1.8 |
+| Checkout | 7 | 14.2 / 13.7 | 58.2 | 1.7 / 1.1 | 2 → 13 | 12.0 + 0.1 + 2.5 |
+| | 8 | 14.6 / 13.9 | 54.6 | 2.4 / 2.0 | 2 → 12 | 11.0 + 0.1 + 4.3 |
+| Customers with their latest orders | 7 | 4.5 / 4.5 | 8.5 | 4.5 / 4.0 | 2 → 3 | 1.1 + 0.6 + 4.2 |
+| | 8 | 2.4 / 2.2 | 2.4 | 2.0 / 1.5 | 2 → 2 | 0.0 + 0.2 + 2.6 |
+| Next order to pack | 7 | 4.2 / 3.8 | 16.2 | 0.6 / 0.4 | 2 → 5 | 3.3 + 0.0 + 1.1 |
+| | 8 | 5.0 / 4.5 | 17.0 | 0.9 / 0.7 | 2 → 5 | 3.4 + 0.0 + 3.1 |
+| Customers with what they spent | 7 | 2.0 / 1.6 | 6.0 | 0.5 / 0.3 | 2 → 3 | 1.1 - 0.1 + 0.9 |
+| | 8 | 1.6 / 1.3 | 1.6 | 1.2 / 1.0 | 2 → 2 | 0.0 + 0.1 + 2.2 |
+| Product page | 7 | 1.6 / 1.4 | 5.6 | 0.3 / 0.2 | 1 → 2 | 1.1 + 0.0 + 0.6 |
+| | 8 | 1.1 / 0.7 | 1.1 | 0.5 / 0.3 | 1 → 1 | 0.0 + 0.0 + 1.5 |
+| Category page | 7 | 1.4 / 1.2 | 5.4 | 0.4 / 0.3 | 1 → 2 | 1.1 + 0.5 + 0.7 |
+| | 8 | 1.0 / 0.8 | 1.0 | 0.7 / 0.5 | 1 → 1 | 0.0 + 0.9 + 1.5 |
+| All orders | 7 | 1.7 / 1.4 | 5.7 | 0.4 / 0.2 | 2 → 3 | 1.1 + 0.0 + 0.8 |
+| | 8 | 1.3 / 0.9 | 1.3 | 0.7 / 0.5 | 2 → 2 | 0.0 + 0.0 + 1.8 |
+| Order by tracking number | 7 | 0.6 / 0.4 | 0.6 | 0.2 / 0.1 | 2 → 2 | 0.0 + 0.0 + 0.7 |
+| | 8 | 0.8 / 0.6 | 0.8 | 0.4 / 0.3 | 2 → 2 | 0.0 + 0.0 + 0.9 |
+
+The last column divides the additional mean time [as described below](#queries-and-where-the-time-goes), without the rest. The app's part is somewhat too large, because it also counts work that no answer waits for.
+
+**Why these limits for "far":**
+
+- **Milliseconds, and not a factor,** because a developer pays in milliseconds. By CPU time, every task needs about twice as much as `pg` or more, so a factor would select them all.
+- **2 ms of response time** are about what two needless round trips cost within a data centre. Where to draw the line is a judgement, and nothing that one could measure.
+- **1 ms of CPU time:** if an app needs 2 ms of its own for each request, as in the spec's invented example, 1 ms more lowers what one core can answer by about 30%.
+- **Near the limit, one night decides nothing.** What customers spent lies on it in both versions: 1.97 ms in Prisma 7 on Node, and 1.24 ms of CPU time in Prisma 8 on Node, but 0.96 on Bun.
+- **At a round trip of 5 ms,** every task of Prisma 7 but the order by its tracking number would be far. So whoever shows one of these times also shows how many statements wait for each other.
+
+**The better ways that we tried,** with 240 answers each, one after the other with short pauses, on a shared machine. Each gave the same answers as `pg`. Medians in ms, with a round trip of 1 and 5 ms:
+
+| Way | | `pg` | As in the shop | Better way | Requests per second at the maximum |
+|---|---|---:|---:|---:|---:|
+| Add to cart without the lookup, Prisma 7 | Node | 4.3, 16.5 | 7.1, 27.5 | 5.8, 22.1 | 1,254 → 1,628 |
+| | Bun | 4.2, 16.4 | 6.9, 27.3 | 5.6, 22.0 | 1,596 → 1,983 |
+| The same, Prisma 8 | Node | 4.3, 16.5 | 6.3, 23.0 | 5.1, 17.5 | 948 → 1,190 |
+| | Bun | 4.2, 16.4 | 6.3, 22.8 | 4.9, 17.3 | 1,277 → 1,512 |
+| The customers' orders in raw SQL, Prisma 7 | Node | 5.7, 13.9 | 10.2, 22.8 | 7.3, 19.8 | 190 → 719 |
+| | Bun | 5.5, 13.8 | 10.3, 22.7 | 7.3, 19.5 | 210 → 790 |
+| The product page with three reads at once, Prisma 7 | Node | 2.0, 6.0 | 3.3, 11.5 | 2.0, 6.1 | 2,089 → 2,130 |
+| | Bun | 1.9, 5.9 | 3.3, 11.5 | 2.0, 6.1 | 2,470 → 2,514 |
+
+- **Add to cart** also stored the same carts as `pg`, after 100 requests at once for the same product, too. We haven't checked it beside a checkout of the same cart at the same moment. PostgreSQL writes each refused product to its log.
+- **The customers with their latest orders in Prisma 7:** in a profile, about half of the CPU time was the driver reading the 2,500 orders, and a fifth was collecting garbage.
+
+**Tried, and not measured each night:**
+
+- **What customers spent, in Prisma 7, with two queries at once:** the totals of the first 50 customers with orders always include those on the page, so nothing has to wait for the ids. It took 5.6 ms instead of 7.1. But as soon as the list gets a filter or another order, the totals are silently wrong, so we don't advise it.
+- **The same in Prisma 8:** about 1 ms faster, with the same CPU time, which is what makes the task far. The one call is clearer.
+- **My orders, in Prisma 7, with the items in raw SQL:** 4.9 ms instead of 6.1. `relationJoins` gains as much without SQL, and is measured already.
+- **Add to cart in one SQL statement, in Prisma 8:** as fast as without the lookup.
+- **A list and its total in one call, in Prisma 8 (`combine()`):** slower, by 0.2 to 0.3 ms in my orders and 0.7 to 0.8 on the category page.
+
+**What Prisma 8's own work is,** by one profile of each task on Node, so the shares are rough:
+
+- **In the small tasks, a large part is building the query anew for each request.** Preparing took away 40 to 65% of the additional CPU time of the product page, the category, my orders, all orders, the tracking number and add to cart, where only the reads are prepared.
+- **For the customers with their latest orders, it is the rows.** Reading the dates of the 185 records took about a fifth of all CPU time, 0.6 of 3.1 ms. So preparing took away only 19 to 23% there. Leaving out dates that a page doesn't show should help, but we haven't tried it.
+- **On Bun,** we have no profile.
 
 ## Conditions
 
