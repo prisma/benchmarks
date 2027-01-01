@@ -251,6 +251,17 @@ interface Supply {
   readonly of: number;
 }
 
+/**
+ * A measurement whose answers turned out to be wrong, or didn't come, when the server was checked. If its step had failed
+ * before, what was seen there stays, and only wrong answers change the reason, so that they don't go unmentioned.
+ */
+export function withoutFigures(measurement: Measurement, because: Missing): Measurement {
+  const { figures: _, missing, ...about } = measurement;
+  if (missing?.failedRequests === undefined) return { ...about, missing: because };
+  if (because.reason !== 'wrong answers') return measurement;
+  return { ...about, missing: { ...missing, ...because } };
+}
+
 export interface FailedRequests {
   readonly failed: number;
   /** All that were sent, those that failed included. */

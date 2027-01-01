@@ -146,20 +146,23 @@ test('a request that was not answered is a failure, also if it left wrong rows b
   assert.equal(reasons['my orders'], undefined);
 });
 
-test('what was seen in a step in which too many requests failed stays, also if answers are wrong later', () => {
+test('wrong answers after a step in which too many requests failed give the reason, and what was seen stays', () => {
   const observed = { responseTimes: countsOf([1000]) };
   const failedRequests = { failed: 2, sent: 4, firstFailure: foreignText('no answer') };
   const details = foreignText('2 of 4 requests failed');
   const missing: Missing = { reason: 'the tool failed', details, failedRequests, observed };
-  const [first, ...others] = inGrown.map(({ figures: _, ...each }) => ({ ...each, missing }));
-  assert(first);
-  // Without the number of failed requests, nothing was seen that could be lost.
-  const ended = { ...first, missing: { reason: 'the tool failed' as const, details } };
-  const after = withoutWrongFigures(client, [ended, ...others], usualIn('grown'), [
-    problem('something else'),
-  ]);
-  assert.deepEqual(after.slice(1), others);
-  assert.equal(after[0]?.missing?.reason, 'wrong answers');
+  const failed = inGrown.map(({ figures: _, ...each }) => ({ ...each, missing }));
+  const missingAfterCheck = (...problems: Problem[]) =>
+    withoutWrongFigures(client, failed, usualIn('grown'), problems).map((each) => each.missing);
+  const wrong = problem('something else');
+  const expected = { failedRequests, observed, reason: wrong.reason };
+  for (const each of missingAfterCheck(wrong)) {
+    assert.deepEqual(each, { ...expected, details: foreignText(wrong.details) });
+  }
+  // That the tool failed is in the record already, with more than the check knows.
+  for (const each of missingAfterCheck(problem('something else', 'the tool failed'))) {
+    assert.deepEqual(each, missing);
+  }
 });
 
 test('only an error that says so blames the tool', () => {

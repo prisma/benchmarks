@@ -9,6 +9,7 @@ import {
   type Missing,
   type Task,
   type Way,
+  withoutFigures,
 } from './results.ts';
 import {
   type PlannedRequest,
@@ -278,9 +279,7 @@ export const withoutWrongCases = (
       ({ question: { task, way } }) =>
         isSlowCase(each) && each.task.name === task && each.way.option === way.option,
     );
-    // If too many requests failed, there are no figures already, and what was seen in the step says more.
-    if (found === undefined || each.missing?.failedRequests) return each;
-    const { figures: _figures, missing: _missing, ...about } = each;
+    if (found === undefined) return each;
     const { reason, details } = found;
-    return { ...about, missing: { reason, details: foreignText(details) } };
+    return withoutFigures(each, { reason, details: foreignText(details) });
   });

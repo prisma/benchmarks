@@ -185,12 +185,19 @@ test('a wrong answer takes the figures of that way in all sizes, and no others',
     assert.equal(plainTextOf(missing.details), 'so and so');
   }
 
-  // What was seen in a step in which too many requests failed stays.
+  // If too many requests had failed before, the reason changes, and their number stays.
   const failedRequests = { failed: 2, sent: 4, firstFailure: foreignText('no answer') };
   const failed = measured.map(({ figures: _, ...each }): Measurement => {
     const details = foreignText('2 of 4 requests failed');
     return { ...each, missing: { reason: 'the tool failed', details, failedRequests } };
   });
-  const problem = { question, reason: 'wrong answers' as const, details: 'so and so' };
-  assert.deepEqual(withoutWrongCases(failed, [problem]), failed);
+  const after = withoutWrongCases(failed, [
+    { question, reason: 'wrong answers', details: 'so and so' },
+  ]);
+  const wrong = after.filter(({ missing }) => missing?.reason === 'wrong answers');
+  assert.equal(wrong.length, 3);
+  for (const { missing } of wrong) {
+    assert.deepEqual(missing?.details, foreignText('so and so'));
+    assert.deepEqual(missing?.failedRequests, failedRequests);
+  }
 });
