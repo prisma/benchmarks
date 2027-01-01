@@ -104,7 +104,7 @@ Behind it is a page for each task. It shows:
 - the response time, as median and 95th percentile, with few and with many rows in the database
 - the maximum throughput, and what limited it
 - where the time goes: network, database, and what Prisma adds
-- faster options, such as prepared queries or `relationJoins`
+- faster options, such as prepared statements or `relationJoins`
 - what makes the task slow, with links to the practices
 - how the results have changed from release to release
 - the conditions, what carries over to an app of one's own in two sentences, and what the result doesn't show
