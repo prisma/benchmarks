@@ -407,6 +407,26 @@ test('another way of a request is measured alone beside the usual one, and a mis
   assert.deepEqual(inBothRounds[0], inBothRounds[1]);
 });
 
+test('a wrong answer to a task leaves the figures of the slow query that has the same better way', () => {
+  const name = 'customers with their latest orders';
+  const way = { role: 'faster option', option: 'orders in raw SQL', code: 'x.ts' } as const;
+  const client: Client = { ...withOtherWay, otherWays: { [name]: way } };
+  const ofTask = measured(client, 2).filter((each) => each.way.option === way.option);
+  assert.equal(ofTask.length, 3);
+  const ofSlowQuery = ofTask.map((each) => ({ ...each, step: 'slow queries' as const }));
+  const left = withoutWrongFigures(
+    client,
+    [...ofTask, ...ofSlowQuery],
+    { shopName: 'grown', askedInOtherWays: true },
+    [problem('GET /customers?after=0')],
+  );
+  const wrong = left.filter(({ missing }) => missing?.reason === 'wrong answers');
+  assert.deepEqual(wrong.map(({ step }) => step).sort(), [
+    'alone, little traffic',
+    'alone, maximum',
+  ]);
+});
+
 test('the tables show a faster option after the main way, with its limit and CPU time, and only there', () => {
   const file = join(folder, 'options.json');
   const all = [...measurements, ...measured(faster, 3), ...measured(prepared, 2)];

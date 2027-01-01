@@ -77,6 +77,7 @@ const WAYS_OF_SERVERS = ['named statements', 'relationJoins', 'prepared queries'
 /** Ways to do a single request. The server of the main way has them beside the usual one. */
 const WAYS_OF_ONE_REQUEST = [
   ...(['links counted', 'fewer calls', 'one statement', 'same steps as Prisma'] as const),
+  ...(['no lookup', 'three reads at once'] as const),
   ...(['queries in a loop', 'no limit', 'offset', 'concurrent lookups'] as const),
   ...(['creates in a loop', 'adding up in the app', 'payment in the transaction'] as const),
   ...(['ids first', 'orders in raw SQL', 'one SQL statement', 'three creates'] as const),

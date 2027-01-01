@@ -10,6 +10,7 @@ import { root } from '../builds.ts';
 import { requireNode, requireOnlyRun } from '../tools.ts';
 import {
   answersOf,
+  CART_WITH_ADDED_PRODUCT,
   CHECK_SIZE,
   problemsOf,
   requireNoneUnexpected,
@@ -214,6 +215,11 @@ const clientWithWrongWays: Client = {
   name: 'pg with wrong other ways',
   way: { role: 'main', code: '' },
   otherWays: {
+    'add to cart': { role: 'faster option', option: 'no lookup', code: '' },
+    'product page': { role: 'faster option', option: 'three reads at once', code: '' },
+    'customers with their latest orders': {
+      ...{ role: 'faster option', option: 'orders in raw SQL', code: '' },
+    },
     category: { role: 'faster option', option: 'links counted', code: '' },
     checkout: { role: 'faster option', option: 'fewer calls', code: '' },
     'next order to pack': { role: 'faster option', option: 'one statement', code: '' },
@@ -239,9 +245,16 @@ for (const [where, shopOf] of [
       serverInOtherWays(shopOf(server)),
     );
     const names = problemsOf(expected, inThem).map(({ answerName }) => answerName);
-    assert(names.every((name) => /categories|checkout|cart|stored|packing/.test(name)));
+    assert(
+      names.every((name) =>
+        /products|categories|checkout|cart|stored|packing|customers/.test(name),
+      ),
+    );
     for (const name of [
       'GET /categories/1?page=1',
+      `GET /products/${productOf(499)}`,
+      `GET /customers?after=77 with the session token ${tokenOf(1)}`,
+      'POST /cart while the cart is emptied',
       'two checkouts of one cart at once: their statuses',
       'POST /packing many times at once: the orders',
     ]) {
@@ -249,6 +262,36 @@ for (const [where, shopOf] of [
     }
   });
 }
+
+test('a product that is lost because its cart is bought at the same moment is noticed', async () => {
+  const { 'add to cart': adding } = clientWithWrongWays.otherWays ?? {};
+  assert(adding);
+  const client = { ...clientWithWrongWays, otherWays: { 'add to cart': adding } };
+  const names = problemsOf(
+    expected,
+    await answersWith(client, '', (server) => serverInOtherWays(server)),
+  ).map(({ answerName }) => answerName);
+  assert(
+    names.includes(
+      'POST /cart for a product in the cart while it is bought: what is then ordered or in it',
+    ),
+    names.join(', '),
+  );
+});
+
+test('a check that fails during a checkout leaves no connection behind, so the next tool can be checked', async () => {
+  const planted = new Error('planted');
+  const failing = (server: ShopServer): ShopServer => ({
+    ...server,
+    // That customer's cart is checked out only while a product is added to it.
+    ask: (method, path, token) =>
+      path === `/checkout/${CART_WITH_ADDED_PRODUCT}`
+        ? Promise.reject(planted)
+        : server.ask(method, path, token),
+  });
+  await assert.rejects(answersWith(reference, '', failing), planted);
+  assert.deepEqual(problemsOf(expected, await answersWith(reference, '')), []);
+});
 
 test('wrong slow ways are refused, each in every size, and the main ways beside them are not', async () => {
   const withServerOf = <T>(

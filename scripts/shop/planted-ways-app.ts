@@ -15,6 +15,33 @@ await serve((databaseUrl) => {
     ...calls,
     ...more,
     otherWays: {
+      /** Gives the oldest review first. */
+      'three-reads-at-once': {
+        async product(id) {
+          const product = (await calls.product(id)) as { reviews: object[] } | null;
+          return product && { ...product, reviews: product.reviews.toReversed() };
+        },
+      },
+      /** Reads the quantity, and then writes one more, without looking whether it has changed or is gone. */
+      'no-lookup': {
+        async addToCart(cartId, productId) {
+          const { rows } = await pool.query(
+            'select quantity from "CartItem" where "cartId" = $1 and "productId" = $2',
+            [cartId, productId],
+          );
+          if (rows.length === 0) return calls.addToCart(cartId, productId);
+          await pool.query(
+            'update "CartItem" set quantity = $3 where "cartId" = $1 and "productId" = $2',
+            [cartId, productId, rows[0].quantity + 1],
+          );
+          const { rows: items } = await pool.query(
+            `select i.*, json_build_object('name', p.name, 'priceCents', p."priceCents") product
+             from "CartItem" i join "Product" p on p.id = i."productId" where "cartId" = $1 order by p.id`,
+            [cartId],
+          );
+          return items;
+        },
+      },
       /** Counts the links of all categories. */
       'links-counted': {
         async productsInCategory(id, page) {

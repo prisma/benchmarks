@@ -24,7 +24,7 @@ const CARTS = [0, 1000].flatMap((from) => Array.from({ length: 20 }, (_, i) => f
 const CART_SENT_TWICE = 24;
 const CART_OF_ANOTHER_CUSTOMER = 25;
 /** The customer changes these two while they are checked out. */
-const CART_WITH_ADDED_PRODUCT = 28;
+export const CART_WITH_ADDED_PRODUCT = 28;
 const CART_WITH_CHANGED_QUANTITY = 29;
 
 /** Customers who add products to their open carts, which have 1 to 5 lines. */
@@ -33,6 +33,9 @@ const CUSTOMERS_ADDING = [1, 2, 3, 4, 5];
 const CUSTOMER_ADDING_AT_ONCE = 6;
 /** Adds a product while the cart is emptied. */
 const CUSTOMER_ADDING_WHILE_EMPTIED = 7;
+/** Add a product while their open cart is checked out. */
+const CUSTOMER_ADDING_ONE_MORE_WHILE_BOUGHT = 31;
+const CUSTOMER_ADDING_A_NEW_ONE_WHILE_BOUGHT = 32;
 const PACKED_AT_ONCE = 20;
 
 /** Stands where the answer would, so that one bad answer doesn't hide the others. */
@@ -150,14 +153,13 @@ async function waitUntilBlocked(
  * it has deleted the lines by then, so a change of one waits for it, and then finds no row. In Prisma,
  * it deletes them last, so the change succeeds at once.
  */
-async function changeDuringCheckout(
+async function changeDuringCheckout<T>(
   ask: Ask,
-  { url, database, size }: FreshDatabase,
-  cart: number,
-  sql: string,
+  { database, size }: FreshDatabase,
+  { cart, customer }: { readonly cart: number; readonly customer: number },
+  change: () => Promise<T>,
   statuses: number[],
-): Promise<{ changed: boolean; lines: { quantity: number }[] } | Unexpected> {
-  const customer = await connect(url);
+): Promise<{ changed: T; lines: { productId: number; quantity: number }[] } | Unexpected> {
   let isOver = false;
   const noteEnd = () => {
     isOver = true;
@@ -169,33 +171,58 @@ async function changeDuringCheckout(
       () => isOver,
       `a change of cart ${cart} during POST /checkout/${cart}`,
     );
-  try {
-    await database.query('begin');
-    await database.query(
-      `select from "Product" where id in (select "productId" from "CartItem" where "cartId" = $1)
-       for no key update`,
-      [cart],
-    );
-    const checkout = ask(statuses, 'POST', `/checkout/${cart}`, tokenOf(cart));
-    checkout.then(noteEnd, noteEnd);
-    await waiting(1);
-    const change = customer.query(sql, [cart]);
-    change.then(noteEnd, noteEnd);
-    await waiting(2);
-    await database.query('commit');
-    const { body } = await checkout;
-    const { rowCount } = await change;
-    if (isUnexpected(body)) return body;
-    const { rows: lines } = await database.query(
-      `select "productId", quantity from "CartItem" where "cartId" = $1 union all
-       select "productId", quantity from "OrderItem" i join "Order" o on o.id = i."orderId"
-       where o."customerId" = $1 and o.id > $2 order by "productId"`,
-      [cart, ordersIn(size)],
-    );
-    return { changed: rowCount === 1, lines };
-  } finally {
-    await customer.end();
-  }
+  await database.query('begin');
+  await database.query(
+    `select from "Product" where id in (select "productId" from "CartItem" where "cartId" = $1)
+     for no key update`,
+    [cart],
+  );
+  const checkout = ask(statuses, 'POST', `/checkout/${cart}`, tokenOf(customer));
+  checkout.then(noteEnd, noteEnd);
+  await waiting(1);
+  const changing = change();
+  changing.then(noteEnd, noteEnd);
+  await waiting(2);
+  await database.query('commit');
+  const { body } = await checkout;
+  const changed = await changing;
+  if (isUnexpected(body)) return body;
+  const { rows: lines } = await database.query(
+    `select "productId", quantity from "CartItem" where "cartId" = $1 union all
+     select "productId", quantity from "OrderItem" i join "Order" o on o.id = i."orderId"
+     where o."customerId" = $2 and o.id > $3 order by "productId"`,
+    [cart, customer, ordersIn(size)],
+  );
+  return { changed, lines };
+}
+
+/**
+ * A tool adds a product while it checks out the same cart. One tool orders the old quantity, and another refuses the
+ * checkout. So what counts is what the customer has of each product in the order and the cart together.
+ */
+async function answerToAddingWhileBought(
+  ask: Ask,
+  fresh: FreshDatabase,
+  customer: number,
+  line: number,
+) {
+  const { rows } = await fresh.database.query('select "cartId" from "Session" where token = $1', [
+    tokenOf(customer),
+  ]);
+  const product = productInOpenCart(fresh.size, customer, line);
+  const found = await changeDuringCheckout(
+    ask,
+    fresh,
+    { cart: rows[0].cartId, customer },
+    async () => (await ask([200], 'POST', `/cart/${product}`, tokenOf(customer))).body,
+    [201, 409],
+  );
+  if (isUnexpected(found)) return found;
+  if (isUnexpected(found.changed)) return found.changed;
+  const quantities: Record<number, number> = {};
+  for (const { productId, quantity } of found.lines)
+    quantities[productId] = (quantities[productId] ?? 0) + quantity;
+  return quantities;
 }
 
 /** Adds products to carts that have them and to others that don't, some at the same time. */
@@ -377,9 +404,17 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
 
   // After `storedRows`, which may rightly differ from here on: when a quantity changes during a
   // checkout, one tool orders the old quantity, and another refuses the checkout.
-  const added = await changeDuringCheckout(
-    ask,
-    fresh,
+  const changeInSql = async (cart: number, sql: string, statuses: number[]) => {
+    const customer = await connect(fresh.url);
+    try {
+      const change = async () => (await customer.query(sql, [cart])).rowCount === 1;
+      return await changeDuringCheckout(ask, fresh, { cart, customer: cart }, change, statuses);
+    } finally {
+      // Otherwise, the end of this copy of the shop would cut the connection, and that ends the whole run.
+      await customer.end();
+    }
+  };
+  const added = await changeInSql(
     CART_WITH_ADDED_PRODUCT,
     'insert into "CartItem" values ($1, 1, 9)',
     [201],
@@ -387,9 +422,7 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
   answers[
     'a product added to a cart during its checkout: all lines then in the order or the cart'
   ] = isUnexpected(added) ? added : added.lines;
-  const changed = await changeDuringCheckout(
-    ask,
-    fresh,
+  const changed = await changeInSql(
     CART_WITH_CHANGED_QUANTITY,
     `update "CartItem" set quantity = 9 where "cartId" = $1
      and "productId" = (select min("productId") from "CartItem" where "cartId" = $1)`,
@@ -405,6 +438,11 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
     : changed.changed === (changed.lines[0]?.quantity === 9)
       ? 'kept'
       : lost(changed.lines);
+  answers[
+    'POST /cart for a product in the cart while it is bought: what is then ordered or in it'
+  ] = await answerToAddingWhileBought(ask, fresh, CUSTOMER_ADDING_ONE_MORE_WHILE_BOUGHT, 1);
+  answers['POST /cart for a new product while the cart is bought: what is then ordered or in it'] =
+    await answerToAddingWhileBought(ask, fresh, CUSTOMER_ADDING_A_NEW_ONE_WHILE_BOUGHT, 5);
 
   await fresh.database.query('begin');
   await fresh.database.query(`select from "Order" where status = 'open' for update`);

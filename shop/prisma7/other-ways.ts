@@ -5,11 +5,52 @@ import {
   itemsOfNewOrders,
   newOrderOf,
 } from '../server.ts';
-import type { Order, PrismaClient } from './client/client.ts';
+import { type Order, Prisma, type PrismaClient } from './client/client.ts';
 
 /** Faster ways to do some of the tasks in calls.ts and more-calls.ts. */
 export const otherWaysOf = (prisma: PrismaClient) =>
   ({
+    /** The id is known, so no read has to wait for another. */
+    'three-reads-at-once': {
+      async product(id) {
+        // Takes three connections of the pool at the same moment.
+        const [product, pictures, reviews] = await Promise.all([
+          prisma.product.findUnique({ where: { id } }),
+          prisma.picture.findMany({ where: { productId: id }, orderBy: { position: 'asc' } }),
+          prisma.review.findMany({ where: { productId: id }, orderBy: { id: 'desc' }, take: 5 }),
+        ]);
+        return product && { ...product, pictures, reviews };
+      },
+    },
+
+    /** Doesn't ask first whether the product exists, because the foreign key refuses one that doesn't. */
+    'no-lookup': {
+      async addToCart(cartId, productId) {
+        // Needs a foreign key in the database, which `relationMode = "prisma"` doesn't create. Without it, a product
+        // that doesn't exist lands in the cart. Keep the lookup if it asks more than whether the product exists.
+        try {
+          await prisma.cartItem.upsert({
+            where: { cartId_productId: { cartId, productId } },
+            create: { cartId, productId, quantity: 1 },
+            update: { quantity: { increment: 1 } },
+          });
+        } catch (error) {
+          // The foreign key refuses a product that doesn't exist. It would refuse a cart, too, but this one comes
+          // from the session. Not inside a transaction: there, PostgreSQL refuses everything after the failed
+          // statement.
+          if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+            return null;
+          }
+          throw error;
+        }
+        return prisma.cartItem.findMany({
+          where: { cartId },
+          orderBy: { productId: 'asc' },
+          include: { product: { select: { name: true, priceCents: true } } },
+        });
+      },
+    },
+
     /**
      * The total of a category counts the links between products and categories, and doesn't read the products.
      * Only for a list without any other condition on the product. Otherwise, the total is wrong.
@@ -95,10 +136,7 @@ export const otherWaysOf = (prisma: PrismaClient) =>
       },
     },
 
-    /**
-     * The latest orders of these customers in SQL. For customers with many orders, because one call with a limit
-     * loads them all into the app. It needs an index on customer and order id.
-     */
+    /** The latest orders of these customers in SQL, because one call with a limit loads all their orders into the app. */
     'orders-in-raw-SQL': {
       async customerList(after, limit) {
         const customers = await prisma.customer.findMany({
@@ -106,6 +144,7 @@ export const otherWaysOf = (prisma: PrismaClient) =>
           orderBy: { id: 'asc' },
           take: limit,
         });
+        // If customers have many orders, this needs an index on customer and order id.
         const orders = await prisma.$queryRaw<Order[]>`
           select o.* from unnest(${customers.map(({ id }) => id)}::int[]) as c(id)
           cross join lateral (

@@ -21,6 +21,7 @@ import {
   type FailedRequests,
   type Figures,
   foreignText,
+  isSlowCase,
   isWayOfOneRequest,
   type Measurement,
   type Missing,
@@ -945,9 +946,15 @@ export function withoutWrongFigures(
   }: { readonly shopName: ShopName; readonly askedInOtherWays: boolean },
   problems: readonly Problem[],
 ): Measurement[] {
-  const isInOtherWay = ({ way, step, task }: Measurement) =>
-    (way.option !== undefined && way.option === client.otherWays?.[task.name]?.option) ||
-    (measuresOneRequest(step) && client.requestsWithOptionOnlyAlone?.includes(task.name) === true);
+  const isInOtherWay = (each: Measurement) => {
+    const { way, step, task } = each;
+    const option = client.otherWays?.[task.name]?.option;
+    return (
+      // A slow query can have the same better way as the task, and is checked by itself.
+      (way.option !== undefined && way.option === option && !isSlowCase(each)) ||
+      (measuresOneRequest(step) && client.requestsWithOptionOnlyAlone?.includes(task.name) === true)
+    );
+  };
   const hasOtherWay = (name: Task) =>
     client.otherWays?.[name] !== undefined ||
     client.requestsWithOptionOnlyAlone?.includes(name) === true;

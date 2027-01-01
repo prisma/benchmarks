@@ -238,7 +238,7 @@ The cause is that Prisma 8 sends the `'open'` in this query as a parameter. From
 
 ### Other ways to do a request
 
-For three tasks, a server with the plain calls also has another way, which gives the same result. We measure it alone, beside the usual one, to show what the better code gains. The traffic keeps the usual one, because the documentation of the tool leads to it.
+For six tasks, a server with the plain calls also has another way, which gives the same result. We measure it alone, beside the usual one, to show what the better code gains. The traffic keeps the usual one, because the documentation of the tool leads to it.
 
 | Task | Tool | Way | What is different | The code |
 |---|---|---|---|---|
@@ -246,6 +246,11 @@ For three tasks, a server with the plain calls also has another way, which gives
 | Checkout | Prisma 7 and 8 | fewer calls | Two creates instead of a nested one, and one update in SQL instead of one for each product | the same files |
 | Checkout | `pg` | same steps as Prisma | Each step is a statement of its own. This is slower, and shows how much of Prisma's distance from `pg` comes from the steps | `shop/pg/other-ways.ts` |
 | Next order to pack | Prisma 7 and 8 | one statement | One statement locks the order and changes it, without a transaction | `shop/prisma7/other-ways.ts`, `shop/prisma8/other-ways.ts` |
+| Add to cart | Prisma 7 and 8 | no lookup | It adds the product without asking first whether it exists, because the foreign key refuses one that doesn't | the same files |
+| Product page | Prisma 7 | three reads at once | The product, its pictures and its reviews are read at the same time, because the id is known | `shop/prisma7/other-ways.ts` |
+| Customers with their latest orders | Prisma 7 | orders in raw SQL | The database picks the latest 3 orders of each customer, and the app doesn't load them all. The [slow queries](#slow-queries) have it for customers with 1,000 orders each | `shop/prisma7/other-ways.ts` |
+
+**In "add to cart", the foreign key answers for the lookup.** Inside a transaction, this way doesn't fit, because PostgreSQL refuses everything after the failed statement. `pnpm shop:check` also adds a product while the same cart is checked out, and finds it in the order or in the cart.
 
 A request asks for such a way by its name, as in `POST /checkout/31?way=fewer-calls`. To add one, write it into `other-ways.ts`, and name it in `scripts/shop/results.ts` and `scripts/shop/clients.ts`.
 
@@ -306,7 +311,7 @@ In a request, the work of the web server hides what a call of the tool costs. So
 ### Measure it
 
 ```bash
-pnpm shop:measure            # by calculation, about 6 1/2 hours: 46 to 51 minutes for each tool on each runtime, and 16 to 17 for its faster option, without the second or so between two steps. A night also has the newest build of Prisma 8, and so takes about 9
+pnpm shop:measure            # by calculation, about 6 3/4 hours: 46 to 55 minutes for each tool on each runtime, and 16 to 17 for its faster option, without the second or so between two steps. A night also has the newest build of Prisma 8, and so takes about 9
 pnpm shop:measure --short    # short steps, fewer carts, and the faster options and slow queries only on Node: to try it out, and not for its numbers
 pnpm shop:show <file>        # the tables of an earlier run
 ```
