@@ -5,8 +5,9 @@ import { root } from '../builds.ts';
 /** How many records of each model. */
 export type RecordCounts = Readonly<Record<string, number>>;
 
-/** The rows that answer a statement, as the whole messages of PostgreSQL's protocol. */
-export interface RowMessages {
+/** A statement with the rows that answer it, as the whole messages of PostgreSQL's protocol. */
+export interface AnsweredStatement {
+  readonly sql: string;
   readonly rowDescription?: Buffer;
   readonly rowMessages: readonly Buffer[];
 }
@@ -55,6 +56,16 @@ const MODEL_OF_LIST: Readonly<Record<string, string>> = { products: 'Product', o
 const JSON_TYPES = [114, 3802];
 /** `bool`, `int8`, `int2`, `int4`, `float4`, `float8` and `numeric`: what a count, a sum or a comparison can be. */
 const COMPUTED_TYPES = [16, 20, 21, 23, 700, 701, 1700];
+
+/** Whether the rows of a statement are groups. A `group by` in a subquery says nothing about them. */
+function isGrouped(sql: string): boolean {
+  let outer = sql;
+  for (let before = ''; before !== outer; ) {
+    before = outer;
+    outer = outer.replace(/\([^()]*\)/g, '');
+  }
+  return /\bgroup\s+by\b/i.test(outer);
+}
 
 const unexplainedError = (what: string) =>
   new Error(`${what}. The rules by which records are counted are in scripts/shop/records.ts.`);
@@ -142,7 +153,7 @@ function valuesIn(row: Buffer): (Buffer | null)[] {
  * PostgreSQL says of each column from which table it comes. So the columns of one table in a row are a record.
  */
 export function recordsInRows(
-  { rowDescription, rowMessages }: RowMessages,
+  { sql, rowDescription, rowMessages }: AnsweredStatement,
   tables: ReadonlyMap<number, string>,
 ): RecordCounts {
   const counter = new Counter();
@@ -174,9 +185,14 @@ export function recordsInRows(
     if (names.size < own.length) {
       throw unexplainedError(`A row has the same column of "${model}" twice, maybe of two records`);
     }
-    // If there is a count or a sum, and the key of the table is missing, its columns are those of a `group by`, and
-    // no record.
-    return computed.length > 0 && !key.every((name) => names.has(name)) ? [] : [model];
+    if (key.every((name) => names.has(name))) return [model];
+    if (isGrouped(sql)) return [];
+    if (computed.length > 0) {
+      throw unexplainedError(
+        `A row has columns of "${model}" without its key, and also a computed one, so it may be a record or a group`,
+      );
+    }
+    return [model];
   });
   const json = columns.flatMap((column, i) => (column.isJson ? [{ ...column, i }] : []));
   if (json.length > 0 && models.length > 1) {

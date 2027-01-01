@@ -135,15 +135,14 @@ await main(async () => {
         await requireMemoryLimit();
         throw error;
       });
-  const answersIn = {
-    grown: (shop: ShopServer) => shops.grown((fresh) => answersOf(shop, fresh)),
-    young: (shop: ShopServer) => shops.young((fresh) => answersOf(youngShopOf(shop), fresh)),
-  };
+  const shopsOn = (server: ShopServer) => ({ grown: server, young: youngShopOf(server) });
+  const answersIn = (name: 'grown' | 'young', shop: ShopServer) =>
+    shops[name]((fresh) => answersOf(shop, fresh));
 
   const model = await serve(reference);
   const expected = await (async () => ({
-    grown: requireNoneUnexpected(await answersIn.grown(model)),
-    young: requireNoneUnexpected(await answersIn.young(model)),
+    grown: requireNoneUnexpected(await answersIn('grown', shopsOn(model).grown)),
+    young: requireNoneUnexpected(await answersIn('young', shopsOn(model).young)),
   }))().finally(model.stop);
 
   /** A client that starts to answer wrongly may look fast, so the same server is asked before and after. */
@@ -152,17 +151,18 @@ await main(async () => {
     shop: ShopServer,
     counted: readonly Measurement[],
   ): Promise<Measurement[]> {
-    const other = serverInOtherWays(shop);
-    const found = (['grown', 'young'] as const).flatMap((shopName) =>
-      (other ? [shop, other] : [shop]).map((asked) => ({
+    const found = (['grown', 'young'] as const).flatMap((shopName) => {
+      const usual = shopsOn(shop)[shopName];
+      const other = serverInOtherWays(usual);
+      return (other ? [usual, other] : [usual]).map((asked) => ({
         ...{ shopName, asked, askedInOtherWays: asked === other, problems: [] as Problem[] },
-      })),
-    );
+      }));
+    });
     const ask = async (name: 'grown' | 'young') => {
       for (const { asked, problems } of found.filter(({ shopName }) => shopName === name)) {
         // A server that has ended can't be asked, and its measurements say so.
         if (!isRunning(shop.pid)) return;
-        problems.push(...problemsOf(expected[name], await answersIn[name](asked)));
+        problems.push(...problemsOf(expected[name], await answersIn(name, asked)));
       }
     };
     await ask('grown');

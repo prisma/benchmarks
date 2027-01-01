@@ -49,6 +49,8 @@ export function otherWaysOf(db: ReturnType<typeof openDatabase>) {
           await OrderItem.createAndCount(items.map((item) => ({ orderId: order.id, ...item })));
           // Locks the products in the order of their ids, because two checkouts that lock the same ones in
           // different orders would wait for each other.
+          // This is right only if a product can't stand in an order twice. Otherwise, it reduces the stock by just one
+          // of its quantities, without an error.
           await tx.execute(
             tx.raw.sql`
               update "Product" p set stock = p.stock - line.quantity

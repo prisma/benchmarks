@@ -22,8 +22,12 @@ type Column = readonly [name: string, table: number, type?: number, format?: num
 
 /** Counts the records in these rows, after encoding them as PostgreSQL's protocol does. */
 const counted = (columns: readonly Column[], ...rows: (string | null)[][]) =>
+  countedFor('select', columns, ...rows);
+
+const countedFor = (sql: string, columns: readonly Column[], ...rows: (string | null)[][]) =>
   recordsInRows(
     {
+      sql,
       rowDescription: Buffer.concat([
         ...[HEADER, number(columns.length, 2)],
         ...columns.flatMap(([name, table, type = INT, format = 0]) => [
@@ -62,7 +66,8 @@ test('the columns of a table in a row are one record, whether one column or all'
 test('a count, a sum and a group are no records, but a sum beside a record leaves it one', () => {
   assert.deepEqual(counted([['count', 0]], ['5']), {});
   assert.deepEqual(
-    counted(
+    countedFor(
+      'select "customerId", count(*) _count from "Order" where id in (1, 2) GROUP BY "customerId"',
       [
         ['customerId', 2],
         ['_count', 0],
@@ -170,11 +175,28 @@ test('what nobody can explain is refused, and not left out', () => {
         ),
       /nobody knows/,
     ],
+    [
+      'a computed column beside a record without its key',
+      () =>
+        countedFor(
+          'select "totalCents", (select count(*) from (select 1 group by 1) g) n from "Order"',
+          [
+            ['totalCents', 2],
+            ['n', 0],
+          ],
+          ['1', '5'],
+        ),
+      /without its key/,
+    ],
     ['a list of ids', () => counted(withOrders, json([1, 2])), /should hold a Order/],
     ['an empty object', () => counted(withOrders, json([{}])), /should hold a Order/],
     ['another model', () => counted(withOrders, json([{ id: 1, stars: 5 }])), /should hold/],
     ['binary JSON', () => counted([['products', 0, 3802, 1]], ['x']), /binary/],
-    ['no description', () => recordsInRows({ rowMessages: [HEADER] }, TABLES), /without saying/],
+    [
+      'no description',
+      () => recordsInRows({ sql: '', rowMessages: [HEADER] }, TABLES),
+      /without saying/,
+    ],
   ] as const) {
     assert.throws(count, message, what);
   }

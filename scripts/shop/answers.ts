@@ -270,11 +270,17 @@ async function answersToPacking(ask: Ask, { database }: FreshDatabase): Promise<
 }
 
 /** The requests that a server can do in another way than in the whole traffic, and that way. */
-const otherWaysOf = ({ way, requestsWithOptionOnlyAlone = [], otherWays = {} }: Client) =>
-  new Map([
+function otherWaysOf({ way, requestsWithOptionOnlyAlone = [], otherWays = {} }: Client) {
+  const ways = new Map([
     ...requestsWithOptionOnlyAlone.map((name) => [name, way] as const),
     ...Object.entries(otherWays),
   ]);
+  for (const name of ways.keys()) {
+    if (!REQUESTS.some((request) => request.name === name))
+      throw new Error(`There is another way for "${name}", which is no request of traffic.ts`);
+  }
+  return ways;
+}
 
 /** For messages about the answers of `serverInOtherWays`. */
 export const inOtherWaysText = (client: Client) =>
@@ -282,7 +288,8 @@ export const inOtherWaysText = (client: Client) =>
 
 /**
  * Lets a server do each request for which it has another way in that way. The answers have to be the same as in the
- * usual way. Returns nothing if the server has no other ways.
+ * usual way. Returns nothing if the server has no other ways. Throws for a question that belongs to no request,
+ * because it would be asked in the usual way without anybody noticing. For the young shop, give it `youngShopOf(shop)`.
  */
 export function serverInOtherWays(shop: ShopServer): ShopServer | undefined {
   const others = otherWaysOf(shop.client);
@@ -291,7 +298,8 @@ export function serverInOtherWays(shop: ShopServer): ShopServer | undefined {
     ...shop,
     ask(method, path, token) {
       const request = REQUESTS.find(({ answerNames }) => answerNames.test(`${method} ${path}`));
-      const other = others.get(request?.name ?? '');
+      if (request === undefined) throw new Error(`"${method} ${path}" belongs to no request`);
+      const other = others.get(request.name);
       return shop.ask(method, other ? pathInWay(path, other) : path, token);
     },
   };

@@ -15,7 +15,7 @@ import {
   requireNoneUnexpected,
   serverInOtherWays,
 } from './answers.ts';
-import { type Client, prepareClients, type ShopServer, startShop } from './clients.ts';
+import { type Client, prepareClients, type ShopServer, startShop, youngShopOf } from './clients.ts';
 import { ordersIn, prepareDatabase } from './database.ts';
 import { productInOpenCart, tokenOf, trackingNumberOf } from './traffic.ts';
 
@@ -110,11 +110,15 @@ const withFreshDatabase = await prepareDatabase(CHECK_SIZE);
 // The connection to PostgreSQL would keep this process alive.
 after(() => setImmediate(() => process.exit()));
 
-const serverInMainWay = (shop: ShopServer): ShopServer | undefined => shop;
-const answersWith = (client: Client, sql: string, chooseWays = serverInMainWay) =>
+const serverInMainWay = (shop: ShopServer) => shop;
+const answersWith = (
+  client: Client,
+  sql: string,
+  chooseWays: (shop: ShopServer) => ShopServer | undefined = serverInMainWay,
+) =>
   withFreshDatabase(async (fresh) => {
     await fresh.database.query(sql);
-    const shop = await startShop(client, fresh.url);
+    const shop = await startShop(client, fresh.url, { youngDatabaseUrl: fresh.url });
     try {
       return await answersOf(chooseWays(shop) ?? shop, fresh);
     } finally {
@@ -158,16 +162,24 @@ const clientWithWrongWays: Client = {
   command: [process.execPath, join(root, 'scripts/shop/planted-ways-app.ts')],
 };
 
-test('wrong other ways are refused, and only they', async () => {
-  assert.deepEqual(problemsOf(expected, await answersWith(clientWithWrongWays, '')), []);
-  const inThem = await answersWith(clientWithWrongWays, '', serverInOtherWays);
-  const names = problemsOf(expected, inThem).map(({ answerName }) => answerName);
-  assert(names.every((name) => /categories|checkout|cart|stored|packing/.test(name)));
-  for (const name of [
-    'GET /categories/1?page=1',
-    'two checkouts of one cart at once: their statuses',
-    'POST /packing many times at once: the orders',
-  ]) {
-    assert(names.includes(name), `${name} is not among ${names.join(', ')}`);
-  }
-});
+for (const [where, shopOf] of [
+  ['the main shop', serverInMainWay],
+  ['the young shop', youngShopOf],
+] as const) {
+  test(`wrong other ways are refused in ${where}, and only they`, async () => {
+    const usual = await answersWith(clientWithWrongWays, '', shopOf);
+    assert.deepEqual(problemsOf(expected, usual), []);
+    const inThem = await answersWith(clientWithWrongWays, '', (server) =>
+      serverInOtherWays(shopOf(server)),
+    );
+    const names = problemsOf(expected, inThem).map(({ answerName }) => answerName);
+    assert(names.every((name) => /categories|checkout|cart|stored|packing/.test(name)));
+    for (const name of [
+      'GET /categories/1?page=1',
+      'two checkouts of one cart at once: their statuses',
+      'POST /packing many times at once: the orders',
+    ]) {
+      assert(names.includes(name), `${name} is not among ${names.join(', ')}`);
+    }
+  });
+}

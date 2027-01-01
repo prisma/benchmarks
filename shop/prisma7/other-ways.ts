@@ -53,6 +53,8 @@ export const otherWaysOf = (prisma: PrismaClient) =>
           });
           // Locks the products in the order of their ids, because two checkouts that lock the same ones in
           // different orders would wait for each other.
+          // This is right only if a product can't stand in an order twice. Otherwise, it reduces the stock by just one
+          // of its quantities, without an error.
           await tx.$executeRaw`
             update "Product" p set stock = p.stock - line.quantity
             from (

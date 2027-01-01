@@ -668,8 +668,8 @@ export const measurementsWithoutFigures = (
 
 /**
  * Removes the figures of every request that a shop didn't answer rightly, and those of its whole traffic.
- * `askedInOtherWays` says how the shop was asked. What it does in another way is checked apart, so a mistake there says
- * nothing about the usual way.
+ * `askedInOtherWays` says how the shop was asked: each request that has another way in that one, and all others in the
+ * usual way. A mistake in another way says nothing about the usual way of the same request.
  */
 export function withoutWrongFigures(
   client: Client,
@@ -683,9 +683,10 @@ export function withoutWrongFigures(
   const isInOtherWay = ({ way, step, task }: Measurement) =>
     isWayOfOneRequest(way) ||
     (measuresOneRequest(step) && client.requestsWithOptionOnlyAlone?.includes(task.name) === true);
-  const isConcerned = (each: Measurement) =>
-    each.conditions.shop.name === shopName && isInOtherWay(each) === askedInOtherWays;
-  const missing = new Map<string, Missing>();
+  const hasOtherWay = (name: string) =>
+    client.otherWays?.[name] !== undefined ||
+    client.requestsWithOptionOnlyAlone?.includes(name) === true;
+  const missing = { usualWay: new Map<string, Missing>(), otherWay: new Map<string, Missing>() };
   // An answer that didn't come also leaves wrong rows behind, so what failed says more than what is wrong.
   const failed = problems.filter(({ reason }) => reason === 'the tool failed');
   const wrong = problems.filter(({ reason }) => reason === 'wrong answers');
@@ -693,13 +694,19 @@ export function withoutWrongFigures(
     const found = REQUESTS.filter(({ answerNames }) => answerNames.test(answerName));
     // A problem that belongs to no request may concern them all.
     const concerned = found.length > 0 ? found : REQUESTS;
-    const whole = concerned.some(({ share }) => share > 0) ? [WHOLE_TRAFFIC] : [];
-    for (const { name } of [...whole, ...concerned]) {
-      if (!missing.has(name)) missing.set(name, { reason, details });
+    for (const { name, share } of concerned) {
+      const isOther = askedInOtherWays && hasOtherWay(name);
+      const inThisWay = isOther ? missing.otherWay : missing.usualWay;
+      const tasks = !isOther && share > 0 ? [WHOLE_TRAFFIC.name, name] : [name];
+      for (const task of tasks) {
+        if (!inThisWay.has(task)) inThisWay.set(task, { reason, details });
+      }
     }
   }
   return measurements.map((each) => {
-    const problem = isConcerned(each) && missing.get(each.task.name);
+    const problem =
+      each.conditions.shop.name === shopName &&
+      missing[isInOtherWay(each) ? 'otherWay' : 'usualWay'].get(each.task.name);
     if (!problem || each.missing?.reason === 'left out on purpose') return each;
     const { figures: _figures, missing: _missing, ...about } = each;
     return { ...about, missing: problem };

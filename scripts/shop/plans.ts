@@ -9,7 +9,8 @@ export const PLANS = {
   full: {
     ...{ warmUpSeconds: FULL_WARM_UP_SECONDS, youngWarmUpSeconds: 10, otherWayWarmUpSeconds: 5 },
     ...{ maximumSeconds: 12, trafficSeconds: 60, aloneSeconds: 30 },
-    // `pg` would use up about 52,000 carts and 68,000 open orders in a full run, calculated from a short one.
+    // Calculated from a short run, a full one uses up at most about 66,000 carts, with `pg`, and 87,000 open orders,
+    // with Prisma 7 on Bun.
     sizes: {
       grown: { ...GROWN, openCarts: 200_000, cartsToCheckOut: 150_000, openOrders: 150_000 },
       young: YOUNG_SIZE,

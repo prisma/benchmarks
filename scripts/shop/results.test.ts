@@ -346,6 +346,15 @@ test('another way of a request is measured alone beside the usual one, and a mis
   );
   assert(without(false).length > 2);
   assert(without(false).every(({ way }) => way.role === 'main'));
+
+  // While the other ways are asked, all other requests are asked in the usual way once more.
+  const inBothRounds = [false, true].map((askedInOtherWays) =>
+    withoutWrongFigures(withOtherWay, all, { shopName: 'grown', askedInOtherWays }, [
+      problem('GET /products/1'),
+    ]),
+  );
+  assert(inBothRounds[0]?.some(({ missing }) => missing?.reason === 'wrong answers'));
+  assert.deepEqual(inBothRounds[0], inBothRounds[1]);
 });
 
 test('the tables show a faster option after the main way, with its limit and CPU time, and only there', () => {
