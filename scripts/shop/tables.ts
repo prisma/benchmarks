@@ -14,6 +14,7 @@ import {
   type Run,
   toolNameOf,
 } from './results.ts';
+import { ANSWERS_FOR_P95 } from './verdicts.ts';
 
 const toolOf = ({ tool, conditions }: Measurement) =>
   `${toolNameOf(tool)}, ${conditions.runtime.split(' ')[0]}`;
@@ -36,7 +37,7 @@ const digits = (value: number) => (value < 10 ? value.toFixed(2) : value.toFixed
 /** The p95 needs enough answers. */
 const medianAndP95Of = (times: Counts) =>
   digits(quantileOf(times, 0.5)) +
-  (sizeOf(times) >= 200 ? `, ${digits(quantileOf(times, 0.95))}` : '');
+  (sizeOf(times) >= ANSWERS_FOR_P95 ? `, ${digits(quantileOf(times, 0.95))}` : '');
 
 /**
  * What limited the throughput. In this order, because with 32 requests under way some nearly always wait
@@ -224,6 +225,21 @@ const caseLabelOf = (each: Measurement) => {
     .join(', ');
 };
 
+/** The counted queries of the same request: the same server, task, way and shop, in each size of the task. */
+export const countedFor = (
+  measurement: Measurement,
+  measurements: readonly Measurement[],
+): Measurement[] =>
+  measurements.filter(
+    (one) =>
+      isCounting(one) &&
+      !isSlowCase(one) &&
+      serverNameOf(one) === serverNameOf(measurement) &&
+      one.task.name === measurement.task.name &&
+      requestOptionOf(one) === requestOptionOf(measurement) &&
+      one.conditions.shop.name === measurement.conditions.shop.name,
+  );
+
 const sum = (numbers: readonly number[]) => numbers.reduce((all, each) => all + each, 0);
 
 /** The mean response time of a request alone, and its parts. Means, because only these add up. */
@@ -255,19 +271,23 @@ const shownRecords = (records: RecordCounts) =>
     .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
     .join(', ') || 'none';
 
-/** What a request loads for its task, and not for the login check. */
+/** What a request loads for its task, by model, and not for the login check. */
+export function loadedRecordsOf(statements: Queries['statements']): Record<string, number> {
+  const all: Record<string, number> = {};
+  for (const { records = {} } of statements) {
+    for (const [model, count] of Object.entries(records)) all[model] = (all[model] ?? 0) + count;
+  }
+  const { Session: _, ...loaded } = all;
+  return loaded;
+}
+
 export function shownLoadedRecords({
   statements,
   recordsInAnswer,
   recordsNotCounted,
 }: Queries): string {
   if (recordsNotCounted) return 'not counted';
-  const all: Record<string, number> = {};
-  for (const { records = {} } of statements) {
-    for (const [model, count] of Object.entries(records)) all[model] = (all[model] ?? 0) + count;
-  }
-  const { Session: _, ...loaded } = all;
-  const shown = shownRecords(loaded);
+  const shown = shownRecords(loadedRecordsOf(statements));
   return shown === shownRecords(recordsInAnswer ?? {}) ? 'the same' : shown;
 }
 
@@ -401,13 +421,7 @@ function queryTablesOf({ measurements }: Run): string[] {
       ? []
       : [
           tableOf(title, some, labelOf, (_, each) => {
-            const same = counted.filter(
-              (one) =>
-                serverNameOf(one) === serverNameOf(each) &&
-                one.task.name === each.task.name &&
-                requestOptionOf(one) === requestOptionOf(each) &&
-                one.conditions.shop.name === each.conditions.shop.name,
-            );
+            const same = countedFor(each, counted);
             if (same.some(({ missing }) => missing)) return 'its queries were not counted';
             const parts = partsOf(each, same);
             if (parts === undefined) return undefined;
@@ -486,7 +500,7 @@ function timedTablesOf(run: Run): string[] {
   const hasRate = (each: Measurement) => !('atOnce' in each.load) && !isSlowCase(each);
   return [
     table(
-      'Response time in ms: median, and 95th percentile if there are at least 200 answers',
+      `Response time in ms: median, and 95th percentile if there are at least ${ANSWERS_FOR_P95} answers`,
       run,
       hasRate,
       ({ responseTimes }) => (responseTimes?.length ? medianAndP95Of(responseTimes) : undefined),

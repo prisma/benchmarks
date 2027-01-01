@@ -343,3 +343,21 @@ A faster option of a whole server goes through all but the step "Traffic". Anoth
 - **A few texts in the published data are by others:** error messages, SQL, and the names of the processor, the system and the packages. They have a limited length, and none of them is on the page or in an issue.
 - **Two things can't be prevented by any check:** numbers that are false but plausible, and nights that are refused because something on that machine spoils their files on purpose.
 - **An issue with the label `shop-nights`** says when a night is missing, ended early, or has answers that were wrong. It closes by itself.
+
+### Answers from its nights
+
+**One command answers one question from several nights,** such as how long a checkout takes with each tool:
+
+```bash
+git fetch origin shop-nights && git worktree add .builds/nights origin/shop-nights
+pnpm shop:answer .builds/nights/results /orm/checkout/postgresql/newest/node/alone
+```
+
+It writes the answer as JSON and as Markdown, below `.builds/shop-answers`. An address names a page, the database, a night or `newest`, the runtime, and a view such as `alone`, `traffic-400` or `way-fewer-calls`. `/` is all requests at a glance, and `/orm/under-load` the whole traffic. An address that doesn't exist is refused, with those that do. Until the nights count, every answer says that it isn't to be cited.
+
+- **`scripts/shop/verdicts.ts` has all rules:** the median of the last seven nights, when a tool fails at a load, and from which difference on one counts as faster. Whatever shows results takes them from there. To change a limit, add one with its first night to `LIMITS`, and leave the old one, because answers for earlier nights still name it. [results.md](projects/benchmarks-page/results.md#when-a-tool-counts-as-faster-or-slower) explains them.
+- **`scripts/shop/site/written.ts` has what a person wrote:** the description of each task, and for three of them the cause of a difference and what to write instead.
+- **The code in an answer is that of the newest night,** cut out of its commit. A commit that isn't in the history of your checkout isn't used, so fetch all of it.
+- **No text by others is in an answer.** To show the SQL of a release, read each text and put a copy into `scripts/shop/site/read-sql/<id>.sql`, exactly as it was sent. Only then does a cause count as confirmed, and only as long as the tool sends the same SQL.
+- **Only the date of an unreleased build comes from the network,** from GitHub. Without it, the answer leaves it out.
+- **The tests make their nights** from a part of the one of 1 January 2027, `scripts/shop/site/real-night.json.gz`.
