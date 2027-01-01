@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { KINDS, type KindName, shownCall } from '../../../shop/caller.ts';
 import { POSTGRES_SETTINGS } from '../postgres-settings.ts';
 import { plainTextOf, type Run, readRun } from '../results.ts';
 import { clients, measured, missing, night, without } from './example.ts';
@@ -78,6 +79,15 @@ test('a real file is read as it is', () => {
   assert.match(REAL, /\\n/);
   assert.deepEqual(asWritten(read(REAL)), JSON.parse(REAL));
   assert.match(shownOf(read(REAL)), /Prisma 7 7\.10\.1/);
+});
+
+test('each kind of call without a server is read by the name that the counting gives it', () => {
+  const request = places.find((place) => place.at(-1) === 'request');
+  assert(request);
+  for (const name of Object.keys(KINDS) as KindName[]) {
+    const call = shownCall(name, 12, { customers: 10_000, products: 5000 });
+    assert.equal(valueAt(read(withAt([request], () => call)), request), call);
+  }
 });
 
 test('whatever stands at a place of a real file, nothing of it is shown', () => {

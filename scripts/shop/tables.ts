@@ -5,6 +5,7 @@ import type { RecordCounts } from './records.ts';
 import {
   DATABASE_CORES,
   type Figures,
+  isSingleCall,
   isSlowCase,
   isWayOfOneRequest,
   type Measurement,
@@ -12,6 +13,7 @@ import {
   plainTextOf,
   type Queries,
   type Run,
+  SINGLE_CALLS,
   toolNameOf,
 } from './results.ts';
 
@@ -383,9 +385,57 @@ function slowQueryTablesOf({ measurements }: Run): string[] {
   ];
 }
 
+const WAYS_OF_SINGLE_CALLS = [
+  [1, 'one at a time'],
+  [
+    10,
+    'ten always under way, as on a busy server. There, a call mostly waits for the others, and Prisma 7 joins findUnique calls that start together into one query',
+  ],
+] as const;
+
+/** The calls without a web server, in the order of their list. */
+function singleCallTablesOf({ measurements }: Run): string[] {
+  const all = SINGLE_CALLS.flatMap((name) => measurements.filter(({ task }) => task.name === name));
+  const timed = all.filter((each) => !isCounting(each));
+  const counted = all.filter(isCounting);
+  const show = (
+    some: readonly Measurement[],
+    title: string,
+    figuresOf: (figures: Figures) => string | undefined,
+  ) => (some.length === 0 ? [] : [tableOf(title, some, caseLabelOf, figuresOf)]);
+  return [
+    ...WAYS_OF_SINGLE_CALLS.flatMap(([atOnce, how]) =>
+      show(
+        timed.filter(({ load }) => 'atOnce' in load && load.atOnce === atOnce),
+        `Single calls without a web server, ${how}. CPU time of the process for each call, and median duration, in ms, with nothing added to the distance to the database`,
+        ({ responseTimes, cpuMsPerRequest: cpu }) =>
+          responseTimes?.length && cpu !== undefined
+            ? `${cpu.toFixed(3)}, ${digits(quantileOf(responseTimes, 0.5))}`
+            : undefined,
+      ),
+    ),
+    ...show(
+      counted,
+      'Single calls: the number of queries, and how many stand in the longest chain',
+      numbersOf,
+    ),
+    ...show(
+      counted,
+      'Single calls: rows that the database looked at → rows that it returned, and their bytes',
+      rowsOf,
+    ),
+    ...recordsTablesOf(
+      'Single calls: records in the answer, and those that each tool loads for it',
+      counted,
+    ),
+  ];
+}
+
 /** The queries of each request, and where its time goes. Older files have no queries. */
 function queryTablesOf({ measurements }: Run): string[] {
-  const counted = measurements.filter((each) => isCounting(each) && !isSlowCase(each));
+  const counted = measurements.filter(
+    (each) => isCounting(each) && !isSlowCase(each) && !isSingleCall(each),
+  );
   if (counted.length === 0) return [];
   const labelOf = caseLabelOf;
   // The requests are measured in a random order, so this puts them into that of the counting.
@@ -564,6 +614,7 @@ export function tablesOf(run: Run): string {
       : []),
     ...queryTablesOf(run),
     ...slowQueryTablesOf(run),
+    ...singleCallTablesOf(run),
     ...(isLate
       ? [
           `"Sent late" means that the load generator sent at least 5% of these requests over ${LATE_MS} ms after they were due. The response times include that.`,

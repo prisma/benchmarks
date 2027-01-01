@@ -34,6 +34,7 @@ import {
   clientNameOf,
   type ForeignText,
   foreignText,
+  isSingleCall,
   type Measurement,
   type Missing,
   plainTextOf,
@@ -42,11 +43,20 @@ import {
   writeRun,
 } from './results.ts';
 import {
+  countSingleCalls,
+  measureSingleCalls,
+  singleAnswersOf,
+  singleProblemsOf,
+  startCaller,
+  withoutWrongCalls,
+} from './single-calls.ts';
+import {
   measurementsWithoutFigures,
   measureSlowQueries,
   measureSteps,
   missingAfter,
   SERVER_MEMORY_GB,
+  singleStepsOf,
   slowStepsOf,
   stepsOf,
   withoutWrongFigures,
@@ -167,6 +177,56 @@ await main(async () => {
     ),
   }))().finally(model.stop);
 
+  const limits = { cores: [serverCore], memoryGb: SERVER_MEMORY_GB };
+  const expectedOfCalls = await shops.grown(async (fresh) => {
+    const caller = startCaller(reference, fresh.url, fresh.size, limits);
+    return singleAnswersOf(caller, fresh).then(requireNoneUnexpected).finally(caller.stop);
+  });
+  /** In a process of their own, which is asked before and after, as a server is. */
+  async function measureCalls(
+    client: Client,
+    counted: readonly Measurement[],
+  ): Promise<Measurement[]> {
+    const problems: Problem[] = [];
+    const measured = await (async () => {
+      if (client.installError) throw new Error('It is not installed.');
+      const caller = await shops.grown(async (fresh) => {
+        const started = startCaller(client, fresh.url, fresh.size, limits);
+        problems.push(...(await singleProblemsOf(started, fresh, expectedOfCalls)));
+        return started;
+      });
+      try {
+        const figures = await shops.grown((fresh) =>
+          measureSingleCalls({
+            client,
+            caller,
+            database,
+            fresh,
+            loadCore: loadCore as number,
+            plan,
+          }),
+        );
+        if (caller.isRunning()) {
+          problems.push(
+            ...(await shops.grown((fresh) => singleProblemsOf(caller, fresh, expectedOfCalls))),
+          );
+        }
+        return figures;
+      } finally {
+        caller.stop();
+      }
+    })().catch((error: unknown) => {
+      const missing: Missing = client.installError
+        ? { reason: 'not installed', details: foreignText(client.installError) }
+        : missingAfter(error);
+      console.error(`  The single calls could not be measured: ${plainTextOf(missing.details)}`);
+      const steps = singleStepsOf(plan, client);
+      return measurementsWithoutFigures(client, plan, database.version, missing, steps);
+    });
+    for (const { details } of problems) console.error(`  ${details}`);
+    return withoutWrongCalls([...counted, ...measured], problems);
+  }
+
   const suppliesUsed: Record<string, SuppliesUsed[string]> = {};
   /** A client that starts to answer wrongly may look fast, so the same server is asked before and after. */
   async function measure(
@@ -238,9 +298,13 @@ await main(async () => {
 
   const minutesOf = (client: Client) =>
     Math.ceil(
-      [...stepsOf(plan, client), ...slowStepsOf(plan, client)].reduce(
+      [
+        ...stepsOf(plan, client),
+        ...slowStepsOf(plan, client),
+        ...singleStepsOf(plan, client),
+      ].reduce(
         (sum, { seconds, leftOut }) => sum + (leftOut ? 0 : seconds),
-        0,
+        client.singleCalls ? plan.singleWarmUpSeconds : 0,
       ) / 60,
     );
   const measurements: Measurement[] = [];
@@ -250,7 +314,8 @@ await main(async () => {
     // Nothing is timed here, so the answers may come without a delay on the network.
     network.setRoundTrip(0);
     const counted = await measureQueries(client, plan, database);
-    Object.assign(sqlTexts, counted.sqlTexts);
+    const countedCalls = await countSingleCalls(client, plan, database);
+    Object.assign(sqlTexts, counted.sqlTexts, countedCalls.sqlTexts);
     network.setRoundTrip(1);
     let shop: ShopServer | undefined;
     try {
@@ -264,10 +329,16 @@ await main(async () => {
       console.error(`  ${plainTextOf(missing.details)}`);
       measurements.push(
         ...counted.measurements,
-        ...measurementsWithoutFigures(client, plan, database.version, missing),
+        ...measurementsWithoutFigures(client, plan, database.version, missing, [
+          ...stepsOf(plan, client),
+          ...slowStepsOf(plan, client),
+        ]),
       );
     } finally {
       shop?.stop();
+    }
+    if (client.singleCalls) {
+      measurements.push(...(await measureCalls(client, countedCalls.measurements)));
     }
     writeRun(file, { ...about, sqlTexts, suppliesUsed, measurements });
   }
@@ -276,7 +347,7 @@ await main(async () => {
   // A tool that fails at some load is a result. One without any figures points to a mistake of ours.
   const withFigures = new Set(
     measurements
-      .filter(({ figures, step }) => figures && step !== 'counting queries')
+      .filter((each) => each.figures && each.step !== 'counting queries' && !isSingleCall(each))
       .map(({ tool, way, conditions }) => clientNameOf(tool, way, conditions.runtime)),
   );
   const refused = measurements.filter(

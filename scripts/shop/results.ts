@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import type { KindName } from '../../shop/caller.ts';
 import type { Counts } from './counts.ts';
 import type { Pause } from './pauses.ts';
 import type { RecordCounts } from './records.ts';
@@ -31,6 +32,14 @@ export const plainTextOf = (text: ForeignText) => (text as unknown as TextByOthe
 
 // The lists of names that a results file may hold. nights/reader.ts refuses all others.
 export const TOOLS = ['pg', 'Prisma 7', 'Prisma 8'] as const;
+/** Each is a kind of call by itself, without a web server (see shop/caller.ts). */
+export const SINGLE_CALLS = [
+  ...(['read 1 customer', 'read 50 customers', 'read 5,000 customers'] as const),
+  'read 50 customers with their latest 3 orders',
+  ...(['create 1 product', 'update 1 product', 'upsert 1 product', 'delete 1 product'] as const),
+  ...(['create 100 products', 'add up the orders of 50 customers'] as const),
+  ...(['read the latest order of each of 50 customers', 'take the next open order'] as const),
+] as const satisfies readonly KindName[];
 export const TASKS = [
   ...(['whole traffic', 'product page', 'category', 'add to cart', 'my orders'] as const),
   ...(['checkout', 'customers with their latest orders'] as const),
@@ -39,6 +48,7 @@ export const TASKS = [
   // Only for the patterns that make an app slow (see cases.ts).
   ...(['check out with a payment', 'add new products', 'load a price list'] as const),
   ...(['import a customer', 'sales by day'] as const),
+  ...SINGLE_CALLS,
 ] as const;
 export type Task = (typeof TASKS)[number];
 export const TASK_SIZES = [
@@ -154,6 +164,8 @@ export const STEPS = [
   'slow queries',
   /** Checkouts with a payment in one of the two ways, and the product pages that other customers ask for meanwhile. */
   'payments beside product pages',
+  /** One kind of call, one at a time or ten always under way, in a process without a web server. */
+  'single calls',
   /** One request at a time, without timing. */
   'counting queries',
 ] as const;
@@ -222,6 +234,9 @@ export const isSlowCase = ({ step, conditions: { taskSize } }: Measurement): boo
   step === 'payments beside product pages' ||
   (taskSize !== undefined && taskSize.share === undefined);
 
+export const isSingleCall = ({ task }: Measurement): boolean =>
+  SINGLE_CALLS.some((name) => name === task.name);
+
 export const REASONS = [
   ...(['above 80% of the maximum', 'wrong answers'] as const),
   /** A result of the tool in this step. */
@@ -283,7 +298,7 @@ export interface FailedRequests {
 
 /** What a server sent to PostgreSQL for one request, `BEGIN`, `COMMIT` and the login check included. */
 export interface Queries {
-  /** The request that was counted, such as `GET /categories/1?page=3`. */
+  /** The request that was counted, such as `GET /categories/1?page=3`, or the call, such as `customers(77, 50)`. */
   readonly request: string;
   /** In the order in which they were sent. */
   readonly statements: {

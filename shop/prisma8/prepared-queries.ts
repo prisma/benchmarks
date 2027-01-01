@@ -126,9 +126,11 @@ export async function openPreparedCalls(databaseUrl: string): Promise<Calls> {
     async addToCart(cartId, id) {
       if ((await productId.query(runtime, { id })) === null) return null;
       let counted = 0;
+      // Why it is repeated, and needs `conflictOn`, stands in calls.ts.
       while (counted === 0) {
         counted = await CartItem.createAndCount([{ cartId, productId: id, quantity: 1 }], {
           onConflict: 'skip',
+          conflictOn: ['cartId', 'productId'],
         });
         if (counted === 0) {
           counted = await CartItem.where({ cartId, productId: id }).updateAndCount(

@@ -1,5 +1,7 @@
+import { dirname } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import type pg from 'pg';
+import { KINDS } from '../../shop/caller.ts';
 import { shuffled } from '../tools.ts';
 import type { Problem } from './answers.ts';
 import { indexesOf, type SlowCase, slowCasesOf } from './cases.ts';
@@ -24,6 +26,7 @@ import {
   type Missing,
   type Observed,
   plainTextOf,
+  SINGLE_CALLS,
   type Step,
   type Supplies,
   type SuppliesUsed,
@@ -44,7 +47,7 @@ import { coreBusyMs, cpuReaderOf, highestMemoryOf, isRunning, stolenMs } from '.
 
 export const SERVER_MEMORY_GB = 2;
 /** The default of all three tools. */
-const CONNECTIONS = 10;
+export const CONNECTIONS = 10;
 /** Enough that the server always has a request waiting. */
 const AS_MANY_AS_POSSIBLE = { atOnce: 32 };
 const HIGHEST_SHARE_OF_MAXIMUM = 0.8;
@@ -150,6 +153,9 @@ export interface Plan {
   readonly manyCaseAnswers: number;
   /** For the payments beside product pages. */
   readonly paymentSeconds: number;
+  /** For the calls without a web server: all kinds together, and then each by itself, in each of its two ways. */
+  readonly singleWarmUpSeconds: number;
+  readonly singleSeconds: number;
 }
 
 export interface PlannedStep {
@@ -222,6 +228,44 @@ export const slowStepsOf = (plan: Plan, client: Client): PlannedStep[] => {
     },
   );
 };
+
+/** The file of the calls that the shop makes, too. All others are in single-calls.ts. */
+const FILES_OF_SHOP_CALLS: Partial<Record<(typeof KINDS)[keyof typeof KINDS]['method'], string>> = {
+  customerList: 'calls.ts',
+  customersWithSpending: 'calls.ts',
+  takeOrderToPack: 'calls.ts',
+  addProducts: 'more-calls.ts',
+};
+
+/** One at a time tells what a call costs, and as many as there are connections, what changes on a busy server. */
+const CALLS_AT_ONCE = [1, CONNECTIONS];
+
+/** Each kind of call by itself, in a random order. They have a process of their own (see single-calls.ts). */
+export const singleStepsOf = (
+  plan: Plan,
+  { way, singleCalls }: Client,
+  callsAtOnce: readonly number[] = CALLS_AT_ONCE,
+): (PlannedStep & { readonly load: { readonly atOnce: number } })[] =>
+  singleCalls === undefined
+    ? []
+    : shuffled(SINGLE_CALLS.flatMap((name) => callsAtOnce.map((atOnce) => ({ name, atOnce })))).map(
+        ({ name, atOnce }) => ({
+          ...{ step: 'single calls', shopName: 'grown', load: { atOnce } },
+          ...{ seconds: plan.singleSeconds, roundTripMs: 0 },
+          requests: [
+            {
+              ...{ name, version: 1, share: 0, answerNames: /^$/ },
+              next() {
+                throw new Error(`"${name}" is no request to a server.`);
+              },
+            },
+          ],
+          way: {
+            role: 'main',
+            code: `${dirname(way.code)}/${FILES_OF_SHOP_CALLS[KINDS[name].method] ?? 'single-calls.ts'}`,
+          },
+        }),
+      );
 
 export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
   const { way, requestsAlone, requestsWithOptionOnlyAlone = [], otherWays = {} } = client;
@@ -313,7 +357,8 @@ const leftOutBecause = (why: string): Missing => ({
 });
 
 const measuresOneRequest = (step: Step) =>
-  step.startsWith('alone') || step === 'slow queries' || step === 'counting queries';
+  step.startsWith('alone') ||
+  ['slow queries', 'single calls', 'counting queries'].some((one) => one === step);
 
 type Description = Omit<Measurement, 'start' | 'figures' | 'missing'>;
 
@@ -863,7 +908,11 @@ export const measurementsWithoutFigures = (
   plan: Plan,
   database: string,
   missing: Missing,
-  steps: readonly PlannedStep[] = [...stepsOf(plan, client), ...slowStepsOf(plan, client)],
+  steps: readonly PlannedStep[] = [
+    ...stepsOf(plan, client),
+    ...slowStepsOf(plan, client),
+    ...singleStepsOf(plan, client),
+  ],
 ): Measurement[] =>
   steps
     .filter(({ onlyPrepares }) => !onlyPrepares)

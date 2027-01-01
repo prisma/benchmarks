@@ -58,6 +58,8 @@ export interface Client {
     /** The file with its faster options for loading a price list and importing a customer. */
     readonly fasterWritesIn?: string;
   };
+  /** If it also makes the calls of shop/caller.ts: how to start the process for them. */
+  readonly singleCalls?: { readonly command: string[] };
   /** Its name and version. */
   readonly runtime: string;
   readonly command: string[];
@@ -134,7 +136,10 @@ export async function prepareClients(
   const packages = packagesIn(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8'));
   const pg = { name: 'pg' as const, version: dependencies.pg, packages };
   const prisma7 = { name: 'Prisma 7' as const, version: dependencies['@prisma/client'], packages };
-  const ways: (Omit<Client, 'name' | 'runtime' | 'command'> & { app: string })[] = [
+  const ways: (Omit<Client, 'name' | 'runtime' | 'command' | 'singleCalls'> & {
+    app: string;
+    singleCallsApp?: string;
+  })[] = [
     {
       tool: pg,
       way: { role: 'main', code: 'shop/pg/calls.ts' },
@@ -152,6 +157,7 @@ export async function prepareClients(
         },
       },
       app: join(root, 'shop/pg/app.ts'),
+      singleCallsApp: join(root, 'shop/pg/single-calls-app.ts'),
     },
     {
       tool: pg,
@@ -174,6 +180,7 @@ export async function prepareClients(
         fasterWritesIn: 'shop/prisma7/other-ways.ts',
       },
       app: join(root, 'shop/prisma7/app.ts'),
+      singleCallsApp: join(root, 'shop/prisma7/single-calls-app.ts'),
     },
     {
       tool: prisma7,
@@ -229,6 +236,7 @@ export async function prepareClients(
         fasterWritesIn: 'shop/prisma8/other-ways.ts',
       },
       app: join(folder, 'app.ts'),
+      singleCallsApp: join(folder, 'single-calls-app.ts'),
     });
     // Not the first that could be installed, or another build would have the option in such a night.
     if (about.tool.build !== builds[0]) continue;
@@ -247,12 +255,13 @@ export async function prepareClients(
     // Not `.bin/bun`: that is a script which starts Bun, and stopping it would leave Bun running.
     { name: `Bun ${pinnedVersion('bun')}`, program: join(root, 'node_modules/bun/bun') },
   ];
-  return ways.flatMap(({ app, ...about }) =>
+  return ways.flatMap(({ app, singleCallsApp, ...about }) =>
     runtimes.map((runtime) => ({
       ...about,
       name: clientNameOf(about.tool, about.way, runtime.name),
       runtime: runtime.name,
       command: [runtime.program, app],
+      ...(singleCallsApp && { singleCalls: { command: [runtime.program, singleCallsApp] } }),
     })),
   );
 }
@@ -289,7 +298,7 @@ export interface ShopServer {
   stop(): void;
 }
 
-const LONGEST_ERROR = 2000;
+export const LONGEST_ERROR = 2000;
 
 /**
  * A server didn't start or answer, or too many of its requests failed. Throw it only where that was seen:
@@ -304,7 +313,7 @@ export class ToolFailed extends Error {
 }
 
 /** The cores and the memory that a server may use. */
-interface Limits {
+export interface Limits {
   readonly cores: number[];
   readonly memoryGb: number;
 }

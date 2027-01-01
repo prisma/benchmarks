@@ -15,6 +15,8 @@ export const PLANS = {
       caseAnswers: 50,
       manyCaseAnswers: 250,
       paymentSeconds: 30,
+      singleWarmUpSeconds: 120,
+      singleSeconds: 5,
     },
     // Calculated from a short run, a full one uses up at most about 102,000 carts, with `pg` on Bun, and 118,000 open
     // orders, with Prisma 7 on Bun. In each step that sends as many as possible, up to 4,800 of them are for requests
@@ -33,6 +35,8 @@ export const PLANS = {
       caseAnswers: 5,
       manyCaseAnswers: 5,
       paymentSeconds: 3,
+      singleWarmUpSeconds: 3,
+      singleSeconds: 0.25,
     },
     // A short run uses up about 20,000 carts and 27,000 open orders, most of them for requests that were read ahead.
     sizes: {
