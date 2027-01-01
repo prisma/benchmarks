@@ -335,7 +335,9 @@ test('the tables show the queries, and divide the mean response time into its pa
         ...each.figures,
         databaseMsPerRequest: 0.25,
         responseTimes: countsOf([9000, 7000]),
-        machine: { ...each.figures.machine, measuredRoundTripMs: [1.1, 1.3] as [number, number] },
+        ...(each.figures.machine && {
+          machine: { ...each.figures.machine, measuredRoundTripMs: [1.1, 1.3] as [number, number] },
+        }),
       },
     }),
   }));
