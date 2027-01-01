@@ -200,13 +200,15 @@ await main(async () => {
     const measured = await shops.grown((grown) =>
       measureSteps({
         ...{ ...setting, grown },
+        noteSupplies(used) {
+          suppliesUsed[client.name] = used;
+        },
         async withYoung(use) {
           await ask('young');
           return shops.young(use);
         },
       }),
     );
-    suppliesUsed[client.name] = measured.suppliesUsed;
     await ask('grown');
     await ask('young');
     await askSlow();
@@ -221,7 +223,7 @@ await main(async () => {
       });
     await askSlow();
     for (const { details } of slowProblems) console.error(`  ${details}`);
-    const all = withoutWrongCases([...counted, ...measured.measurements, ...slow], slowProblems);
+    const all = withoutWrongCases([...counted, ...measured, ...slow], slowProblems);
     return found.reduce((rest, { problems, ...how }) => {
       const where = [
         how.shopName === 'young' && 'In the young shop: ',

@@ -123,8 +123,8 @@ export interface Run {
   readonly sqlTexts?: Readonly<Record<string, ForeignText>>;
   /**
    * By the name of the server, as in `clientOrder`. A server that ended early has used up less than usual. Older files
-   * don't say it, nor does any for a server on which the benchmark itself failed between two steps. The counting of
-   * queries and the slow queries have copies of the shops of their own, and don't count here.
+   * don't say it, nor does any for a server that didn't start. The counting of queries and the slow queries have copies
+   * of the shops of their own, and don't count here.
    */
   readonly suppliesUsed?: SuppliesUsed;
   readonly measurements: Measurement[];

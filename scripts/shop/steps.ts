@@ -26,6 +26,7 @@ import {
   plainTextOf,
   type Step,
   type Supplies,
+  type SuppliesUsed,
   type Task,
   type Way,
 } from './results.ts';
@@ -381,6 +382,8 @@ interface MeasuringOptions {
 interface MeasureStepsOptions extends MeasuringOptions {
   readonly grown: FreshDatabase;
   readonly withYoung: WithFreshDatabase;
+  /** Also called if the steps fail, for example because the carts ran out. */
+  noteSupplies(used: SuppliesUsed[string]): void;
 }
 
 /** From which the random traffic of a step follows. It doesn't have the way, so that all ways get the same requests. */
@@ -615,23 +618,29 @@ async function measuringOf(setting: MeasuringOptions) {
   return { open, measureAll, oldWorkIsDone, measurements, suppliesUsed };
 }
 
-export async function measureSteps({ grown, withYoung, ...setting }: MeasureStepsOptions): Promise<{
-  readonly measurements: Measurement[];
-  readonly suppliesUsed: Partial<Record<ShopName, Supplies>>;
-}> {
+export async function measureSteps({
+  grown,
+  withYoung,
+  noteSupplies,
+  ...setting
+}: MeasureStepsOptions): Promise<Measurement[]> {
   const { open, measureAll, oldWorkIsDone, measurements, suppliesUsed } =
     await measuringOf(setting);
   await open(grown, 'grown');
   const steps = stepsOf(setting.plan, setting.client);
   const firstInYoung = steps.findIndex(({ shopName }) => shopName === 'young');
-  await measureAll(steps.slice(0, firstInYoung));
-  // `withYoung` asks the server questions first, and it could answer them too late while it is busy.
-  await oldWorkIsDone();
-  await withYoung(async (young) => {
-    await open(young, 'young');
-    await measureAll(steps.slice(firstInYoung));
-  });
-  return { measurements, suppliesUsed: suppliesUsed() };
+  try {
+    await measureAll(steps.slice(0, firstInYoung));
+    // `withYoung` asks the server questions first, and it could answer them too late while it is busy.
+    await oldWorkIsDone();
+    await withYoung(async (young) => {
+      await open(young, 'young');
+      await measureAll(steps.slice(firstInYoung));
+    });
+  } finally {
+    noteSupplies(suppliesUsed());
+  }
+  return measurements;
 }
 
 /**
