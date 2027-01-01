@@ -490,18 +490,25 @@ async function measuringOf(setting: MeasuringOptions) {
       };
       return { machine, databaseMs, passed, serverMs: last.server - first.server };
     };
-    const { machine, databaseMs, passed, serverMs } = await readState().catch((error: unknown) => {
-      // That the tool failed is known already, and must not be taken for a failure of the test.
-      throw tooMany ? failed : error;
-    });
     const pauses = { delayThresholdMs: DELAY_THRESHOLD_MS, each: pausesOf(sent) };
     if (tooMany) {
+      // That the tool failed is known already, and must not be taken for a failure of the test.
+      const state = await readState().catch((error: unknown) => {
+        const reason = String(error).replace(/\s+/g, ' ');
+        console.error(`  The state of the machine in a step that failed is not known: ${reason}`);
+        return undefined;
+      });
       failed.observed = {
-        inAll: { ...timesOf(sent, load), ...(!measuresOneRequest(step) && { pauses }), machine },
+        inAll: {
+          ...timesOf(sent, load),
+          ...(!measuresOneRequest(step) && { pauses }),
+          ...(state && { machine: state.machine }),
+        },
         inKind: (kind) => timesOf(onlyKind(sent, kind), load),
       };
       throw failed;
     }
+    const { machine, databaseMs, passed, serverMs } = await readState();
     const figures: TimedFigures = {
       perSecond: (answers * 1000) / passed,
       ...(failed && { failedRequests: failed }),
@@ -858,6 +865,8 @@ export function withoutWrongFigures(
       each.conditions.shop.name === shopName &&
       missing[isInOtherWay(each) ? 'otherWay' : 'usualWay'].get(each.task.name);
     if (!problem || each.missing?.reason === 'left out on purpose') return each;
+    // The step has no figures already, and what was seen in it says more.
+    if (each.missing?.failedRequests) return each;
     const { figures: _figures, missing: _missing, ...about } = each;
     return { ...about, missing: problem };
   });

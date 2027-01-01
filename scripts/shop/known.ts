@@ -21,6 +21,7 @@ import { PLANS } from './plans.ts';
 import { postgresFromParent, rerunInNetworkOf, startMeasuredPostgres } from './postgres.ts';
 import { type CountedCase, countQueries, prepareToCount } from './queries.ts';
 import { type QueryLog, startQueryLog } from './query-log.ts';
+import type { Measurement } from './results.ts';
 import { measureSlowQueries } from './steps.ts';
 import {
   type Load,
@@ -205,18 +206,19 @@ test('a case whose index can not be made has no figures, and all others have the
 });
 
 test('a step in which half of the requests fail says what was seen all the same', async () => {
-  const answers = 6;
+  const answers = 4;
   const measurements = await measureCases('scripts/shop/planted-failures-app.ts', { answers });
-  const failed = measurements.filter(({ task }) => task.name.startsWith('customers with'));
-  assert.ok(failed.length > 0 && failed.length < measurements.length);
-  for (const each of measurements) assert.equal(each.figures === undefined, failed.includes(each));
+  const isPlanted = ({ conditions }: Measurement) => conditions.taskSize?.name === '50 customers';
+  const failed = measurements.filter(isPlanted);
+  assert.equal(failed.length, 4);
+  for (const each of measurements) assert.equal(each.figures === undefined, isPlanted(each));
   for (const { missing } of failed) {
     assert.equal(missing?.reason, 'the tool failed');
     assert.equal(missing.failedRequests?.failed, answers / 2);
     const { responseTimes = [], machine } = missing.observed ?? {};
     assert.equal(sizeOf(responseTimes), answers / 2);
     assert.ok(machine);
-    isBetween(machine.busyCores.server, 0.001, 1.1, 'busy cores of the server');
+    isBetween(machine.busyCores.server, 0, 1.1, 'busy cores of the server');
     isBetween(machine.measuredRoundTripMs[0], 0.9, 6, 'round trip before the step');
   }
 });

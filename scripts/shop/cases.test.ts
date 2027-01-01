@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { indexesOf, slowCasesOf, slowQuestionsOf, withoutWrongCases } from './cases.ts';
 import type { Client } from './clients.ts';
 import { PLANS } from './plans.ts';
-import { type Measurement, plainTextOf } from './results.ts';
+import { foreignText, type Measurement, plainTextOf } from './results.ts';
 import { describe, type PlannedStep, seedOf, slowStepsOf } from './steps.ts';
 import { type Load, type RequestKind, randomOf, type Stock, trafficOf } from './traffic.ts';
 
@@ -184,4 +184,13 @@ test('a wrong answer takes the figures of that way in all sizes, and no others',
     assert(missing);
     assert.equal(plainTextOf(missing.details), 'so and so');
   }
+
+  // What was seen in a step in which too many requests failed stays.
+  const failedRequests = { failed: 2, sent: 4, firstFailure: foreignText('no answer') };
+  const failed = measured.map(({ figures: _, ...each }): Measurement => {
+    const details = foreignText('2 of 4 requests failed');
+    return { ...each, missing: { reason: 'the tool failed', details, failedRequests } };
+  });
+  const problem = { question, reason: 'wrong answers' as const, details: 'so and so' };
+  assert.deepEqual(withoutWrongCases(failed, [problem]), failed);
 });

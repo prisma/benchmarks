@@ -278,7 +278,8 @@ export const withoutWrongCases = (
       ({ question: { task, way } }) =>
         isSlowCase(each) && each.task.name === task && each.way.option === way.option,
     );
-    if (found === undefined) return each;
+    // If too many requests failed, there are no figures already, and what was seen in the step says more.
+    if (found === undefined || each.missing?.failedRequests) return each;
     const { figures: _figures, missing: _missing, ...about } = each;
     const { reason, details } = found;
     return { ...about, missing: { reason, details: foreignText(details) } };

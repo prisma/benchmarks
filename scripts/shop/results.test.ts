@@ -7,7 +7,14 @@ import type { Problem } from './answers.ts';
 import { type Client, ToolFailed } from './clients.ts';
 import { countsOf } from './counts.ts';
 import { GROWN, YOUNG } from './database.ts';
-import { foreignText, type Measurement, type Run, readRun, writeRun } from './results.ts';
+import {
+  foreignText,
+  type Measurement,
+  type Missing,
+  type Run,
+  readRun,
+  writeRun,
+} from './results.ts';
 import {
   cpuOverTimeOf,
   failuresIn,
@@ -137,6 +144,22 @@ test('a request that was not answered is a failure, also if it left wrong rows b
   assert.equal(reasons['checkout'], 'the tool failed');
   assert.equal(reasons['product page'], 'wrong answers');
   assert.equal(reasons['my orders'], undefined);
+});
+
+test('what was seen in a step in which too many requests failed stays, also if answers are wrong later', () => {
+  const observed = { responseTimes: countsOf([1000]) };
+  const failedRequests = { failed: 2, sent: 4, firstFailure: foreignText('no answer') };
+  const details = foreignText('2 of 4 requests failed');
+  const missing: Missing = { reason: 'the tool failed', details, failedRequests, observed };
+  const [first, ...others] = inGrown.map(({ figures: _, ...each }) => ({ ...each, missing }));
+  assert(first);
+  // Without the number of failed requests, nothing was seen that could be lost.
+  const ended = { ...first, missing: { reason: 'the tool failed' as const, details } };
+  const after = withoutWrongFigures(client, [ended, ...others], usualIn('grown'), [
+    problem('something else'),
+  ]);
+  assert.deepEqual(after.slice(1), others);
+  assert.equal(after[0]?.missing?.reason, 'wrong answers');
 });
 
 test('only an error that says so blames the tool', () => {

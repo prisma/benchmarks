@@ -234,8 +234,9 @@ export interface Missing {
 
 /**
  * What was seen in a step in which over 1% of the requests failed. It helps to find the cause, and is never a result of
- * the tool: only the answers that came have a time, so a tool would look faster the more of its requests fail. Older
- * files don't have it.
+ * the tool: only the answers that came have a time, so a tool would look faster the more of its requests fail. The busy
+ * and stolen cores are averages over the whole step here, and in `Figures` from the first request to the last answer.
+ * Without `machine`, its state could not be read. Older files don't have any of this.
  */
 export type Observed = Pick<Figures, 'responseTimes' | 'sendDelays' | 'pauses' | 'machine'>;
 
