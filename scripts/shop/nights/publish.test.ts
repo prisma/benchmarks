@@ -85,7 +85,7 @@ test('a good night is published once, and closes the issue', (t) => {
   const { add, publish, page, hasIssue } = standIns(t);
   assert.match(publish().changes, /POST .*There are no results of a night yet/);
   assert.ok(hasIssue());
-  const run = night(good, hoursAgo(9));
+  const run = night(good, hoursAgo(15));
   add(run);
   const { status, files, stderr } = publish();
   assert.equal(status, 0, stderr);
@@ -99,9 +99,9 @@ test('a night that ended early is published, and an issue says so, with a commen
   const { add, publish } = standIns(t);
   add(night(measured(latest), hoursAgo(33)));
   assert.match(publish().changes, /No results have come since/);
-  add(night(measured(latest), hoursAgo(9)));
+  add(night(measured(latest), hoursAgo(15)));
   assert.match(publish().changes, /comments .*1 of 3 servers/);
-  add(night(measured(latest), hoursAgo(8)));
+  add(night(measured(latest), hoursAgo(14)));
   assert.doesNotMatch(publish().changes, /comments/);
 });
 
@@ -109,7 +109,7 @@ test('a night that may still go on, and a short trial, are left where they are',
   const { add, publish } = standIns(t);
   add(night(measured(latest), hoursAgo(1)));
   const short = good.map((each) => ({ ...each, ...(each.step === 'warm-up' && { seconds: 10 }) }));
-  add(night(short, hoursAgo(9)));
+  add(night(short, hoursAgo(15)));
   const { files, stderr, changes } = publish();
   assert.deepEqual(files, [''], stderr);
   assert.match(changes, /There are no results/);
@@ -119,14 +119,14 @@ test('a file that names the machine is left out alone, and nothing public names 
   const { add, publish, page } = standIns(t);
   const failed = (text: string) => without(dev, missing('not installed', text));
   for (const [i, text] of ['no route to 10.1.2.3', 'lost secret-name'].entries()) {
-    const planted = night([...measured(latest), ...failed(text)], hoursAgo(9 - i));
+    const planted = night([...measured(latest), ...failed(text)], hoursAgo(15 - i));
     add(planted);
     const { changes, files } = publish();
     assert.match(changes, new RegExp(`The results ${fileOf(planted)} could not be fetched`));
     assert.doesNotMatch(changes, /10\.1\.2\.3|secret-name/);
     assert.deepEqual(files, ['']);
   }
-  const later = night([...measured(latest), ...failed('no route to 127.0.0.1')], hoursAgo(7));
+  const later = night([...measured(latest), ...failed('no route to 127.0.0.1')], hoursAgo(13));
   add(later);
   const { changes, files } = publish();
   assert.doesNotMatch(changes, /could not be fetched/);
@@ -138,7 +138,7 @@ test('a file that names the machine is left out alone, and nothing public names 
 
 test('the machine that measures cannot write lines of its own into the log', (t) => {
   const { folder, add, publish } = standIns(t);
-  const run = night(good, hoursAgo(9));
+  const run = night(good, hoursAgo(15));
   const forged = 'x\n::error::forged\u001b[2J\u2028more';
   add({ ...run, benchmarkCommit: forged });
   const refused = publish();
@@ -156,12 +156,12 @@ test('the results are published as they were read, and too large a file is not r
   const { folder, add, publish, published } = standIns(t);
   const run = night(
     [...measured(latest), ...without(dev, missing('not installed', 'It\nfailed\u202e'))],
-    hoursAgo(9),
+    hoursAgo(15),
   );
   add(run);
   publish();
   assert.match(published(run), /"details":"It\\nfailed "/);
-  const large = night(good, hoursAgo(8));
+  const large = night(good, hoursAgo(14));
   add(large);
   const file = join(folder, 'benchmarks/.builds/shop-results', fileOf(large));
   appendFileSync(file, ' '.repeat(21 * 2 ** 20));
@@ -170,8 +170,8 @@ test('the results are published as they were read, and too large a file is not r
 
 test('a file whose name is not its start is refused, and one from the future is not named for good', (t) => {
   const { add, publish } = standIns(t);
-  add(night(good, hoursAgo(9)), '2099-01-01T21-00-00-000Z.json');
-  add(night(good, hoursAgo(9)), '2026-01-01T21-00-00-000Z.json');
+  add(night(good, hoursAgo(15)), '2099-01-01T21-00-00-000Z.json');
+  add(night(good, hoursAgo(15)), '2026-01-01T21-00-00-000Z.json');
   const { changes, files, stderr } = publish();
   assert.deepEqual(files, ['']);
   assert.match(stderr, /times in the future \(1\): 2099/);
@@ -189,7 +189,7 @@ test('many spoiled files neither silence the alarm nor hold up the newest night'
   const first = publish();
   assert.equal(first.changes.match(/could not be fetched/g)?.length, 10);
   assert.match(first.stderr, /newest 10 of 900 new files/);
-  const run = night(good, hoursAgo(9));
+  const run = night(good, hoursAgo(15));
   add(run);
   const { files, hasIssue } = { ...publish(), hasIssue: existsSync(join(folder, 'issue')) };
   assert.ok(files.includes(`results/${fileOf(run)}`));
@@ -204,7 +204,7 @@ test('an issue is never too long for GitHub', (t) => {
     ...without(latest, missing('not installed'))[0],
     ...{ tool: { ...first.tool, version: `1.${i}.0` } },
   })) as typeof good;
-  add(night(many, hoursAgo(9)));
+  add(night(many, hoursAgo(15)));
   const { changes } = publish();
   assert.match(changes, /There are more problems than an issue can hold/);
   assert.ok(changes.length < 65_536, String(changes.length));
@@ -213,14 +213,14 @@ test('an issue is never too long for GitHub', (t) => {
 test('what a tool wrote is neither in the issue nor on the page', (t) => {
   const { add, publish, page } = standIns(t);
   const text = 'failed\r\r@somebody [x](https://evil.example)';
-  add(night([...measured(latest), ...without(dev, missing('not installed', text))], hoursAgo(9)));
+  add(night([...measured(latest), ...without(dev, missing('not installed', text))], hoursAgo(15)));
   assert.doesNotMatch(publish().changes, /somebody|evil/);
   assert.doesNotMatch(page(), /somebody|evil/);
 });
 
 test('results that cannot be pushed are a problem', (t) => {
   const { add, publish, remote } = standIns(t);
-  add(night(good, hoursAgo(9)));
+  add(night(good, hoursAgo(15)));
   const hook = join(remote, 'hooks/pre-receive');
   mkdirSync(join(remote, 'hooks'), { recursive: true });
   writeFileSync(hook, '#!/bin/sh\nexit 1\n');

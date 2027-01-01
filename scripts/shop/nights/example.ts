@@ -17,6 +17,7 @@ export const plan = {
   sizes: { young: { ...YOUNG, ...size }, grown: { ...GROWN, ...size } },
   youngWarmUpSeconds: 1,
   aloneWarmUpSeconds: 1,
+  ...{ caseWarmUpSeconds: 1, caseAnswers: 50 },
   ...{ warmUpSeconds: FULL_WARM_UP_SECONDS, maximumSeconds: 1, trafficSeconds: 1, aloneSeconds: 1 },
 };
 const VERSIONS = { latest: '8.0.1', dev: '8.1.0-dev.1' };
@@ -28,6 +29,7 @@ const clientOf = (build: keyof typeof VERSIONS, about: Omit<Way, 'code'>): Clien
     name: clientNameOf(tool, way, RUNTIME),
     tool: { ...tool, packages: [] },
     ...{ way, runtime: RUNTIME, command: [] },
+    slowQueries: { slowWaysIn: 'shop/prisma8/slow-ways.ts' },
   };
 };
 export const clients: Client[] = [

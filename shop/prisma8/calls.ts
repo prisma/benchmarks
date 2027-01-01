@@ -74,10 +74,10 @@ export function callsOf(db: ReturnType<typeof openDatabase>): Calls {
       return { orders, total };
     },
 
-    customerList: (after) =>
+    customerList: (after, limit) =>
       Customer.where((c) => c.id.gt(after))
         .orderBy((c) => c.id.asc())
-        .limit(50)
+        .limit(limit)
         .include('orders', (orders) => orders.orderBy((o) => o.id.desc()).limit(3))
         .all(),
 
@@ -151,10 +151,10 @@ export function callsOf(db: ReturnType<typeof openDatabase>): Calls {
         return Order.where({ id: next.id }).updateFirst({ status: 'packing' });
       }),
 
-    allOrders: (before) => {
+    allOrders: (before, limit) => {
       const latest = Order.orderBy((o) => o.id.desc());
       return (before === undefined ? latest : latest.cursor({ id: before }))
-        .limit(20)
+        .limit(limit)
         .include('customer', (customer) => customer.select('name', 'email'))
         .all();
     },

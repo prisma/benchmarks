@@ -149,6 +149,7 @@ export async function openPreparedCalls(databaseUrl: string): Promise<Calls> {
       return { orders, total };
     },
 
+    // Always 50, because each query was built with its limit.
     customerList: (after) => customerList.query(runtime, { after }),
 
     checkout: (customerId, cartId) =>
@@ -204,6 +205,7 @@ export async function openPreparedCalls(databaseUrl: string): Promise<Calls> {
         return Order.where({ id: next.id }).updateFirst({ status: 'packing' });
       }),
 
+    // Always 20.
     allOrders: (before) =>
       before === undefined
         ? firstOrders.query(runtime, {})

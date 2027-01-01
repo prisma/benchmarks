@@ -2,6 +2,7 @@ import { setTimeout } from 'node:timers/promises';
 import type pg from 'pg';
 import { shuffled } from '../tools.ts';
 import type { Problem } from './answers.ts';
+import { indexesOf, type SlowCase, slowCasesOf } from './cases.ts';
 import {
   type Client,
   REQUEST_TIMEOUT_SECONDS,
@@ -124,13 +125,16 @@ export interface Plan {
   readonly maximumSeconds: number;
   readonly trafficSeconds: number;
   readonly aloneSeconds: number;
+  /** For each case of a slow query: its warm-up, and how many answers it gets after that. */
+  readonly caseWarmUpSeconds: number;
+  readonly caseAnswers: number;
 }
 
 export interface PlannedStep {
   readonly step: Step;
   readonly shopName: ShopName;
-  /** This step only prepares the next ones, and has no record. */
-  readonly onlyPrepares?: true;
+  /** This step has no record. If the benchmark itself fails in one that prepares only the next step, that one has no figures. */
+  readonly onlyPrepares?: 'the next step' | 'several steps';
   /** Why no run does this step. It has a record that says so. */
   readonly leftOut?: string;
   readonly requests: readonly RequestKind[];
@@ -140,7 +144,34 @@ export interface PlannedStep {
   readonly load: Load | { readonly shareOfMaximum: number };
   readonly seconds: number;
   readonly roundTripMs: number;
+  /** If exactly so many requests are sent in these seconds, and not as many as chance gives. */
+  readonly answers?: number;
+  readonly taskSize?: SlowCase['taskSize'];
+  /** If not those of the shop. */
+  readonly indexes?: SlowCase['indexes'];
 }
+
+/** So few at once in the warm-up of a case that takes long that none waits 10 seconds for its turn, and has then failed. */
+const FEW_AT_ONCE = { atOnce: 4 };
+
+/** The cases of the slow queries in a random order, each directly after its own warm-up. */
+export const slowStepsOf = (plan: Plan, client: Client): PlannedStep[] =>
+  shuffled(slowCasesOf(client)).flatMap(
+    ({ request, perSecond, sameAs: _, ...one }): PlannedStep[] => {
+      const planned = { ...one, requests: [request] };
+      return [
+        {
+          ...{ ...planned, step: 'warm-up', seconds: plan.caseWarmUpSeconds },
+          onlyPrepares: 'the next step',
+          load: perSecond < 10 ? FEW_AT_ONCE : AS_MANY_AS_POSSIBLE,
+        },
+        {
+          ...{ ...planned, step: 'slow queries', load: { perSecond } },
+          ...{ answers: plan.caseAnswers, seconds: plan.caseAnswers / perSecond },
+        },
+      ];
+    },
+  );
 
 export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
   const { way, requestsAlone, requestsWithOptionOnlyAlone = [], otherWays = {} } = client;
@@ -182,7 +213,8 @@ export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
   // The warm-up with the whole traffic doesn't run the code of the other ways, nor that of the requests without a
   // share of it. Without a warm-up of their own, they would be slower in their first seconds than the others.
   const aloneWarmUp = {
-    ...{ step: 'warm-up' as const, onlyPrepares: true as const },
+    step: 'warm-up' as const,
+    onlyPrepares: 'the next step' as const,
     seconds: plan.aloneWarmUpSeconds,
   };
   return [
@@ -199,12 +231,18 @@ export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
     ...[100, 200, 400].map((perSecond) => ({ ...wholeTraffic, load: { perSecond } })),
     { ...wholeTraffic, load: { shareOfMaximum: HIGHEST_SHARE_OF_MAXIMUM } },
     // Only here does the server open the young shop, so that this adds nothing to the highest memory.
-    { ...warmUp, shopName: 'young', seconds: plan.youngWarmUpSeconds, onlyPrepares: true },
+    {
+      ...warmUp,
+      shopName: 'young',
+      seconds: plan.youngWarmUpSeconds,
+      onlyPrepares: 'several steps',
+    },
     // The code is warm by now, but the connections to the young shop haven't met these queries yet.
     ...alone
       .filter(({ needsWarmUp }) => needsWarmUp)
       .map(({ needsWarmUp: _, ...one }) => ({
         ...{ ...one, ...aloneWarmUp, shopName: 'young' as const, load: { perSecond: 100 } },
+        onlyPrepares: 'several steps' as const,
       })),
     // The steps of both shops are shuffled together: with little traffic, Node throws away optimised code after a
     // while, and if one shop always came last, that would look like an effect of its data.
@@ -224,13 +262,14 @@ const leftOutBecause = (why: string): Missing => ({
   details: foreignText(why),
 });
 
-const measuresOneRequest = (step: Step) => step.startsWith('alone') || step === 'counting queries';
+const measuresOneRequest = (step: Step) =>
+  step.startsWith('alone') || step === 'slow queries' || step === 'counting queries';
 
 type Description = Omit<Measurement, 'start' | 'figures' | 'missing'>;
 
 /** What each measurement of a step is about: a request alone, or the whole traffic and each request within it. */
 export function describe(
-  { step, shopName, requests, seconds, roundTripMs, way }: PlannedStep,
+  { step, shopName, requests, seconds, roundTripMs, way, taskSize, indexes }: PlannedStep,
   load: Measurement['load'],
   client: Client,
   { sizes }: Plan,
@@ -247,7 +286,8 @@ export function describe(
     },
     tool: { name, version, ...(build && { build }), ...(commit && { commit }) },
     conditions: {
-      ...{ runtime, database, roundTripMs, indexes: 'those of the shop' as const },
+      ...{ runtime, database, roundTripMs, indexes: indexes ?? 'those of the shop' },
+      ...(taskSize && { taskSize }),
       shop: {
         ...{ name: shopName, customers, ordersPerCustomer, products, reviewsPerProduct },
         customersWithLongHistory: sizes[shopName].longHistories,
@@ -313,11 +353,9 @@ function stockOf(size: Size): Stock {
   };
 }
 
-interface MeasureStepsOptions {
+interface MeasuringOptions {
   readonly client: Client;
   readonly shop: ShopServer;
-  readonly grown: FreshDatabase;
-  readonly withYoung: WithFreshDatabase;
   readonly database: MeasuredDatabase;
   /** The path of the load generator, and the core on which it runs. */
   readonly generator: string;
@@ -327,36 +365,59 @@ interface MeasureStepsOptions {
   readonly id: string;
 }
 
+interface MeasureStepsOptions extends MeasuringOptions {
+  readonly grown: FreshDatabase;
+  readonly withYoung: WithFreshDatabase;
+}
+
+/** From which the random traffic of a step follows. It doesn't have the way, so that all ways get the same requests. */
+export const seedOf = (
+  id: string,
+  { shopName, step, roundTripMs, requests, taskSize }: PlannedStep,
+  load: Load,
+): string =>
+  [
+    ...[id, shopName, step, JSON.stringify(load), roundTripMs],
+    ...requests.map(({ name }) => name),
+    ...(taskSize ? [taskSize.name] : []),
+  ].join();
+
 type TimedFigures = Figures & { readonly perSecond: number };
 
-export async function measureSteps(setting: MeasureStepsOptions): Promise<Measurement[]> {
-  const { client, shop, grown, withYoung, database, generator, loadCore, plan, id } = setting;
+/** What measures the steps of one server, in the copies of the shops that were opened with `open`. */
+async function measuringOf(setting: MeasuringOptions) {
+  const { client, shop, database, generator, loadCore, plan, id } = setting;
   if (!isRunning(shop.pid)) throw new ToolFailed(await shop.howItEnded());
   const readServer = cpuReaderOf(shop.pid);
   const readDatabase = cpuReaderOf(database.pid);
-  const open = async ({ database }: FreshDatabase, name: ShopName) => {
+  const opened = async ({ database }: FreshDatabase, name: ShopName) => {
     await database.query('create extension pg_stat_statements');
     await trackStatements(database, 'none');
     await database.query('checkpoint');
     const server = name === 'young' ? youngShopOf(shop) : shop;
-    return { rows: database, server, stock: stockOf(plan.sizes[name]) };
+    return {
+      ...{ rows: database, server, stock: stockOf(plan.sizes[name]) },
+      setIndexes: indexesOf(database),
+    };
   };
-  const shops: Partial<Record<ShopName, Awaited<ReturnType<typeof open>>>> = {
-    grown: await open(grown, 'grown'),
+  const shops: Partial<Record<ShopName, Awaited<ReturnType<typeof opened>>>> = {};
+  const open = async (fresh: FreshDatabase, name: ShopName) => {
+    shops[name] = await opened(fresh, name);
   };
 
   /** Sends the traffic of a step, and returns the figures of its first measurement, and all answers. */
   async function measure(planned: PlannedStep, load: Load): Promise<[TimedFigures, LoadResult]> {
     const { step, requests, seconds, roundTripMs } = planned;
-    const { server, stock, rows } = shops[planned.shopName] ?? {};
-    if (!server || !stock || !rows)
-      throw new Error(`The ${planned.shopName} shop is not open yet.`);
+    const opened = shops[planned.shopName];
+    if (!opened) throw new Error(`The ${planned.shopName} shop is not open yet.`);
+    const { server, stock, rows, setIndexes } = opened;
+    await setIndexes(planned.indexes ?? 'those of the shop');
     // Cleans up what earlier steps left behind of the orders and products that they changed. Else a faster tool,
     // which changes more of them, would slow down its own next steps. Without `index_cleanup on`, a vacuum
     // leaves the indexes as they are when few pages have changed.
     await rows.query('vacuum (index_cleanup on)');
     database.network.setRoundTrip(roundTripMs);
-    const withStatements = step === 'alone, little traffic';
+    const withStatements = step === 'alone, little traffic' || step === 'slow queries';
     if (withStatements) await trackStatements(rows, 'top');
     const before = await measureRoundTrip(rows);
     if (withStatements) await rows.query('select pg_stat_statements_reset()');
@@ -371,17 +432,8 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
       if (isRunning(shop.pid)) course.push(read());
     }, COURSE_EVERY_MS);
     // Every client gets the same requests at the same moments.
-    const random = randomOf(
-      [
-        id,
-        planned.shopName,
-        step,
-        JSON.stringify(load),
-        roundTripMs,
-        ...requests.map(({ name }) => name),
-      ].join(),
-    );
-    const traffic = trafficOf(requests, load, seconds, stock, random);
+    const random = randomOf(seedOf(id, planned, load));
+    const traffic = trafficOf(requests, load, seconds, stock, random, planned.answers);
     const states = step.endsWith('maximum') ? watchPool(server) : undefined;
     const stopWatching = () => {
       clearInterval(timer);
@@ -431,7 +483,7 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
       {
         ...figures,
         responseTimes: responseTimesOf(sent),
-        ...(!step.startsWith('alone') && {
+        ...(!measuresOneRequest(step) && {
           pauses: { delayThresholdMs: DELAY_THRESHOLD_MS, each: pausesOf(sent) },
         }),
         ...(step === 'whole traffic, maximum' && { highestMemoryMb: highestMemoryOf(shop.pid) }),
@@ -445,6 +497,7 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
   const oldWorkIsDone = async () =>
     isRunning(shop.pid) && (await waitUntilIdle(Object.values(shops).map(({ server }) => server)));
   const measureAll = async (steps: readonly PlannedStep[]) => {
+    let failedPreparation: Missing | undefined;
     for (const planned of steps) {
       const load = loadOf(planned, maximum);
       const [whole, ...within] = describe(planned, load, client, plan, database.version);
@@ -457,10 +510,18 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
       const isIdle = await oldWorkIsDone();
       if (planned.onlyPrepares) {
         // If the tool fails here, it fails in the next steps, too, and they say so.
-        if (isKnown(load) && isRunning(shop.pid))
-          await measure(planned, load).catch(ignoreToolFailed);
+        if (isKnown(load) && isRunning(shop.pid)) {
+          await measure(planned, load)
+            .catch(ignoreToolFailed)
+            .catch((error: unknown) => {
+              if (planned.onlyPrepares !== 'the next step') throw error;
+              failedPreparation = missingAfter(error);
+            });
+        }
         continue;
       }
+      const unprepared = failedPreparation;
+      failedPreparation = undefined;
       if (!isRunning(shop.pid)) {
         skip({
           reason: 'not measured',
@@ -473,6 +534,13 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
           reason: 'not measured',
           details: foreignText('The server was still busy with the requests of an earlier step.'),
         });
+        continue;
+      }
+      if (unprepared) {
+        console.error(
+          `  The warm-up for ${whole.task.name}, ${planned.step}: ${plainTextOf(unprepared.details)}`,
+        );
+        skip(unprepared);
         continue;
       }
       if (!isKnown(load)) {
@@ -513,15 +581,41 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
       }
     }
   };
-  const steps = stepsOf(plan, client);
+  return { open, measureAll, oldWorkIsDone, measurements };
+}
+
+export async function measureSteps({
+  grown,
+  withYoung,
+  ...setting
+}: MeasureStepsOptions): Promise<Measurement[]> {
+  const { open, measureAll, oldWorkIsDone, measurements } = await measuringOf(setting);
+  await open(grown, 'grown');
+  const steps = stepsOf(setting.plan, setting.client);
   const firstInYoung = steps.findIndex(({ shopName }) => shopName === 'young');
   await measureAll(steps.slice(0, firstInYoung));
   // `withYoung` asks the server questions first, and it could answer them too late while it is busy.
   await oldWorkIsDone();
   await withYoung(async (young) => {
-    shops.young = await open(young, 'young');
+    await open(young, 'young');
     await measureAll(steps.slice(firstInYoung));
   });
+  return measurements;
+}
+
+/**
+ * The cases of the slow queries, in copies of the shops that nobody has changed. In those of the other steps, a tool
+ * would meet as many more orders as it has placed before. What a case does to the indexes goes away with the copy.
+ */
+export async function measureSlowQueries({
+  grown,
+  young,
+  ...setting
+}: MeasuringOptions & Readonly<Record<ShopName, FreshDatabase>>): Promise<Measurement[]> {
+  const { open, measureAll, measurements } = await measuringOf(setting);
+  await open(grown, 'grown');
+  await open(young, 'young');
+  await measureAll(slowStepsOf(setting.plan, setting.client));
   return measurements;
 }
 
@@ -658,14 +752,15 @@ export function cpuOverTimeOf(
   });
 }
 
-/** What a server that couldn't be measured at all leaves behind. */
+/** What a server leaves behind that couldn't be measured at all, in all steps or in these. */
 export const measurementsWithoutFigures = (
   client: Client,
   plan: Plan,
   database: string,
   missing: Missing,
+  steps: readonly PlannedStep[] = [...stepsOf(plan, client), ...slowStepsOf(plan, client)],
 ): Measurement[] =>
-  stepsOf(plan, client)
+  steps
     .filter(({ onlyPrepares }) => !onlyPrepares)
     .flatMap((planned) =>
       describe(planned, loadOf(planned, undefined), client, plan, database).map((each) => ({
@@ -689,7 +784,7 @@ export function withoutWrongFigures(
   problems: readonly Problem[],
 ): Measurement[] {
   const isInOtherWay = ({ way, step, task }: Measurement) =>
-    isWayOfOneRequest(way) ||
+    (way.option !== undefined && way.option === client.otherWays?.[task.name]?.option) ||
     (measuresOneRequest(step) && client.requestsWithOptionOnlyAlone?.includes(task.name) === true);
   const hasOtherWay = (name: Task) =>
     client.otherWays?.[name] !== undefined ||
@@ -712,7 +807,10 @@ export function withoutWrongFigures(
     }
   }
   return measurements.map((each) => {
+    // The ways of the slow queries are checked with questions of their own.
+    const isSlowWay = isWayOfOneRequest(each.way) && !isInOtherWay(each);
     const problem =
+      !isSlowWay &&
       each.conditions.shop.name === shopName &&
       missing[isInOtherWay(each) ? 'otherWay' : 'usualWay'].get(each.task.name);
     if (!problem || each.missing?.reason === 'left out on purpose') return each;

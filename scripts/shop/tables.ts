@@ -1,4 +1,5 @@
 import { quantile } from '../report.ts';
+import { isSlowCase } from './cases.ts';
 import { type Counts, meanOf, quantileOf, sizeOf } from './counts.ts';
 import { DELAY_THRESHOLD_MS } from './pauses.ts';
 import type { RecordCounts } from './records.ts';
@@ -210,6 +211,19 @@ const serverNameOf = (each: Measurement) =>
     .filter(Boolean)
     .join(', ');
 
+/** The task, its way and its size, and what is special about the conditions. */
+const caseLabelOf = (each: Measurement) => {
+  const { task, conditions } = each;
+  const { taskSize, indexes, shop } = conditions;
+  return [
+    ...[task.name, requestOptionOf(each), taskSize?.name],
+    indexes !== 'those of the shop' && `indexes: ${indexes}`,
+    shop.name === 'young' && 'young shop',
+  ]
+    .filter(Boolean)
+    .join(', ');
+};
+
 const sum = (numbers: readonly number[]) => numbers.reduce((all, each) => all + each, 0);
 
 /** The mean response time of a request alone, and its parts. Means, because only these add up. */
@@ -257,39 +271,107 @@ export function shownLoadedRecords({
   return shown === shownRecords(recordsInAnswer ?? {}) ? 'the same' : shown;
 }
 
+/** A column for each server, and a row for each label. */
+const tableOf = (
+  title: string,
+  some: readonly Measurement[],
+  labelOf: (each: Measurement) => string,
+  show: (figures: Figures, each: Measurement) => string | undefined,
+  firstColumns: Parameters<typeof clientTable>[1] = [],
+) =>
+  clientTable(title, [
+    ...firstColumns,
+    ...[...Map.groupBy(some, serverNameOf)]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, all]) => ({
+        name,
+        cells: Object.fromEntries(
+          all.map((each) => [labelOf(each), cellOf(each, (figures) => show(figures, each))]),
+        ),
+      })),
+  ]);
+
+const numbersOf = ({ queries }: Figures) =>
+  queries && numberAndChain(queries.statements.length, queries.longestChain);
+const rowsOf = ({ queries }: Figures) =>
+  queries &&
+  `${sum(queries.statements.map(({ rowsLookedAt = 0 }) => rowsLookedAt))} → ${sum(queries.statements.map(({ rowsReturned }) => rowsReturned))}, ${sum(queries.statements.map(({ bytesReturned }) => bytesReturned))} bytes`;
+
+const recordsTablesOf = (title: string, counted: readonly Measurement[]): string[] => {
+  const some = counted.filter(
+    ({ figures }) => figures?.queries?.recordsInAnswer ?? figures?.queries?.recordsNotCounted,
+  );
+  if (some.length === 0) return [];
+  const inAnswer = Object.fromEntries(
+    some.flatMap((each) => {
+      const records = each.figures?.queries?.recordsInAnswer;
+      return records ? [[caseLabelOf(each), shownRecords(records)]] : [];
+    }),
+  );
+  return [
+    tableOf(title, some, caseLabelOf, ({ queries }) => queries && shownLoadedRecords(queries), [
+      { name: 'In the answer', cells: inAnswer },
+    ]),
+  ];
+};
+
+/** The patterns that make an app slow, each way in each size. */
+function slowQueryTablesOf({ measurements }: Run): string[] {
+  // They are measured in a random order, so this puts the ways of the same size together.
+  const placeOf = (each: Measurement) => {
+    const { conditions, load } = each;
+    const rate = 'perSecond' in load ? load.perSecond : 0;
+    return [
+      ...[each.task.name, conditions.taskSize?.name, conditions.roundTripMs, rate],
+      ...[conditions.indexes === 'those of the shop' ? 0 : 1, conditions.indexes],
+      each.way.role === 'main' ? 0 : 1,
+    ].join();
+  };
+  const all = measurements
+    .filter(isSlowCase)
+    .sort((a, b) => placeOf(a).localeCompare(placeOf(b), 'en', { numeric: true }));
+  const timed = all.filter((each) => !isCounting(each));
+  const counted = all.filter(isCounting);
+  const labelOf = (each: Measurement) =>
+    `${caseLabelOf(each)}, ${'perSecond' in each.load ? each.load.perSecond : '?'} per second, ${each.conditions.roundTripMs} ms to the database`;
+  return [
+    ...(timed.length === 0
+      ? []
+      : [
+          tableOf(
+            'Slow queries, each way alone: median response time, CPU time of the server and time in the database, in ms',
+            timed,
+            labelOf,
+            ({ responseTimes, cpuMsPerRequest: cpu, databaseMsPerRequest: database }) =>
+              responseTimes?.length && cpu !== undefined && database !== undefined
+                ? [quantileOf(responseTimes, 0.5), cpu, database].map(digits).join(', ')
+                : undefined,
+          ),
+        ]),
+    ...(counted.length === 0
+      ? []
+      : [
+          tableOf(
+            'Slow queries: the number of queries, and how many stand in the longest chain',
+            ...([counted, caseLabelOf, numbersOf] as const),
+          ),
+          tableOf(
+            'Slow queries: rows that the database looked at → rows that it returned, and their bytes',
+            ...([counted, caseLabelOf, rowsOf] as const),
+          ),
+          ...recordsTablesOf(
+            'Slow queries: records in the answer of the server, and those that each tool loads for it',
+            counted,
+          ),
+        ]),
+  ];
+}
+
 /** The queries of each request, and where its time goes. Older files have no queries. */
 function queryTablesOf({ measurements }: Run): string[] {
-  const counted = measurements.filter(isCounting);
+  const counted = measurements.filter((each) => isCounting(each) && !isSlowCase(each));
   if (counted.length === 0) return [];
-  const tableOf = (
-    title: string,
-    some: readonly Measurement[],
-    labelOf: (each: Measurement) => string,
-    show: (figures: Figures, each: Measurement) => string | undefined,
-    firstColumns: Parameters<typeof clientTable>[1] = [],
-  ) =>
-    clientTable(title, [
-      ...firstColumns,
-      ...[...Map.groupBy(some, serverNameOf)]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([name, all]) => ({
-          name,
-          cells: Object.fromEntries(
-            all.map((each) => [labelOf(each), cellOf(each, (figures) => show(figures, each))]),
-          ),
-        })),
-    ]);
-  const labelOf = (each: Measurement) => {
-    const { task, conditions } = each;
-    return [
-      task.name,
-      requestOptionOf(each),
-      conditions.taskSize?.name,
-      conditions.shop.name === 'young' ? 'young shop' : undefined,
-    ]
-      .filter(Boolean)
-      .join(', ');
-  };
+  const labelOf = caseLabelOf;
   // The requests are measured in a random order, so this puts them into that of the counting.
   const placeOf = ({ task, conditions }: Measurement) =>
     counted.findIndex(
@@ -317,8 +399,6 @@ function queryTablesOf({ measurements }: Run): string[] {
             return `${digits(all)} = ${[distance, database, app].map(digits).join(' + ')} ${rest < 0 ? '-' : '+'} ${Math.abs(rest).toFixed(2)}`;
           }),
         ];
-  const numbersOf = ({ queries }: Figures) =>
-    queries && numberAndChain(queries.statements.length, queries.longestChain);
   const [grown, young] = (['grown', 'young'] as const).map((name) =>
     counted.filter(({ conditions }) => conditions.shop.name === name),
   ) as [Measurement[], Measurement[]];
@@ -336,15 +416,6 @@ function queryTablesOf({ measurements }: Run): string[] {
       .sort()
       .join('\n');
   const isSameInBoth = inShop(grown) === inShop(young);
-  const withRecords = counted.filter(
-    ({ figures }) => figures?.queries?.recordsInAnswer ?? figures?.queries?.recordsNotCounted,
-  );
-  const inAnswer = Object.fromEntries(
-    counted.flatMap((each) => {
-      const records = each.figures?.queries?.recordsInAnswer;
-      return records ? [[labelOf(each), shownRecords(records)]] : [];
-    }),
-  );
   const isLeftOut = ({ missing }: Measurement) => missing?.reason === 'left out on purpose';
   const withParts = alone.filter((each) => !isLeftOut(each));
   return [
@@ -358,21 +429,12 @@ function queryTablesOf({ measurements }: Run): string[] {
       "Rows that the database looked at for each request → rows that it returned, and their bytes. Some ways pack related records into one row, so these rows can't be compared between tools",
       counted,
       labelOf,
-      ({ queries }) =>
-        queries &&
-        `${sum(queries.statements.map(({ rowsLookedAt = 0 }) => rowsLookedAt))} → ${sum(queries.statements.map(({ rowsReturned }) => rowsReturned))}, ${sum(queries.statements.map(({ bytesReturned }) => bytesReturned))} bytes`,
+      rowsOf,
     ),
-    ...(withRecords.length === 0
-      ? []
-      : [
-          tableOf(
-            'Records in the answer of the server, by model, and those that each tool loads for it, also if the database packed them into the row of another one. "The same" means as many as in the answer. The session of the login check is left out',
-            withRecords,
-            labelOf,
-            ({ queries }) => queries && shownLoadedRecords(queries),
-            [{ name: 'In the answer', cells: inAnswer }],
-          ),
-        ]),
+    ...recordsTablesOf(
+      'Records in the answer of the server, by model, and those that each tool loads for it, also if the database packed them into the row of another one. "The same" means as many as in the answer. The session of the login check is left out',
+      counted,
+    ),
     ...divided(
       'Where the time of a request alone goes, 10 per second, in ms: mean response time = distance (the longest chain, times the measured round trip, of which we add 1 ms) + database + CPU time of the app + the rest, which these parts do not explain',
       withParts.filter(isMain),
@@ -404,7 +466,7 @@ function timedTablesOf(run: Run): string[] {
     isMaximum(each) && (isWhole(each) || isAlone(each));
   const throughputOf = ({ perSecond, machine }: Figures) =>
     perSecond === undefined ? undefined : `${perSecond.toFixed(0)}, ${bottleneckOf(machine)}`;
-  const hasRate = ({ load }: Measurement) => !('atOnce' in load);
+  const hasRate = (each: Measurement) => !('atOnce' in each.load) && !isSlowCase(each);
   return [
     table(
       'Response time in ms: median, and 95th percentile if there are at least 200 answers',
@@ -436,8 +498,8 @@ function timedTablesOf(run: Run): string[] {
       },
     ),
     ...[false, true].flatMap((ofOneRequest) => {
-      const isShown = ({ way }: Measurement) =>
-        way.role !== 'main' && isWayOfOneRequest(way) === ofOneRequest;
+      const isShown = (each: Measurement) =>
+        !isMain(each) && !isSlowCase(each) && isWayOfOneRequest(each.way) === ofOneRequest;
       if (!run.measurements.some(isShown)) return [];
       const [what, how] = ofOneRequest
         ? ['Other ways of a single request', 'the main way → this way']
@@ -484,6 +546,7 @@ export function tablesOf(run: Run): string {
       ? [shopsNoteOf(run)]
       : []),
     ...queryTablesOf(run),
+    ...slowQueryTablesOf(run),
     ...(isLate
       ? [
           `"Sent late" means that the load generator sent at least 5% of these requests over ${LATE_MS} ms after they were due. The response times include that.`,
