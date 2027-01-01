@@ -298,12 +298,12 @@ function queryTablesOf({ measurements }: Run): string[] {
       numbersOf,
     ),
     tableOf(
-      'Rows that the database looked at for each request → rows that it returned',
+      'Rows that the database looked at for each request → rows that it returned, and their bytes. Some ways pack related records into one row, so compare the tools by the bytes',
       counted,
       labelOf,
       ({ queries }) =>
         queries &&
-        `${sum(queries.statements.map(({ rowsLookedAt = 0 }) => rowsLookedAt))} → ${sum(queries.statements.map(({ rowsReturned }) => rowsReturned))}`,
+        `${sum(queries.statements.map(({ rowsLookedAt = 0 }) => rowsLookedAt))} → ${sum(queries.statements.map(({ rowsReturned }) => rowsReturned))}, ${sum(queries.statements.map(({ bytesReturned }) => bytesReturned))} bytes`,
     ),
     ...divided(
       'Where the time of a request alone goes, 10 per second, in ms: mean response time = distance (the longest chain, times the measured round trip, of which we add 1 ms) + database + CPU time of the app + the rest, which these parts do not explain',

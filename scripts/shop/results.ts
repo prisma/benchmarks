@@ -98,6 +98,8 @@ export interface Measurement {
       /** Further customers with 1,000 orders each, and products in one further category. The traffic asks for neither. */
       readonly customersWithLongHistory: number;
       readonly productsInLargeCategory: number;
+      /** Orders that waited to be packed when the run began. Older files don't say it. */
+      readonly openOrders?: number;
     };
     /** So far always those of shop/schema.sql. A measurement with others would say here what was added or removed. */
     readonly indexes: 'those of the shop';
@@ -154,11 +156,16 @@ export interface FailedRequests {
 
 /** What a server sent to PostgreSQL for one request, `BEGIN`, `COMMIT` and the login check included. */
 export interface Queries {
+  /** The request that was counted, such as `GET /categories/1?page=3`. */
+  readonly request: string;
   /** In the order in which they were sent. */
   readonly statements: {
     /** Its text in `sqlTexts`. */
     readonly id: string;
+    /** Some ways pack related records as JSON into one row, so only the bytes can be compared between tools. */
     readonly rowsReturned: number;
+    /** Of these rows, as PostgreSQL sent them: the values, and a few bytes for each row and each value. */
+    readonly bytesReturned: number;
     /**
      * The rows that the scans of its plan read, those that a filter removed included. It follows from the plan
      * that PostgreSQL chose for these data. Statements without a plan, such as `COMMIT`, have none.

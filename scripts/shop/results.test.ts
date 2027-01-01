@@ -314,8 +314,9 @@ const countedOf = (each: Client): Measurement[] =>
         conditions: { ...conditions, ...(taskSize && { taskSize }) },
         figures: {
           queries: {
+            request: 'GET /',
             statements: Array.from({ length: longestChain + 1 }, () => {
-              return { id: 'a', rowsReturned: 2, rowsLookedAt: 10 };
+              return { id: 'a', rowsReturned: 2, bytesReturned: 100, rowsLookedAt: 10 };
             }),
             longestChain,
           },
@@ -349,13 +350,13 @@ test('the tables show the queries, and divide the mean response time into its pa
   const tables = show([...counted, ...timed]);
   assert.match(tables, /^Queries of each request, in both shops/m);
   assert.match(tables, /^\| checkout, 1 item \| 6, 5 \|$/m);
-  assert.match(tables, /^\| checkout, 2 items, young shop \| 80 → 16 \|$/m);
+  assert.match(tables, /^\| checkout, 2 items, young shop \| 80 → 16, 800 bytes \|$/m);
   // Three of four have a chain of 5, and one of 7, so the distance is 5.5 round trips of 1.2 ms.
   assert.match(tables, /^\| checkout \| (7\.9|8\.0)\d = 6\.60 \+ 0\.25 \+ 0\.50 \+ 0\.[56]\d \|$/m);
 
   const withOneMore = counted.map((each) =>
     each.conditions.shop.name === 'young' && each.task.name === 'category'
-      ? { ...each, figures: { queries: { statements: [], longestChain: 0 } } }
+      ? { ...each, figures: { queries: { request: 'GET /', statements: [], longestChain: 0 } } }
       : each,
   );
   assert.match(show(withOneMore), /^\| category, young shop \| 0, 0 \|$/m);

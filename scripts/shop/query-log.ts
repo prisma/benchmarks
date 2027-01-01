@@ -8,6 +8,8 @@ export interface SentStatement {
   /** When the app got the answer. */
   answeredAt?: number;
   rowsReturned: number;
+  /** Of these rows, as PostgreSQL sent them: the values, and a few bytes for each row and each value. */
+  bytesReturned: number;
   /** What `auto_explain` says about it. `BEGIN` and `COMMIT` have no plan. */
   plan?: PlanNode;
 }
@@ -115,8 +117,9 @@ export async function startQueryLog(
     const waiting: SentStatement[] = [];
     let done: SentStatement[] = [];
     const withoutPlan: SentStatement[] = [];
+    const heldBack: (() => void)[] = [];
     const send = (sql: string) => {
-      const statement = { sql, sentAt: performance.now(), rowsReturned: 0 };
+      const statement = { sql, sentAt: performance.now(), rowsReturned: 0, bytesReturned: 0 };
       noted.push(statement);
       waiting.push(statement);
       withoutPlan.push(statement);
@@ -144,7 +147,10 @@ export async function startQueryLog(
             return;
           }
         }
-        if (type === 'D' && waiting[0]) waiting[0].rowsReturned++;
+        if (type === 'D' && waiting[0]) {
+          waiting[0].rowsReturned++;
+          waiting[0].bytesReturned += whole.length;
+        }
         // Done, with an error, empty, or with only the first rows, because the app asked for no more.
         if ('CEIs'.includes(type)) done.push(...waiting.splice(0, 1));
         const answered = type === 'Z' ? done : [];
@@ -154,8 +160,10 @@ export async function startQueryLog(
           for (const each of answered) each.answeredAt = performance.now();
           app.write(copy);
         };
-        if (holdMs === 0) answer();
-        else setTimeout(answer, holdMs);
+        if (holdMs === 0 && heldBack.length === 0) return answer();
+        heldBack.push(answer);
+        // Always the oldest, because `holdMs` may have become shorter meanwhile.
+        setTimeout(() => heldBack.shift()?.(), holdMs);
       }, false),
     );
   });

@@ -76,12 +76,19 @@ function casesOf(size: Size, pathsAlone: ShopServer['pathsAlone']): Case[] {
   return REQUESTS.flatMap((request) => {
     const planned = request.next(stock, randomOf(request.name));
     const path = pathsAlone?.[request.name] ?? planned.path;
+    if (several[request.name] && pathsAlone?.[request.name]) {
+      throw new Error(
+        `"${request.name}" is counted for several kinds of carts or for a certain customer, and only in the main way. Write in casesOf how ${path} is counted.`,
+      );
+    }
     const cases = several[request.name] ?? [{ next: () => ({ ...planned, path }) }];
     return cases.map((each) => ({ request, ...each }));
   });
 }
 
 interface Counted {
+  /** Such as `GET /products/1`. */
+  readonly request: string;
   readonly statements: readonly SentStatement[];
   readonly longestChain: number;
 }
@@ -157,7 +164,8 @@ async function countCase(
       ({ sql, plan }) => !plan && /^\s*(select|insert|update|delete|with)\b/i.test(sql),
     );
     if (unexplained) throw new Error(`PostgreSQL gave no plan for: ${unexplained.sql}`);
-    return { statements, longestChain: longestChainOf(statements) };
+    const { method, path } = one.next(turn);
+    return { request: `${method} ${path}`, statements, longestChain: longestChainOf(statements) };
   };
   for (let turn = 0; turn < TIMES_BEFORE; turn++) await ask(turn);
   const first = await record(TIMES_BEFORE);
@@ -200,10 +208,11 @@ export async function countQueries(
 
 const idOf = (sql: string) => createHash('sha256').update(sql).digest('hex').slice(0, 12);
 
-const figuresOf = ({ statements, longestChain }: Counted): { queries: Queries } => ({
+const figuresOf = ({ request, statements, longestChain }: Counted): { queries: Queries } => ({
   queries: {
-    statements: statements.map(({ sql, rowsReturned, plan }) => ({
-      ...{ id: idOf(sql), rowsReturned },
+    request,
+    statements: statements.map(({ sql, rowsReturned, bytesReturned, plan }) => ({
+      ...{ id: idOf(sql), rowsReturned, bytesReturned },
       ...(plan && { rowsLookedAt: rowsLookedAtIn(plan) }),
     })),
     longestChain,
@@ -241,6 +250,7 @@ export async function measureQueries(
   });
   if (client.installError)
     return without({ reason: 'not installed', details: client.installError });
+  const start = new Date().toISOString();
   let log: QueryLog | undefined;
   let shop: ShopServer | undefined;
   try {
@@ -257,7 +267,6 @@ export async function measureQueries(
         };
       }),
     );
-    const start = new Date().toISOString();
     return {
       measurements: (['grown', 'young'] as const).flatMap((name) =>
         counted[name].map(({ counted: found, missing, ...each }) => ({

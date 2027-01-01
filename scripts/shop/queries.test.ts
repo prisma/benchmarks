@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { type TestContext, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { longestChainOf, rowsLookedAtIn, startQueryLog } from './query-log.ts';
 
 const sent = (...times: [sentAt: number, answeredAt: number][]) =>
-  times.map(([sentAt, answeredAt]) => ({ sql: '', rowsReturned: 0, sentAt, answeredAt }));
+  times.map(([sentAt, answeredAt]) => ({
+    sql: '',
+    rowsReturned: 0,
+    bytesReturned: 0,
+    sentAt,
+    answeredAt,
+  }));
 
 test('the longest chain counts only statements that were sent after the answer before them', () => {
   assert.equal(longestChainOf([]), 0);
@@ -44,14 +51,18 @@ const message = (type: string, body = '') => {
   return Buffer.concat([Buffer.from(type), length, Buffer.from(body)]);
 };
 
-/** A server that answers each statement with the given messages, and an app that reaches it through a log. */
-async function withAnswers(t: TestContext, answers: Record<string, Buffer[]>) {
+/** A server that answers each statement with the given messages, or waits for so many ms, and an app that reaches it through a log. */
+async function withAnswers(t: TestContext, answers: Record<string, (Buffer | number)[]>) {
   const postgres = net.createServer((socket) => {
     let isStarted = false;
-    socket.on('data', (data: Buffer) => {
+    socket.on('data', async (data: Buffer) => {
       const sql = data.subarray(5, -1).toString();
-      if (isStarted) for (const each of answers[sql] ?? []) socket.write(each);
+      const answer = isStarted ? (answers[sql] ?? []) : [];
       isStarted = true;
+      for (const each of answer) {
+        if (typeof each === 'number') await sleep(each);
+        else socket.write(each);
+      }
     });
   });
   await new Promise<void>((resolve) => postgres.listen(0, '127.0.0.1', resolve));
@@ -65,26 +76,45 @@ async function withAnswers(t: TestContext, answers: Record<string, Buffer[]>) {
   });
   // The start of a connection has no type.
   app.write(message('', 'start'));
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  return (sql: string) =>
-    log.record(1, async () => {
-      app.write(message('Q', `${sql}\0`));
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
+  await sleep(20);
+  const ask = (sql: string) => app.write(message('Q', `${sql}\0`));
+  return { app, log, ask };
 }
 
 test('a statement that is never answered ends the counting of its request, and not that of the next', async (t) => {
   const ready = message('Z', 'I');
-  const record = await withAnswers(t, {
+  const { log, ask } = await withAnswers(t, {
     all: [message('D'), message('D'), message('C', 'SELECT 2\0'), ready],
     // Only the first rows, because the app asked for no more.
     portion: [message('D'), message('s'), ready],
     'broken plan': [message('N', 'SNOTICE\0Mplan:\n{\0\0'), message('C', 'SELECT 0\0'), ready],
   });
+  const record = (sql: string) =>
+    log.record(1, async () => {
+      ask(sql);
+      await sleep(20);
+    });
   const shown = async (sql: string) =>
-    (await record(sql)).map(({ sql, rowsReturned, plan }) => [sql, rowsReturned, plan]);
-  assert.deepEqual(await shown('all'), [['all', 2, undefined]]);
-  assert.deepEqual(await shown('portion'), [['portion', 1, undefined]]);
-  assert.deepEqual(await shown('broken plan'), [['broken plan', 0, undefined]]);
+    (await record(sql)).map(({ sql, rowsReturned, bytesReturned, plan }) => [
+      ...[sql, rowsReturned, bytesReturned, plan],
+    ]);
+  assert.deepEqual(await shown('all'), [['all', 2, 10, undefined]]);
+  assert.deepEqual(await shown('portion'), [['portion', 1, 5, undefined]]);
+  assert.deepEqual(await shown('broken plan'), [['broken plan', 0, 0, undefined]]);
   await assert.rejects(record('never'), /didn't come within 0\.1 seconds.*: never$/);
+});
+
+test('the app gets the parts of an answer in their order, also if its request failed between them', async (t) => {
+  const parts = [message('D', 'first'), message('D', 'second')] as const;
+  const { app, log, ask } = await withAnswers(t, { slow: [parts[0], 30, parts[1]] });
+  const received: Buffer[] = [];
+  app.on('data', (data: Buffer) => received.push(data));
+  const failing = log.record(60, async () => {
+    ask('slow');
+    await sleep(15);
+    throw new Error('failed');
+  });
+  await assert.rejects(failing, /^Error: failed$/);
+  await sleep(100);
+  assert.equal(Buffer.concat(received).toString(), Buffer.concat(parts).toString());
 });

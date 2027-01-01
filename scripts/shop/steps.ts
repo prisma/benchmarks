@@ -203,6 +203,7 @@ export function describe(
         ...{ name: shopName, customers, ordersPerCustomer, products, reviewsPerProduct },
         customersWithLongHistory: sizes[shopName].longHistories,
         productsInLargeCategory: sizes[shopName].largeCategory,
+        openOrders: sizes[shopName].openOrders,
       },
       ...{ connections: CONNECTIONS, serverCores: 1, serverMemoryGb: SERVER_MEMORY_GB },
       requestTimeoutSeconds: REQUEST_TIMEOUT_SECONDS,
