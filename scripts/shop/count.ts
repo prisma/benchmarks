@@ -1,6 +1,7 @@
 /** Counts the queries of each request, as a full measurement does, but without the rest of it. */
 import { join } from 'node:path';
 import { output } from '../builds.ts';
+import { containerOfPostgres } from '../container.ts';
 import { main, requireNode, requireOnlyRun } from '../tools.ts';
 import { aboutRun } from './about.ts';
 import { prepareClients } from './clients.ts';
@@ -16,7 +17,7 @@ await main(async () => {
   const builds = process.argv.slice(2);
   const clients = await prepareClients(builds.length > 0 ? builds : ['latest']);
   const database = await prepareShops(PLANS.full.sizes);
-  const about = await aboutRun(clients, database);
+  const about = await aboutRun(clients, containerOfPostgres());
   const measurements: Measurement[] = [];
   const sqlTexts: Record<string, string> = {};
   for (const client of clients) {

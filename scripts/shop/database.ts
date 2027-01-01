@@ -2,10 +2,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type pg from 'pg';
 import { root } from '../builds.ts';
-import { containerOfPostgres, inspectPostgres, startPostgres } from '../container.ts';
+import { startPostgres } from '../container.ts';
 import { connect, connectWhenReady } from '../database.ts';
-import { type Network, networkOf } from './network.ts';
-import type { Run } from './results.ts';
+import { type Network, prepareNetwork } from './network.ts';
+import type { MeasuredPostgres } from './postgres.ts';
 
 const sql = (file: string) => readFileSync(join(root, 'shop', file), 'utf8');
 
@@ -75,7 +75,8 @@ export const POSTGRES_SETTINGS = {
   'pg_stat_statements.track_planning': 'on',
 };
 
-const postgresWithSettings = [
+/** The command that starts PostgreSQL with them. */
+export const postgresWithSettings = [
   'postgres',
   ...Object.entries(POSTGRES_SETTINGS).flatMap((each) => ['-c', each.join('=')]),
 ];
@@ -85,7 +86,6 @@ export interface FilledShops<Name extends string = Size['name']> {
   readonly shops: Record<Name, WithFreshDatabase>;
   /** Such as `PostgreSQL 18.7`. */
   readonly version: string;
-  readonly container: Run['databaseContainer'];
 }
 
 export interface MeasuredDatabase<Name extends string = Size['name']> extends FilledShops<Name> {
@@ -101,21 +101,14 @@ export const prepareShops = <Name extends string>(
   sizes: Record<Name, Size>,
 ): Promise<FilledShops<Name>> => fillAll(startPostgres({ command: postgresWithSettings }), sizes);
 
-/** Like `prepareDatabase`, but for measuring: with the files in memory, on the given cores, and on a network that can be delayed. */
+/** Like `prepareDatabase`, but for measuring: in a container that `startMeasuredPostgres` started, and on a network that can be delayed. */
 export async function prepareMeasuredDatabase<Name extends string>(
   sizes: Record<Name, Size>,
-  cores: number[],
+  postgres: MeasuredPostgres,
 ): Promise<MeasuredDatabase<Name>> {
-  const url = new URL(
-    startPostgres({
-      runOptions: ['--tmpfs', '/var/lib/postgresql:rw,size=4g', '--entrypoint', 'taskset'],
-      command: ['--cpu-list', cores.join(), 'docker-entrypoint.sh', ...postgresWithSettings],
-    }),
-  );
-  const pid = Number(inspectPostgres('{{.State.Pid}}'));
-  const network = networkOf(pid);
-  if (network.address !== undefined) url.host = network.address;
-  return { ...(await fillAll(url.href, sizes)), network, pid };
+  const { url, pid } = postgres;
+  const network = prepareNetwork(postgres);
+  return { ...(await fillAll(url, sizes)), network, pid };
 }
 
 async function fillAll<Name extends string>(
@@ -128,7 +121,7 @@ async function fillAll<Name extends string>(
   for (const [name, size] of Object.entries<Size>(sizes)) {
     shops[name] = await fill(url, size, name);
   }
-  return { shops, version, container: containerOfPostgres() };
+  return { shops, version };
 }
 
 /** `name` tells the shops in one PostgreSQL apart. */

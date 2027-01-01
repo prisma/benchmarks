@@ -19,11 +19,11 @@ pnpm_sha256=0bbea51c4fe9dc0b5b94f147a2b7441fba3a75fe54f03a317149d738408e0496
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -yq podman slirp4netns uidmap dbus-user-session git curl iproute2
+apt-get install -yq podman uidmap dbus-user-session git curl iproute2
 
 # Delays the network of the database.
-echo sch_netem > /etc/modules-load.d/shop-nights.conf
-modprobe sch_netem
+printf '%s\n' sch_netem sch_prio cls_u32 > /etc/modules-load.d/shop-nights.conf
+modprobe --all sch_netem sch_prio cls_u32
 
 curl -fsSL -o /usr/local/bin/pnpm.new "https://github.com/pnpm/pnpm/releases/download/v$pnpm/pnpm-linux-x64"
 echo "$pnpm_sha256  /usr/local/bin/pnpm.new" | sha256sum --check --quiet
@@ -54,9 +54,6 @@ systemctl try-reload-or-restart ssh
 
 runuser -u "$user" -- env HOME="$home" bash -c "
   set -e
-  mkdir -p ~/.config/containers
-  # Podman's other network, pasta, holds back some answers of 16 KB and more for 41 ms in the version of Ubuntu 24.04.
-  printf '[network]\ndefault_rootless_network_cmd = \"slirp4netns\"\n' > ~/.config/containers/containers.conf
   [[ -d $folder ]] || git clone --quiet --branch $branch https://github.com/prisma/benchmarks $folder
 "
 
@@ -86,7 +83,8 @@ TimeoutStartSec=2h
 UNIT
 # The servers and PostgreSQL run in the session of the user, for which only root can cut the internet off. So
 # this service runs as root, and uses no file or setting of the user's. It ends with the night.
-# 10.0.2.100 is the container of PostgreSQL, in its own network.
+# It is needed although the servers run in a network without a way out: a package could ask the systemd of the
+# user to start a program outside of that network.
 cat > /etc/systemd/system/shop-offline.service <<UNIT
 [Unit]
 Description=Cuts the internet off for the user who measures the shop
@@ -96,7 +94,7 @@ StopWhenUnneeded=yes
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/bin/systemctl set-property --runtime user-$uid.slice IPAddressDeny=any IPAddressAllow=127.0.0.1 IPAddressAllow=10.0.2.100
+ExecStart=/usr/bin/systemctl set-property --runtime user-$uid.slice IPAddressDeny=any IPAddressAllow=127.0.0.1
 ExecStop=/usr/bin/systemctl set-property --runtime user-$uid.slice IPAddressDeny= IPAddressAllow=
 UNIT
 cat > /etc/systemd/system/shop-night.service <<UNIT

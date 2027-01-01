@@ -20,7 +20,7 @@ There is no record for the memory of the customer list, because a server's memor
 | Part | What it says | For example |
 | --- | --- | --- |
 | **Task** | What the app needs, whichever tool provides it, and the version of this definition. The whole traffic of the shop is a task, too, and the share of each request belongs to its definition. So are a cold start, a warm-up, an export, and a single call. Tasks outside the traffic, such as finding an order by its tracking number, have no share | the customer list: customers, each with their latest 3 orders |
-| **Way** | The code that does the task, with the options that it relies on, and [its role](#the-role-of-a-way) | one call that includes the orders; main way |
+| **Way** | The code that does the task, with the options that it relies on, and [its role](#the-role-of-a-way). For the whole traffic with a faster option, also the tasks that are sent as in the main way, because the option would slow them down | one call that includes the orders; main way |
 | **Tool** | Name, version and all its packages, the commit of an unreleased build, and whether it was the last release or the unreleased build that night | Prisma 8, 8.1.0, last release |
 | **Conditions** | Runtime, database, whether it is the young or the grown shop, with the size of each and the rows that are there only for the slow patterns, such as the large category, the size of the task (the numbers that its definition leaves open, such as how many orders a customer is created with, and **how many orders each customer in the list has:** 1,000, or the usual mixture), **the indexes** (those of the shop, or which one was added or missing, the same for all tools in a comparison), round trip, connections, CPU cores and memory of the server, and the settings of PostgreSQL | Node 24, PostgreSQL 18, the grown shop: 10,000 customers with 50 orders each on average, and 5,000 products with 50 reviews each, 50 customers in the list with the usual mixture of orders, 1 ms, 10 connections, 1 core, 2 GB, 1 GB of buffers |
 | **Step and load** | Which [step of the run](#the-steps-and-what-each-measures) it was, and what was sent. In the whole traffic, also the version of its shares | this request alone, 10 per second |
@@ -33,11 +33,11 @@ The same task needs different code in different tools: SQL with `pg`, sometimes 
 | Role | Where | What it is |
 | --- | --- | --- |
 | **Main way** | all tasks except the export | how users of this tool do the task, as its documentation teaches. Each tool has exactly one. For `pg`, it is good SQL |
-| **Faster option** | some tasks | another way that takes an extra step, such as prepared queries, `relationJoins`, several bulk creates instead of a nested one, a count of the links instead of the products in a category, or SQL sent through Prisma. It isn't faster in every case: without the right index, `relationJoins` can be slower, and so is the prepared query for [the next order to pack](architecture.md#a-prepared-query-that-is-slower) |
+| **Faster option** | some tasks | another way that takes an extra step, such as prepared queries, `relationJoins`, several bulk creates instead of a nested one, a count of the links instead of the products in a category, a checkout with fewer calls, or SQL sent through Prisma. It isn't faster in every case: without the right index, `relationJoins` can be slower, and so is the prepared query for [the next order to pack](architecture.md#a-prepared-query-that-is-slower) |
 | **Slow way** | tasks with a slow pattern | the code that makes an app slow, such as a loop with a query for each customer |
 | **One of several** | the export | reading all rows at once, in a loop, with `cursor`, or page by page. None of them is the main way, so each has a name, and tools are compared by the same name |
 
-**A slow way belongs to a task, beside its main way.** If Prisma itself does the task slowly, its main way is the slow one, and a faster option stands beside it, where there is one. `pg` has a slow way only where its users can make the same mistake, such as a loop.
+**A slow way belongs to a task, beside its main way.** If Prisma itself does the task slowly, its main way is the slow one, and a faster option stands beside it, where there is one. `pg` has a slow way only where its users can write the same, such as a loop, or a checkout in several steps.
 
 These are the thirteen slow patterns, and how each is stored:
 
@@ -57,9 +57,16 @@ These are the thirteen slow patterns, and how each is stored:
 | Import a customer with 20 orders | nested create | the main way of Prisma 7 and 8 | a faster option: one create and two bulk creates |
 | Sales by day | adding up in the app | a slow way: all orders of these days are read | the main way: grouping in the database, by the SQL query builder in Prisma 8 and raw SQL in Prisma 7 |
 
-**An everyday task can have a faster option without being one of these patterns.** The category page is the first: its main way counts the products of the category, as Prisma's documentation leads to, and its faster option counts the links between products and categories. Both are measured alone, at 10 requests per second and at the maximum. In the whole traffic, only the main way is sent.
+**An everyday task can have a second way without being one of these patterns.** Both ways are measured alone, at 10 requests per second and at the maximum. In the whole traffic, only the main way is sent. So far, there are four:
 
-**The whole traffic with prepared queries keeps a query plain if preparing makes its task slower alone,** and its way names each such query. That holds for Prisma 8 and for `pg` with named statements. So far, there is one, in Prisma 8: the next order to pack. Prepared, it has records only as a task alone, as a faster option that is slower. The plain call stands beside it as the main way. Whoever shows the whole traffic with prepared queries also shows this pair, because it is what preparing this query costs its task.
+| Task | Tool | Main way | Second way |
+| --- | --- | --- | --- |
+| List the products of a category | Prisma 7 and 8 | counts the products of the category, as Prisma's documentation leads to | a faster option: counts the links between products and categories |
+| Check out | Prisma 7 and 8 | a nested create, and an update for each product in a loop | a faster option: [fewer calls](architecture.md#a-transaction-with-several-statements), with two creates and one update |
+| | `pg` | one statement | a slow way: the same steps as Prisma's main way, each in a statement of its own |
+| Take the next order to pack | Prisma 7 and 8 | a query that locks the order, and an update, in a transaction | a faster option: one update with that query in its condition |
+
+**The whole traffic with prepared queries keeps a query plain if preparing makes its task slower alone,** and its way names each task that is therefore sent as in the main way. That holds for Prisma 8 and for `pg` with named statements. So far, there is one, in Prisma 8: the next order to pack. Prepared, it has records only as a task alone, as a faster option that is slower. The plain call stands beside it as the main way. Whoever shows the whole traffic with prepared queries also shows this pair, because it is what preparing this query costs its task.
 
 **A way may return more than the task needs.** An app wants to show 20 products. The slow way reads all 2,000, and the main way 20. Both do the task, and each is checked against the answer that its own code should give.
 
@@ -93,6 +100,7 @@ These are the thirteen slow patterns, and how each is stored:
 | --- | --- | --- |
 | Is the last release of Prisma 8 faster than Prisma 7, and how far are both from `pg`? | the tool, and with it the code | the role, everything else, and the nights. For slow queries, `pg` always stands there with its main way |
 | What does the better code gain? | the role: slow way and main way, or main way and faster option. For an index, the condition, with the same role | the tool, everything else, and the nights |
+| Which part of the checkout's distance from `pg` comes from doing it in steps, and which from Prisma? | the way of `pg`: the slow way, in the same steps as Prisma, stands between its main way and Prisma's main way | everything else, and the nights |
 | Does it get slow as the data or the traffic grows? | the young or the grown shop, the size of the task with the length of the histories in it, or the load | everything else, and the nights |
 | Has Prisma 8 become faster? | the run and the version | everything else. `pg` and Prisma 7 in the same runs show whether the machine changed |
 
@@ -110,7 +118,7 @@ A rule may change later, and must then hold for past nights, too. Ratios, median
 - **Each single value,** where something is measured several times in a run, such as 20 cold starts.
 - **What the counts don't show, because they have no order:** when each pause began, how long it lasted, how many answers it delayed, and from which delay on it counted as a pause; the memory during the hour, every 10 seconds; and the CPU time of a request during the warm-up.
 - **The load that was reached:** requests per second, how many failed and why, and how late they were sent. At the maximum, how many were under way instead.
-- **The state of the machine in each step:** how busy the server's core, the database's cores and the sender of the requests were, how busy the sender's core was with everything that ran on it, and the round trip before and after. A proxy of the container may run on that core, too, and hold a tool back when the core is full. At the maximum, also how often all connections were in use, and how often a query waited for one. With little traffic, asking the server for that would change its result.
+- **The state of the machine in each step:** how busy the server's core, the database's cores and the sender of the requests were, how busy the sender's core was with everything that ran on it, and the round trip before and after. Whatever runs on that core can hold a tool back when it is full. At the maximum, also how often all connections were in use, and how often a query waited for one. With little traffic, asking the server for that would change its result.
 - **The time in the database and the CPU time of the app,** for each request alone with little traffic, and for slow queries. The time on the network isn't measured by itself. It follows from the round trip and the longest chain of queries. For a request, the three stand beside the response time, with the rest that they don't explain. For slow queries, the response time isn't divided.
 - **The reason for each missing figure.**
 

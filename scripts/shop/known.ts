@@ -17,6 +17,7 @@ import { type FreshDatabase, prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator, send } from './load.ts';
 import { measureRoundTrip } from './network.ts';
 import { pausesOf } from './pauses.ts';
+import { postgresFromParent, rerunInNetworkOf, startMeasuredPostgres } from './postgres.ts';
 import { type CountedCase, countQueries, prepareToCount } from './queries.ts';
 import { type QueryLog, startQueryLog } from './query-log.ts';
 import {
@@ -31,8 +32,11 @@ import { cpuReaderOf } from './usage.ts';
 
 const PLANTED_APP = 'scripts/shop/known-queries-app.ts';
 const [serverCore = 0, databaseCore = 1, secondDatabaseCore = 2, loadCore = 3] = allowedCores;
-await requireOnlyRun();
+const fromParent = postgresFromParent();
+if (fromParent === undefined) await requireOnlyRun();
 const generator = await prepareLoadGenerator();
+const postgres = fromParent ?? startMeasuredPostgres([databaseCore, secondDatabaseCore]);
+if (postgres.isIsolated && fromParent === undefined) process.exit(await rerunInNetworkOf(postgres));
 // The connection to PostgreSQL would keep this process alive.
 after(() => setImmediate(() => process.exit()));
 
@@ -124,7 +128,7 @@ test('a server that does nothing: the load generator can send more than any tool
 let prepared: ReturnType<typeof prepareMeasuredDatabase<'shop'>> | undefined;
 /** Not before the tests above, so that it takes nothing from what they measure. */
 const database = () => {
-  prepared ??= prepareMeasuredDatabase({ shop: CHECK_SIZE }, [databaseCore, secondDatabaseCore]);
+  prepared ??= prepareMeasuredDatabase({ shop: CHECK_SIZE }, postgres);
   return prepared;
 };
 
@@ -135,13 +139,16 @@ test('the round trip to the database', async () => {
     const without = await measureRoundTrip(database);
     for (const ms of [1, 5]) {
       network.setRoundTrip(ms);
+      // It can be a little below, because the time without the delay is a measured one, too, and varies.
       isBetween(
         (await measureRoundTrip(database)) - without,
-        ms,
+        ms - 0.1,
         ms * 1.1 + 0.3,
         `added for ${ms} ms`,
       );
     }
+    const { median } = await measure({}, { perSecond: 200 }, 5);
+    isBetween(median, 0, 2, 'a request to a server, while PostgreSQL is 5 ms away');
   });
 });
 

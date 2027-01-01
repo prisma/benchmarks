@@ -100,6 +100,8 @@ We measure each pattern beside the better way, most of them on small and on larg
 2. **If it doesn't, but Prisma has a better call, or an index is missing,** the cause is the app or its schema.
 3. **If it doesn't, and Prisma has no better call,** Prisma lacks a feature.
 
+**Raw SQL counts as a part of Prisma's call if it is only a function or an expression in it,** such as the day in the sales by day. An expression counts only if it works on the record's own fields and on values that are the same for all records. If it has to carry another value for each record, or if the developer has to write a query of their own in SQL, also as a part of a call, Prisma lacks a feature, as with the bulk upsert.
+
 Two causes can come together, as with the missing index on a foreign key: with it, even an inefficient query is fast.
 
 The rule doesn't fit the long-running transaction, because its SQL is fine. What happens while it holds a connection is the app's choice. So we measure how long other requests wait, and how many fail. By default, Prisma 7 ends a transaction after 5 seconds, and Prisma 8 doesn't.
@@ -115,10 +117,10 @@ The rule doesn't fit the long-running transaction, because its SQL is fine. What
 - **Whom it can meet:** every app that prepares a query with a constant in its filter, here `status: 'open'`, and has a partial index for just this constant, here one of only the open orders.
 - **How to recognise it:** the first five runs on each connection are fast, and the later ones slow. `EXPLAIN` of the query with the constant written into it shows only the fast plan. To see the slow one, prepare the statement in PostgreSQL with `$1` in place of the constant, set `plan_cache_mode = force_generic_plan`, and run `EXPLAIN ANALYZE EXECUTE`.
 - **Cause:** Prisma 8 is inefficient. It sends the constant as a parameter, and from the sixth run on, PostgreSQL may use one plan for all values. That plan can't use the index of the open orders. With `pg`, the constant stands in the SQL, and a prepared statement stays fast.
-- **What to do:** don't prepare such a query. Prisma's documentation offers preparing for a query that runs [many times with different values](https://www.prisma.io/docs/orm/reference/transactions-and-runtime#prepared-statements-postgresql), and this one has no value that changes. But one of its examples has none either, and it doesn't warn of this.
+- **What to do:** don't prepare such a query. Prisma's documentation offers preparing for a query that runs [many times with different values](https://www.prisma.io/docs/orm/reference/transactions-and-runtime#prepared-statements-postgresql), and this one has no value that changes. But one of its examples has none either, and it doesn't warn of this. If you want to prepare it all the same, an ordinary index on the constant's column and the one that sorts, here status and id, kept it fast in a try. That index is larger than the partial one, and [costs more with each write](architecture.md#a-prepared-query-that-is-slower).
 - **How we measure it:** prepared, as this task alone, beside the plain call. **The whole traffic with prepared queries keeps a query plain if preparing makes its task slower alone,** because a developer decides for each query whether to prepare it. The same holds for `pg`. Slower means the median response time of the task alone, at 10 requests per second in the grown shop. The result names each query that stays plain. Beside the gain, it shows the cost: how much slower each of these tasks is when prepared, and that whoever prepares every read may gain no throughput. In a short run, they hardly did, if at all ([more](architecture.md#a-prepared-query-that-is-slower)).
 
-**If an everyday task takes far longer with Prisma than with `pg`, the result says why:** what causes it, by [the rule for the patterns](#2-thirteen-patterns-that-make-an-app-slow), and what to write instead, if there is a better way. That way is measured beside the task, at 10 requests per second and at maximum throughput. The category page is the first task that we have looked into. The others follow after the first full measurement.
+**If an everyday task takes far longer with Prisma than with `pg`, the result says why:** what causes it, by [the rule for the patterns](#2-thirteen-patterns-that-make-an-app-slow), and what to write instead, if there is a better way. That way is measured beside the task, at 10 requests per second and at maximum throughput. So far, we have looked into three tasks: the category page, the checkout and the next order to pack. In the first full run, the checkout was the furthest from `pg`, followed by the next order to pack. Slow SQL isn't the reason there: with one exception, the time in the database differed little between the tools.
 
 **What we compare for this is the response time:** the median of the task alone, at 10 requests per second in the grown shop, because that is what the users of an app wait for. How it is divided then shows where the difference comes from: more round trips, more time in the database, or Prisma's own work in the app's process. From which difference on a task counts as far is decided with the first full measurement.
 
@@ -150,6 +152,70 @@ ProductCategory.where({ categoryId }).aggregate((a) => ({ total: a.count() }))
 - **What it costs:** the list and its total no longer share one filter. Who later adds a condition to the list has to change the count, too, and no error says so.
 - **What it doesn't mend:** in Prisma 8, later pages also take longer because of the list itself ([more](architecture.md#the-total-of-the-category-page)).
 
+**The second cause: in a transaction of several steps, each statement waits for the one before.** So each costs a round trip to the database, `BEGIN` and `COMMIT` included. Our checkout creates an order, reduces the stock of each product and empties the cart. A booking with its seats or an invoice with its lines has the same form. As Prisma's documentation teaches it, a checkout of 3 items sends 11 or 12 statements, and one more for each further item, because it reduces the stock in a loop:
+
+| Checkout of 3 items, round trip of 1 ms | Statements | Time |
+|---|---:|---:|
+| `pg`, all in one statement, as in our shop | 1 | 2.4 ms |
+| `pg`, in the same steps as Prisma | 9 | 12.4 ms |
+| Prisma 7, as in our shop | 12 | 18.4 ms |
+| Prisma 7 with fewer calls | 9 | 14.5 ms |
+| Prisma 8, as in our shop | 11 | 18.4 ms |
+| Prisma 8 with fewer calls | 7 | 12.8 ms |
+
+**What to write instead in Prisma 8: first two creates instead of the nested one.** That saves two statements with any number of items, and needs no raw SQL. With 3 items, the checkout then took 15.6 ms instead of 18.4:
+
+```ts
+// instead of Order.create({ customerId, totalCents, items: (i) => i.create(items) }), inside the transaction
+const order = await tx.orm.public.Order.create({ customerId, totalCents });
+await tx.orm.public.OrderItem.createAndCount(items.map((item) => ({ orderId: order.id, ...item })));
+```
+
+**Then replace the loop by one update for all products, if orders often have several items.** It saves one statement for each item after the first. In Prisma 7, this is the first step, and alone took the checkout of 3 items from 18.4 to 15.3 ms. Both versions need the same SQL for it:
+
+```ts
+// Only inside the transaction, and only if a product can't stand in an order twice. Otherwise, this reduces
+// the stock by just one of its quantities, without an error.
+// The inner query locks the products in the order of their ids. Without that, two checkouts can block each
+// other, and one of them fails.
+
+// Prisma 7, instead of tx.product.update() in a loop, after the order and its items are stored
+await tx.$executeRaw`
+  update "Product" p set stock = p.stock - line.quantity
+  from (
+    select i."productId", i.quantity from "OrderItem" i join "Product" p on p.id = i."productId"
+    where i."orderId" = ${order.id} order by p.id for no key update of p
+  ) line
+  where p.id = line."productId"`;
+
+// Prisma 8, instead of Product.where({ id }).updateAndCount(…) in a loop: the same SQL
+await tx.execute(
+  tx.raw.sql`
+    update "Product" p set stock = p.stock - line.quantity
+    from (
+      select i."productId", i.quantity from "OrderItem" i join "Product" p on p.id = i."productId"
+      where i."orderId" = ${order.id} order by p.id for no key update of p
+    ) line
+    where p.id = line."productId"`.affectedCount().build(),
+);
+```
+
+"Fewer calls" in the table means both steps, in both versions ([in full](architecture.md#a-transaction-with-several-statements)).
+
+- **What the figures are:** medians of 90 checkouts, one at a time, in tries in the grown shop on a shared machine. They are the call alone, without the web server. What a whole request gains isn't measured yet.
+- **How many a second:** with 10 checkouts at once, mostly of different products and without the web server, fewer calls raised the number by 30 and 40% in two tries with Prisma 8. With Prisma 7, they raised it by 1, 15 and 20% in three, so there they shorten the wait more than they raise the throughput. The maximum of a server isn't measured yet.
+- **About 60% of the difference comes from doing it in steps, which costs `pg` the same.** The rest are statements that Prisma adds, and its work in the app. The database itself needed under 0.5 ms with every tool.
+- **How to recognise it in your own app:** let PostgreSQL log every statement (`log_statement = 'all'`), send one request, and count them. Multiply that by the time that a `SELECT 1` takes from your app. If this is most of the response time, fewer statements help. `EXPLAIN` shows nothing, because each statement is fast, and no index helps.
+- **Cause of the loop:** both versions lack a feature. They have no call that takes another amount for each record, so the developer has to write a query in SQL.
+- **Cause of the other statements:** Prisma 7 is inefficient, because it reads the cart with three statements and the new order a second time. Prisma 8 is inefficient, too, because it puts a savepoint around a nested create. That is [by design](https://www.prisma.io/docs/orm/fundamentals/transactions): if the create fails, it leaves no rows, although the transaction goes on. Two separate creates avoid its two statements. For what remains, both lack a feature: a call that writes to several tables in one statement.
+- **What doesn't help:** `Promise.all` in the transaction, because one connection runs one statement at a time. Prisma 8 even tells you to await each call. Nor does one `updateMany` in Prisma 7 for all products with the same quantity: it locks them in another order, and with 10 checkouts at once, more than a fifth failed.
+- **When it gains little:** if the database is right beside the app, or if many buy the same product at once. Then each waits until the other's `COMMIT`. In tries, fewer calls sometimes helped there and sometimes not.
+- **What it costs:** the loop is easier to read, and the SQL needs a comment on the locks. TypeScript doesn't check the names in it.
+- **The whole checkout in one raw SQL statement** took 2.8 ms with Prisma 7 and 3.0 with Prisma 8. Only this comes near `pg`. But then the rules of the shop stand in SQL, where the compiler doesn't check them. So it is for the one place in an app where the time matters that much, and we don't measure it every night.
+- **How we measure it:** the two versions with fewer calls, and `pg` in the same steps as Prisma, each alone beside the usual checkout.
+
+**The next order to pack has the same cause.** As the documentation leads to it, both versions of Prisma send four statements: `BEGIN`, a query that locks the oldest open order, an update, and `COMMIT`. One update with that query in its condition is enough. In the same tries, this took 2.3 ms instead of 6.6 with Prisma 7, and 3.0 instead of 7.3 with Prisma 8. `pg` took 2.0, and 5.6 in four steps. The cause is that Prisma lacks a feature: for the one update, the developer has to write the query that locks in SQL, in Prisma 8 as [a part of the call](architecture.md#a-transaction-with-several-statements). We measure this way beside the usual one, too.
+
 **For each task alone at 10 requests per second, the response time is divided** between the network, the database, the app's process, and a rest that these don't explain.
 
 **What limits the maximum of the whole shop isn't settled yet.** At a round trip of 5 ms, it was the 10 connections for every tool in all measurements so far. At 1 ms, when the shop had only three tasks, it was the app for both versions of Prisma, with few exceptions. In a short run of the grown shop with all tasks, it was mostly the connections, and for the category page the database. That run had steps of only 2 seconds, on a shared machine, so it doesn't prove what the limit is. It only shows that the result with three tasks can't be assumed for the whole shop. A full measurement has to settle it.
@@ -180,7 +246,7 @@ Every result is published, with its date, versions, conditions, code and SQL. Th
 
 One command repeats the test of the shop on Node in about an hour. It needs Linux, four CPU cores, and Docker or Podman. Options add Bun and the other tests.
 
-Ours run every night on an ordinary virtual machine that shares its processor with other programs. Nothing between a tool and PostgreSQL may slow down one tool more than another. The trial nights don't meet this yet: they have a proxy there, which slowed `pg` down the most in one short run. Before we publish a comparison with `pg`, [the proxy has to go](architecture.md#where-the-tests-run). Each tool runs once a night, one after the other, in a new random order. Only memory is measured for all at the same time.
+Ours run every night on an ordinary virtual machine that shares its processor with other programs. Nothing between a tool and PostgreSQL may slow down one tool more than another. So [nothing stands between them](architecture.md#where-the-tests-run). Each tool runs once a night, one after the other, in a new random order. Only memory is measured for all at the same time.
 
 ## 7. What isn't measured
 

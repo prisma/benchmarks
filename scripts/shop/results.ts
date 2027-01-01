@@ -40,7 +40,7 @@ export interface Run {
   };
   readonly databaseSettings: Readonly<Record<string, string>>;
   /**
-   * What PostgreSQL ran in, such as `podman 4.9.3` and `slirp4netns`. Some networks slow the connections
+   * What PostgreSQL ran in, such as `podman 4.9.3`, and its network, such as `none`. Some networks slow the connections
    * down, so runs with different ones don't belong into one median.
    */
   readonly databaseContainer: { readonly engine: string; readonly network: string };
@@ -195,8 +195,8 @@ export interface Figures {
       readonly database: number;
       readonly loadGenerator: number;
       /**
-       * All that ran on the core of the load generator. Podman's proxy, through which the connections to
-       * PostgreSQL go, may be there, too, and slow a tool down if this is near 1.
+       * How busy the core of the load generator was with everything that ran on it, the measuring script and
+       * the operating system included. Near 1, the core was full, and that may have held the tool back.
        */
       readonly onLoadCore: number;
     };

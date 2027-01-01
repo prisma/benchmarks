@@ -1,13 +1,13 @@
 import { cpus, release, totalmem, type } from 'node:os';
 import { commitAt, root } from '../builds.ts';
 import type { Client } from './clients.ts';
-import { type FilledShops, POSTGRES_SETTINGS } from './database.ts';
+import { POSTGRES_SETTINGS } from './database.ts';
 import { type Run, toolNameOf } from './results.ts';
 
 /** What holds for all of a run that begins now, with the clients in the order in which they have their turns. */
 export async function aboutRun(
   clients: readonly Client[],
-  { container }: FilledShops,
+  databaseContainer: Run['databaseContainer'],
 ): Promise<Omit<Run, 'format' | 'measurements' | 'sqlTexts'>> {
   const start = new Date().toISOString();
   return {
@@ -21,7 +21,7 @@ export async function aboutRun(
       system: `${type()} ${release()}`,
     },
     databaseSettings: POSTGRES_SETTINGS,
-    databaseContainer: container,
+    databaseContainer,
     clientOrder: clients.map(({ name }) => name),
     packages: Object.fromEntries(clients.map(({ tool }) => [toolNameOf(tool), tool.packages])),
   };
