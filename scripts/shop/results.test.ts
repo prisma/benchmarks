@@ -34,7 +34,13 @@ const client: Client = {
 const stock = { openCarts: 10_000, cartsToCheckOut: 1, openOrders: 1 };
 const plan = {
   sizes: { young: { ...YOUNG, ...stock }, grown: { ...GROWN, ...stock } },
-  ...{ warmUpSeconds: 1, youngWarmUpSeconds: 1, maximumSeconds: 1, trafficSeconds: 1 },
+  ...{
+    warmUpSeconds: 1,
+    youngWarmUpSeconds: 1,
+    otherWayWarmUpSeconds: 1,
+    maximumSeconds: 1,
+    trafficSeconds: 1,
+  },
   aloneSeconds: 1,
 };
 /** As if every step had been measured, with a median of `ms`. */
@@ -282,7 +288,7 @@ test('a request that has the option only alone is sent so only alone, and the re
   const pathsIn = (isAlone: boolean) =>
     new Set(
       stepsOf(plan, prepared)
-        .filter(({ step }) => step.startsWith('alone') === isAlone)
+        .filter(({ step, onlyPrepares }) => !onlyPrepares && step.startsWith('alone') === isAlone)
         .flatMap(({ requests }) => requests.filter(({ name }) => name === PACKING))
         .map(({ next }) => next({ size, nextCart: () => 1, useOpenOrder() {} }, () => 0).path),
     );
@@ -297,6 +303,26 @@ const withOtherWay: Client = {
   ...client,
   otherWays: { category: { role: 'faster option', option: 'links counted', code: 'x.ts' } },
 };
+
+test('only what the whole traffic does not send is warmed up by itself, directly before its maximum and in the young shop', () => {
+  const warmUpsOf = (one: Client) => {
+    const steps = stepsOf(plan, one);
+    return steps.flatMap(({ step, shopName, requests, way }, i) => {
+      if (step !== 'warm-up' || requests.length > 1) return [];
+      const next = steps[i + 1];
+      if (shopName === 'grown') {
+        assert.deepEqual(
+          [next?.step, next?.way, next?.requests],
+          ['alone, maximum', way, requests],
+        );
+      }
+      return [`${requests[0]?.name}, ${shopName}`];
+    });
+  };
+  assert.deepEqual(warmUpsOf(client), []);
+  assert.deepEqual(warmUpsOf(withOtherWay), ['category, grown', 'category, young']);
+  assert.deepEqual(warmUpsOf(prepared), [`${PACKING}, grown`, `${PACKING}, young`]);
+});
 
 test('another way of a request is measured alone beside the usual one, and a mistake in it takes only its figures', () => {
   const all = measured(withOtherWay, 2);
