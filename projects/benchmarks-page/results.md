@@ -57,7 +57,7 @@ These are the thirteen slow patterns, and how each is stored:
 | Import a customer with 20 orders | nested create | the main way of Prisma 7 and 8 | a faster option: one create and two bulk creates |
 | Sales by day | adding up in the app | a slow way: all orders of these days are read | the main way: grouping in the database, by the SQL query builder in Prisma 8 and raw SQL in Prisma 7 |
 
-**An everyday task can have a second way without being one of these patterns.** Both ways are measured alone, at 10 requests per second and at the maximum. The second one is first sent for 5 seconds in each shop, which aren't stored, because the warm-up of the server sends only the main way. In the whole traffic, only the main way is sent. So far, there are four:
+**An everyday task can have a second way without being one of these patterns.** Both ways are measured alone, at 10 requests per second and at the maximum. The second one is first sent for 5 seconds in each shop, which aren't stored, because the warm-up of the server sends only the main way. So are the two tasks outside the whole traffic. In the whole traffic, only the main way is sent. So far, there are four:
 
 | Task | Tool | Main way | Second way, with its name in the records |
 | --- | --- | --- | --- |

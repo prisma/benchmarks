@@ -394,7 +394,9 @@ One client after the other, on Node and on Bun, in a new random order each night
 
 **The ten everyday tasks** are the eight of the mix, and two of the staff that aren't in it: list all orders, and find an order by its tracking number.
 
-**The better ways of a single task** run in the same steps as a task alone, on the servers of Prisma with ordinary calls: the category page with its links counted, the checkout with fewer calls, and the next order to pack in one statement. The checkout of `pg` in the same steps as Prisma runs on the server of `pg` with ordinary calls. A request asks the server for such a way by its name, as in `POST /checkout/31?way=fewer-calls`. The warm-up sends only the usual ways, and a way that starts cold looks slower than it is: a step of 12 s came out 3 to 5% too low in a test with the checkout. So each of these ways is first sent for 5 s in each shop, which doesn't count: in the grown one directly before its maximum, and in the young one before the steps with 10 requests per second. The prepared query for the next order to pack gets the same. In the test, a step after such a warm-up came out 1 to 2% too low. With the warm-up, each takes about 82 s more for its server: about 4 minutes for one of Prisma, and less than 1 1/2 for one of `pg`.
+**The better ways of a single task** run in the same steps as a task alone, on the servers of Prisma with ordinary calls: the category page with its links counted, the checkout with fewer calls, and the next order to pack in one statement. The checkout of `pg` in the same steps as Prisma runs on the server of `pg` with ordinary calls. A request asks the server for such a way by its name, as in `POST /checkout/31?way=fewer-calls`. With its warm-up, described next, each takes about 82 s more for its server: about 4 minutes for one of Prisma, and less than 1 1/2 for one of `pg`.
+
+**Whatever the mix doesn't send gets a warm-up of its own:** the better ways of a single task, the two tasks of the staff that aren't in the mix, and the prepared query for the next order to pack. Each is sent for 5 s in each shop, which doesn't count: in the grown one directly before its maximum, and in the young one before the steps with 10 requests per second. Otherwise, what starts cold would look slower than it is. In a test with the better way of the checkout, a step of 12 s came out 3 to 5% too low without this warm-up, and 1 to 2% with it. In a run with one build of Prisma 8, all of these take 6 minutes.
 
 **Left out, as the spec says:** the three faster ways run only the steps with as many requests as possible and those at 10 requests per second. Prisma 7 with `relationJoins` also runs the cases of the latest 3 orders.
 
@@ -598,12 +600,12 @@ The program that publishes runs every morning on another machine, because the on
 
 | Test, on Node and on Bun together | Time (calculated) |
 |---|---:|
-| The app: four clients, and three faster ways | 4 h 47 min |
+| The app: four clients, and three faster ways | 4 h 51 min |
 | Single calls | 35 min |
 | Cases and new servers | 2 h 30 min |
 | Memory, all at once, and the exports | 1 h 30 min |
 | Installing, seeding, checking, counting queries | 25 min |
-| **All** | **about 9 h 45 min** |
+| **All** | **about 9 h 50 min** |
 
 The app's row includes the pauses between its steps, about half a second each. Starting its servers, counting their queries and checking their answers takes about 4 minutes, and belongs to the row with 25. In this, a server that has better ways of single tasks is asked everything twice, once in these ways, which takes about 6.5 s more for each server.
 
