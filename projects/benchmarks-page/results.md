@@ -11,7 +11,7 @@ For example, these records belong to the customer list in Prisma 8.1.0 on Node 2
 | The customer list alone, at 10 requests per second | response times (their median is 6.1 ms), CPU time, time in the database |
 | The customer list alone, as many requests as possible | 310 requests per second, response times, CPU time, how busy the server and the database were |
 | The whole traffic of the shop, at 100 requests per second | the response times of the customer lists among it, pauses |
-| Counting queries, without timing | 2 queries, one of them the login check, 51 rows sent, the SQL |
+| Counting queries, without timing | 2 queries, one of them the login check, 51 rows sent and their bytes, the SQL |
 
 There is no record for the memory of the customer list, because a server's memory is measured with the whole traffic.
 
@@ -83,7 +83,7 @@ These are the thirteen slow patterns, and how each is stored:
 | **Slow queries** | each way alone, most of them in two sizes, such as 2 and 20 orders for the nested create. 50 answers each, or 250 for the main way of adding products, loading a price list, importing a customer and sales by day. The answers before that, for warming up, aren't stored. 10 per second, or less for all tools and both ways if one of them can't carry that. If the slow way sends many queries, both ways also run with 5 ms to the database, in the large size only | response times, CPU time, time in the database |
 | **The long-running transaction** that waits for a payment service, one of the slow queries | 10 and 50 checkouts per second, each with the slow way (the call to the service inside the transaction) or the main way (between two short ones). Meanwhile, 10 product pages per second | for the product pages and the checkouts: response times, and how many failed. The product pages show what others notice when the checkouts hold all connections |
 | **Single calls** | twelve kinds of call, each by itself, ten at a time, without a server | CPU time, duration |
-| **Counting queries** | every way of every request, slow query and single call, in each size, one at a time. The checkout with 1, 2, 3, 4 and 5 items, and "add to cart" with a product that is already in the cart and one that isn't. Each answer of the database is [held back for 10 ms](architecture.md#queries-and-where-the-time-goes), which shows what waits for what | SQL, number of queries, how many stand in the longest chain in which each waits for the one before, and for each query, in the order in which they were sent, the rows that the database looked at and those that it returned. No times. Each size has a record of its own |
+| **Counting queries** | every way of every request, slow query and single call, in each size, one at a time. The checkout with 1, 2, 3, 4 and 5 items, and "add to cart" with a product that is already in the cart and one that isn't. Each answer of the database is [held back for 10 ms](architecture.md#queries-and-where-the-time-goes), which shows what waits for what | SQL, number of queries, how many stand in the longest chain in which each waits for the one before, and for each query, in the order in which they were sent, the rows that the database looked at, and the rows that it returned, with their bytes. [Rows can't be compared between tools](architecture.md#queries-and-where-the-time-goes), and bytes can. Also which request was counted, such as page 3 of a category. No times. Planned: the number of records returned, those within JSON included, beside the number that the task needs. Each size has a record of its own |
 | **Cold start** | 20 starts | time to the first answer |
 
 **The highest memory counts only at the maximum of the whole traffic.** In the other steps with this traffic, the server still holds memory from the steps before.
@@ -101,6 +101,7 @@ These are the thirteen slow patterns, and how each is stored:
 | Is the last release of Prisma 8 faster than Prisma 7, and how far are both from `pg`? | the tool, and with it the code | the role, everything else, and the nights. For slow queries, `pg` always stands there with its main way |
 | What does the better code gain? | the role: slow way and main way, or main way and faster option. For an index, the condition, with the same role | the tool, everything else, and the nights |
 | Which part of the checkout's distance from `pg` comes from doing it in steps, and which from Prisma? | the way of `pg`: the slow way, in the same steps as Prisma, stands between its main way and Prisma's main way | everything else, and the nights |
+| Does a tool load more than another for the same task? | the tool, and with it the code. Compare the bytes returned, and not the rows | the role, the size of the task, the request that was counted, and the size of the shop. One night is enough, unless a version changes |
 | Does it get slow as the data or the traffic grows? | the young or the grown shop, the size of the task with the length of the histories in it, or the load | everything else, and the nights |
 | Has Prisma 8 become faster? | the run and the version | everything else. `pg` and Prisma 7 in the same runs show whether the machine changed |
 
@@ -132,7 +133,7 @@ A rule may change later, and must then hold for past nights, too. Ratios, median
 
 - **That a record is withdrawn,** with the date and the reason.
 - **Who causes a slow query,** also in an everyday task whose response time is far longer with Prisma than with `pg`, with the date and the SQL that they judged. If a new version sends other SQL, somebody has to judge again.
-- **A description of each task by which developers recognise it in their own app:** what it reads or writes, whether it loads related records, and how many rows come back.
+- **A description of each task by which developers recognise it in their own app:** what it reads or writes, whether it loads related records, and how many records come back.
 
 ## A missing figure has a reason
 
