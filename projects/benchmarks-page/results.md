@@ -209,7 +209,7 @@ A rule may change later, and must then hold for past nights, too. Ratios, median
 
 - **That a step of a night is withdrawn,** for all tools at once, with the date and the reason.
 - **Which SQL they have read,** as a copy of it in this repository.
-- **Who causes a slow query,** also in an everyday task whose response time is far longer with Prisma than with `pg`, with the date and the SQL that they judged. If a new version sends other SQL, somebody has to judge again. A cause counts as confirmed only once this SQL has been read.
+- **Who causes a slow query,** also in an everyday task that is [far from `pg`](spec.md#3-pg-and-prisma-7-beside-every-result), with the date and the SQL that they judged. If a new version sends other SQL, somebody has to judge again. A cause counts as confirmed only once this SQL has been read.
 - **A description of each task by which developers recognise it in their own app:** what it reads or writes, whether it loads related records, and how many records come back.
 
 ## A missing figure has a reason

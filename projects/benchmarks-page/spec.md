@@ -342,7 +342,7 @@ await tx.execute(
 
 **The third cause: a query waits for another, although the app already has what it needs, or the database could find it by itself.** Each wait costs a round trip. Outside transactions, this is most of what Prisma 7 adds, except for the customers with their latest orders. In Prisma 8, it happens only in our own code for the cart.
 
-**Add to cart: write at once, and let the foreign key answer.** Our shop first reads the product to see whether it exists. By our rule, that is the app's fault. Without the lookup, it took 5.8 ms instead of 7.1 with Prisma 7 and 5.1 instead of 6.3 with Prisma 8 on Node, and 22.1 instead of 27.5 and 17.5 instead of 23.0 at a round trip of 5 ms. The maximum rose by 18 to 30%.
+**Add to cart: write at once, and let the foreign key answer.** Our shop first reads the product to see whether it exists. By our rule, that is the app's fault, so about 1.3 ms of the distance from `pg`, which has the check within its `INSERT`, isn't Prisma's. Without the lookup, it took 5.8 ms instead of 7.1 with Prisma 7 and 5.1 instead of 6.3 with Prisma 8 on Node, and 22.1 instead of 27.5 and 17.5 instead of 23.0 at a round trip of 5 ms. The maximum rose by 18 to 30%.
 
 ```ts
 // Only if the lookup asks for nothing but whether the product exists, and not in a transaction.
@@ -377,6 +377,7 @@ try {
 - **Keep the lookup if it asks more,** such as whether the product may still be sold.
 - **Not in a transaction:** after the failed statement, PostgreSQL refuses all that follow.
 - **The database must have the foreign key.** With `relationMode = "prisma"`, Prisma 7 creates none, and a product that doesn't exist would end up in the cart.
+- **Not checked yet:** a checkout of the same cart at the same moment.
 - **The same error comes if the cart doesn't exist.** In our shop, the login check rules that out.
 - **Where the codes come from:** Prisma 7 [documents `P2003`](https://www.prisma.io/docs/orm/v7/reference/error-reference#p2003). Prisma 8's documentation [shows such a `catch`](https://www.prisma.io/docs/orm/fundamentals/writing-data) for `23505`, a value that exists already. `23503` is PostgreSQL's code for a foreign key.
 
@@ -400,7 +401,7 @@ It took 2.0 ms instead of 3.3, about as long as `pg`, and 6.1 instead of 11.5 at
 
 **The fourth cause: Prisma 8 needs CPU time to build each query and to turn the rows into objects.** Outside transactions, this is most of what it adds to `pg`. Its SQL is good there: apart from the cart, no query waits that needn't, and only for the category page does the database work clearly longer.
 
-- **The only help in your code that we have measured is to prepare reads.** In the first whole night, that took away 19 to 65% of the CPU time that Prisma 8 adds to the eight tasks outside transactions, and 0.3 to 1.2 ms of their response time. It helps least where many records come back, as in the customers with their latest orders. And [one kind of query gets much slower](#3-pg-and-prisma-7-beside-every-result).
+- **The only thing that we have found to help against this in your code is to prepare reads.** In the first whole night, that took away 19 to 65% of the CPU time that Prisma 8 adds to the eight tasks outside transactions, and 0.3 to 1.2 ms of their response time. It helps least where many records come back, as in the customers with their latest orders. And [one kind of query gets much slower](#3-pg-and-prisma-7-beside-every-result).
 - **The rest is for Prisma to improve.** In the same night, the newest unreleased build added 38 to 73% less CPU time than 8.0.1 on Node, and 15 to 57% less on Bun, depending on the task. With it, both lists of customers would have been within the limit. That is one build in one night. It doesn't say what a release will bring.
 
 ## 4. Single calls without a web server

@@ -99,7 +99,7 @@ We made these calls once on 31 December 2026 on PostgreSQL 18, with Prisma 7.10.
 
 ## Who causes a slow pattern
 
-The spec compares Prisma's SQL with SQL that a developer would write to return exactly what the app's calls ask for. Calls that the app makes at the same time count together, because Prisma could batch them. Calls of which each waits for the one before don't, because Prisma can't know what comes next. Raw SQL counts as a part of Prisma's call if it is only a function or an expression in it, and not if it is a query or carries another value for each record. We tested the rule on the patterns, on the category page, on a prepared query, on the checkout, on the next order to pack on the other everyday tasks, and on three others:
+The spec compares Prisma's SQL with SQL that a developer would write to return exactly what the app's calls ask for. Calls that the app makes at the same time count together, because Prisma could batch them. Calls of which each waits for the one before don't, because Prisma can't know what comes next. Raw SQL counts as a part of Prisma's call if it is only a function or an expression in it, and not if it is a query or carries another value for each record. We tested the rule on the patterns, on the category page, on a prepared query, on the checkout, on the next order to pack, on the other everyday tasks, and on three others:
 
 | Pattern | Would hand-written SQL do clearly less work for the same calls? | Has Prisma a better call, or is an index missing? | Cause |
 |---|---|---|---|
