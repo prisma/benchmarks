@@ -9,8 +9,8 @@ The results feed the page that replaces [benchmarks.prisma.io](https://benchmark
 | Test | What we measure | What a developer learns |
 |---|---|---|
 | The shop under load | response time, maximum throughput, CPU time, memory, cold start | what to expect from an app with similar tasks |
-| Thirteen patterns that make an app slow, such as N+1 queries | response time, number of queries and their time, rows that the database scans, rows and bytes that it sends | what each costs, how to recognise it, what to write instead, and whether the app or Prisma causes it |
-| Single calls without a web server | CPU time, duration, number of queries, rows and bytes | how much of a request's time a call takes |
+| Thirteen patterns that make an app slow, such as N+1 queries | response time, number of queries and their time, rows that the database scans, records, rows and bytes that it sends | what each costs, how to recognise it, what to write instead, and whether the app or Prisma causes it |
+| Single calls without a web server | CPU time, duration, number of queries, records, rows and bytes | how much of a request's time a call takes |
 
 ## 1. An online shop under load
 
@@ -94,9 +94,13 @@ We measure each pattern beside the better way, most of them on small and on larg
 | Import a customer with 20 orders of one item each | **Nested create,** in one call: a query for each order and item, 44 in Prisma 7, 43 in Prisma 8, 5 with `pg` | one `INSERT` for each order and item | Prisma 7 and 8 are inefficient | one create and two bulk creates |
 | Sales by day: the number and sum of the orders of each of the last 30 days, as for a chart | **Adding up in the app:** all 14,400 orders of these days are read, for 30 rows | a statement that returns thousands of rows for a small answer | the app. Prisma 7 also lacks a call that groups by day, which Prisma 8 has in its SQL query builder | group in the database: Prisma 8's SQL query builder with a raw expression for the day, raw SQL in Prisma 7 |
 
-**To see whether a tool loads too much, we compare the bytes that the database sends, and not the rows.** `pg`, Prisma 8 and Prisma 7 with `relationJoins` can get related records as JSON within the row of their parent. Plain Prisma 7 gets each as a row of its own. So a product page comes as 8 rows in Prisma 7 and as one in the others, with the same records. Compared with `pg`, a difference in bytes of up to about a quarter says nothing. A larger one is a reason to look at the SQL: for the customers with their latest orders, Prisma 7 gets 9 times as many bytes as `pg`, because it loads all their orders ([more](architecture.md#queries-and-where-the-time-goes)). We also plan to count the records themselves, wherever they stand, beside those that the task needs.
+**To see whether a tool loads too much, we compare the records that it loads with those in the server's answer.** In the grown shop, the answer for 50 customers with their latest 3 orders has 135 orders, because 5 of them have none. Prisma 7 loads all 2,500 orders of these customers for it. `pg`, Prisma 8 and Prisma 7 with `relationJoins` load the 135. But more records than in the answer aren't always a mistake: in a checkout, both versions of Prisma read the cart to work out the order.
 
-**In your own app,** the query log shows no bytes. Look there for a statement without a limit, or one that returns columns that your code never reads.
+**The number of rows can't show this.** `pg`, Prisma 8 and Prisma 7 with `relationJoins` can get related records as JSON within the row of their parent. Plain Prisma 7 gets each as a row of its own. So a product page comes as 8 rows in Prisma 7 and as one in the others, with the same 8 records: the product, 2 pictures and 5 reviews.
+
+**The bytes show whether a tool loads columns that nobody uses,** because a record counts the same with one column or with all. For the same records, a difference of up to about a quarter, compared with `pg`, says nothing. A larger one is a reason to look at the columns in the SQL ([more](architecture.md#queries-and-where-the-time-goes)).
+
+**In your own app,** the query log shows neither records nor bytes. Look there for a statement without a limit, or one that returns columns that your code never reads.
 
 **Who causes it?** Developers may expect an ORM to choose an efficient query for their call. So we compare the SQL that Prisma sends with SQL that an experienced developer would write to return exactly what the call asks for. For the nested create, that is 5 queries instead of 43, so the cause is Prisma.
 
@@ -124,11 +128,22 @@ The rule doesn't fit the long-running transaction, because its SQL is fine. What
 - **What to do:** don't prepare such a query. Prisma's documentation offers preparing for a query that runs [many times with different values](https://www.prisma.io/docs/orm/reference/transactions-and-runtime#prepared-statements-postgresql), and this one has no value that changes. But one of its examples has none either, and it doesn't warn of this. If you want to prepare it all the same, an ordinary index on the constant's column and the one that sorts, here status and id, kept it fast in a try. That index is larger than the partial one, and [costs more with each write](architecture.md#a-prepared-query-that-is-slower).
 - **How we measure it:** prepared, as this task alone, beside the plain call. **The whole traffic with prepared queries keeps a query plain if preparing makes its task slower alone,** because a developer decides for each query whether to prepare it. The same holds for `pg`. Slower means the median response time of the task alone, at 10 requests per second in the grown shop. The result names each query that stays plain. Beside the gain, it shows the cost: how much slower each of these tasks is when prepared, and that whoever prepares every read may gain no throughput. In a short run, they hardly did, if at all ([more](architecture.md#a-prepared-query-that-is-slower)).
 
-**If an everyday task takes far longer with Prisma than with `pg`, the result says why:** what causes it, by [the rule for the patterns](#2-thirteen-patterns-that-make-an-app-slow), and what to write instead, if there is a better way. That way is measured beside the task, at 10 requests per second and at maximum throughput. So far, we have looked into three tasks: the category page, the checkout and the next order to pack. In the first full run, the checkout was the furthest from `pg`, followed by the next order to pack. Slow SQL isn't the reason there: with one exception, the time in the database differed little between the tools.
+**If an everyday task takes far longer with Prisma than with `pg`, the result says why:** what causes it, by [the rule for the patterns](#2-thirteen-patterns-that-make-an-app-slow), and what to write instead, if there is a better way. That way is measured beside the task, at 10 requests per second and at maximum throughput. So far, we have looked into three tasks: the category page, the checkout and the next order to pack. In the checkout and the next order to pack, slow SQL isn't the reason: in our tries, the database needed under 0.5 ms for a checkout of 3 items with every tool, and about 0.1 ms for the next order to pack.
 
 **What we compare for this is the response time:** the median of the task alone, at 10 requests per second in the grown shop, because that is what the users of an app wait for. How it is divided then shows where the difference comes from: more round trips, more time in the database, or Prisma's own work in the app's process. From which difference on a task counts as far is decided with the first full measurement.
 
 **The first cause: the total of a list that is filtered by a many-to-many relation.** Our category page shows 20 products and how many there are in the category. Posts with a tag or users in a team have the same form. Prisma's documentation leads to one filter for both the list and its total. But to count the 500 products of a category, the database then goes through all 7,000 of the shop. It is enough to count the links, the rows of the table that connects products and categories.
+
+**This spares the database work, but with little traffic, the page hardly gets faster.** The app asks for the total and the list at the same time, so the page waits only for the slower of the two:
+
+- **In Prisma 7,** the list takes two queries, one after the other, and the total takes one beside them. At a round trip of 1 ms, the total is normally there before the list in both ways, so a faster one hardly changes anything.
+- **In Prisma 8,** the list and the total take one query each. The page can gain only by as much as the total takes longer than the list, which was a few tenths of a millisecond in our tries.
+
+That holds for freshly filled data. After many products had changed, the total [took longer](architecture.md#the-total-of-the-category-page). Then the page can gain more, in Prisma 7, too.
+
+**What can gain is how many pages a busy server answers,** if the result names the database or the connections as its limit. A shorter count leaves the database more time for other queries, and frees its connection sooner for the next one. If the app's CPU core is the limit, it gains hardly anything. For page 3, the database looks at 670 rows instead of 7,670 with Prisma 7, and at 1,359 instead of 8,380 with Prisma 8. So judge this way by the maximum throughput, and not by the response time of a single page. We conclude this from the queries and from what waits for what. A full run has to confirm it, and to show how much the throughput gains.
+
+**If your app asks for the total and the list one after the other,** the page waits for both. `$transaction([...])` does that, which Prisma 7's documentation [shows with a list and its total](https://www.prisma.io/docs/orm/v7/prisma-client/queries/transactions). There, counting the links makes the page faster by all that it saves the database. Asking for both at the same time, with `Promise.all`, saves round trips, too ([why our shop does so](architecture.md#clients)).
 
 **Use this only if the list has no other condition on the product.** If it hides drafts or sold-out products, for example, this total is wrong, because it counts them, too:
 
@@ -140,7 +155,16 @@ prisma.productCategory.count({ where: { categoryId } })
 ProductCategory.where({ categoryId }).aggregate((a) => ({ total: a.count() }))
 ```
 
-**In Prisma 7, this needs a model for the links,** such as `ProductCategory`. Your app may well have none, because Prisma 7's documentation [recommends an implicit relation](https://www.prisma.io/docs/orm/v7/prisma-schema/data-model/relations/many-to-many-relations) unless the links hold data of their own. For an implicit relation, we know no call of Prisma that counts only the links.
+**In Prisma 7, this needs a model for the links,** such as `ProductCategory`. Your app may well have none, because Prisma 7's documentation [recommends an implicit relation](https://www.prisma.io/docs/orm/v7/prisma-schema/data-model/relations/many-to-many-relations) unless the links hold data of their own. For an implicit relation, we know no call of Prisma that counts only the links, but one line of raw SQL does:
+
+```ts
+// Only for a list without any other condition on the product. Otherwise, the total is wrong.
+// Prisma 7, without a model for the links. "A" is the id of the category, because "Category" comes before "Product" in the alphabet.
+const [{ total }] = await prisma.$queryRaw<{ total: number }[]>`
+  select count(*)::int total from "_CategoryToProduct" where "A" = ${categoryId}`;
+```
+
+It was as fast as counting the links through a model ([the try](architecture.md#the-total-of-the-category-page)). But if one of the two models gets another name, the table does, too, and `A` and `B` can change places. TypeScript reports neither. And if the relation has a name of its own, such as `@relation("Shelf")`, the table is `_Shelf`.
 
 | First page of a category, time in the database | As the documentation leads to it | With the links counted |
 |---|---:|---:|
@@ -148,7 +172,7 @@ ProductCategory.where({ categoryId }).aggregate((a) => ({ total: a.count() }))
 | Prisma 8 | 1.2 to 1.3 ms | 0.5 to 0.6 ms |
 | `pg`, which counts the links in our shop | | 0.4 ms |
 
-- **What the figures are:** medians of two tries in the grown shop, with one request at a time, on a shared machine. They are times in the database only. What a whole request gains under load isn't measured yet.
+- **What the figures are:** medians of two tries in the grown shop, with one request at a time, on a shared machine. They are times in the database only, of the list and the total together, and not what a page gets faster.
 - **How to recognise it:** the query log shows a `COUNT` of the products with an `EXISTS` for the category. `EXPLAIN` shows a scan of all products for it. That can be an `Index Only Scan` on `Product`, as in our shop, with as many rows as there are products, and not only a `Seq Scan`.
 - **Cause:** Prisma 7 and 8 are inefficient. Their schema says that a product is linked to a category only once and that it exists, so the number of links is the total. PostgreSQL doesn't conclude that by itself: the same `EXISTS`, written by hand for `pg`, is as slow. No index is missing.
 - **With another condition on the product,** such as a price, keep one filter for the list and its total. Adding the condition to the count of the links makes the total right again, but was no faster in our try, because the products have to be read anyway.
@@ -206,13 +230,13 @@ await tx.execute(
 
 "Fewer calls" in the table means both steps, in both versions ([in full](architecture.md#a-transaction-with-several-statements)).
 
-- **What the figures are:** medians of 90 checkouts, one at a time, in tries in the grown shop on a shared machine. They are the call alone, without the web server. What a whole request gains isn't measured yet.
-- **How many a second:** with 10 checkouts at once, mostly of different products and without the web server, fewer calls raised the number by 30 and 40% in two tries with Prisma 8. With Prisma 7, they raised it by 1, 15 and 20% in three, so there they shorten the wait more than they raise the throughput. The maximum of a server isn't measured yet.
-- **About 60% of the difference comes from doing it in steps, which costs `pg` the same.** The rest are statements that Prisma adds, and its work in the app. The database itself needed under 0.5 ms with every tool.
+- **What the figures are:** medians of 90 checkouts, one at a time, in tries in the grown shop on a shared machine. They are the call alone, without the web server. What a whole request gains isn't measured in a full run yet.
+- **How many a second:** with 10 checkouts at once, mostly of different products and without the web server, fewer calls raised the number by 30 and 40% in two tries with Prisma 8. With Prisma 7, they raised it by 1, 15 and 20% in three, so there they shorten the wait more than they raise the throughput. In a test of whole servers on Node, in the young shop and with 32 requests always under way, fewer calls raised the number from about 350 to 480 with Prisma 8, and from about 450 to 500 with Prisma 7. A full run has to confirm this.
+- **About 60% of the difference comes from doing it in steps, which costs `pg` the same.** The rest are statements that Prisma adds, and its work in the app. The database itself needed under 0.5 ms for 3 items with every tool.
 - **How to recognise it in your own app:** let PostgreSQL log every statement (`log_statement = 'all'`), send one request, and count them. Multiply that by the time that a `SELECT 1` takes from your app. If this is most of the response time, fewer statements help. `EXPLAIN` shows nothing, because each statement is fast, and no index helps.
 - **Cause of the loop:** both versions lack a feature. They have no call that takes another amount for each record, so the developer has to write a query in SQL.
 - **Cause of the other statements:** Prisma 7 is inefficient, because it reads the cart with three statements and the new order a second time. Prisma 8 is inefficient, too, because it puts a savepoint around a nested create. That is [by design](https://www.prisma.io/docs/orm/fundamentals/transactions): if the create fails, it leaves no rows, although the transaction goes on. Two separate creates avoid its two statements. For what remains, both lack a feature: a call that writes to several tables in one statement.
-- **Prisma 7's `update()` also returns the whole product,** with its description, which the checkout never uses. With 3 items, that is five sixths of all bytes that it gets. `select: { id: true }` avoids it, and so does the one update above. But it gained hardly anything measurable here. With large columns, such as long texts, it can matter more. Cause: the app, because the call can leave these columns out.
+- **Prisma 7's `update()` returns the whole product,** unless the call says otherwise. The checkout never uses it, so our code asks only for the id, with `select: { id: true }`. Without that, the products with their descriptions were five sixths of all bytes that Prisma 7 got for 3 items. But it gains only about 0.1 ms, of about 16 at a round trip of 1 ms. With large columns, such as long texts, it can matter more. Cause: the app, because the call can leave these columns out.
 - **What doesn't help:** `Promise.all` in the transaction, because one connection runs one statement at a time. Prisma 8 even tells you to await each call. Nor does one `updateMany` in Prisma 7 for all products with the same quantity: it locks them in another order, and with 10 checkouts at once, more than a fifth failed.
 - **When it gains little:** if the database is right beside the app, or if many buy the same product at once. Then each waits until the other's `COMMIT`. In tries, fewer calls sometimes helped there and sometimes not.
 - **What it costs:** the loop is easier to read, and the SQL needs a comment on the locks. TypeScript doesn't check the names in it.
