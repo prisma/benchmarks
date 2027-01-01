@@ -97,7 +97,9 @@ function fetchNewResults(sshArgs: string[], results: string): void {
       if (isShort(run)) console.log(`Not published, because it was measured with --short: ${name}`);
       else isKept = isComplete(run) || hoursSince(run, new Date()) > STILL_RUNNING_HOURS;
     } catch (error) {
-      console.error(`Not published: ${name}. ${error instanceof Error ? error.message : error}`);
+      // The message may quote the file, which can hold anything.
+      const why = String(error instanceof Error ? error.message : error);
+      console.error(`Not published: ${name}. ${why.replace(/[^\x20-\x7e]/g, ' ').slice(0, 1000)}`);
       refused.push(name);
     }
     if (!isKept) rmSync(file, { force: true });

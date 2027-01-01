@@ -37,7 +37,7 @@ const plan = {
   ...{
     warmUpSeconds: 1,
     youngWarmUpSeconds: 1,
-    otherWayWarmUpSeconds: 1,
+    aloneWarmUpSeconds: 1,
     maximumSeconds: 1,
     trafficSeconds: 1,
   },
@@ -319,9 +319,14 @@ test('only what the whole traffic does not send is warmed up by itself, directly
       return [`${requests[0]?.name}, ${shopName}`];
     });
   };
-  assert.deepEqual(warmUpsOf(client), []);
-  assert.deepEqual(warmUpsOf(withOtherWay), ['category, grown', 'category, young']);
-  assert.deepEqual(warmUpsOf(prepared), [`${PACKING}, grown`, `${PACKING}, young`]);
+  const inBothShops = (...names: string[]) =>
+    ['grown', 'young'].flatMap((shop) => names.map((name) => `${name}, ${shop}`)).sort();
+  const withoutShare = ['all orders', 'order by tracking number'];
+  assert.deepEqual(warmUpsOf(client).sort(), inBothShops(...withoutShare));
+  assert.deepEqual(warmUpsOf(withOtherWay).sort(), inBothShops('category', ...withoutShare));
+  assert.deepEqual(warmUpsOf(prepared).sort(), inBothShops(PACKING, ...withoutShare));
+  // It leaves both requests out.
+  assert.deepEqual(warmUpsOf(faster), []);
 });
 
 test('another way of a request is measured alone beside the usual one, and a mistake in it takes only its figures', () => {

@@ -15,7 +15,7 @@ const size = { openCarts: 1, cartsToCheckOut: 1, openOrders: 1 };
 export const plan = {
   sizes: { young: { ...YOUNG, ...size }, grown: { ...GROWN, ...size } },
   youngWarmUpSeconds: 1,
-  otherWayWarmUpSeconds: 1,
+  aloneWarmUpSeconds: 1,
   ...{ warmUpSeconds: FULL_WARM_UP_SECONDS, maximumSeconds: 1, trafficSeconds: 1, aloneSeconds: 1 },
 };
 const clientOf = (build: string, way: Way): Client => ({

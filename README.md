@@ -252,7 +252,7 @@ A request asks for such a way by its name, as in `POST /checkout/31?way=fewer-ca
 ### Measure it
 
 ```bash
-pnpm shop:measure            # by calculation, 3 hours 55 minutes: 22 to 25 minutes for each tool on each runtime, and 12 to 17 for its faster option
+pnpm shop:measure            # by calculation, about 4 hours: 22 to 25 minutes for each tool on each runtime, and 12 to 17 for its faster option
 pnpm shop:measure --short    # short steps, fewer carts, and the faster options only on Node: to try it out, and not for its numbers
 pnpm shop:show <file>        # the tables of an earlier run
 ```
@@ -279,7 +279,7 @@ One server after the other, in random order, goes through these steps, in the gr
 | Traffic | the whole traffic at 100, 200 and 400 requests per second, as far as that is within 80% of the server's maximum, and at these 80% | 60 each |
 | Little traffic | each request alone, 10 times per second, in the grown and in the young shop, all in random order. Before that, the whole traffic goes to the young shop for 10 seconds, which don't count | 30 each |
 
-A faster option of a whole server goes through all but the step "Traffic". Another way to do a request is measured where that request is measured alone, on the same server. The warm-up doesn't run its code, so it gets 5 seconds of its own in each shop, which don't count: in the grown shop directly before its maximum, and in the young shop before "Little traffic". So does a prepared query that the whole traffic leaves out. The server opens the young shop only just before "Little traffic". Before all steps, another server of the same tool has [its queries counted](#count-the-queries), which takes some seconds.
+A faster option of a whole server goes through all but the step "Traffic". Another way to do a request is measured where that request is measured alone, on the same server. What the whole traffic doesn't send, the warm-up doesn't prepare either: these other ways, "All orders", "Order by tracking number", and a prepared query that the traffic leaves out. So each of them gets 5 seconds of its own in each shop, which don't count: in the grown shop directly before its maximum, and in the young shop before "Little traffic". The server opens the young shop only just before "Little traffic". Before all steps, another server of the same tool has [its queries counted](#count-the-queries), which takes some seconds.
 
 - **Requests arrive at random moments and don't wait for slow answers,** as with real users, and an answer's time counts from the moment when its request was due. If a server stands still for 300 ms, a program that waited for it would send nothing meanwhile, and its numbers would hide the stop. Only for the maximum are there always 32 requests under way.
 - **A server has one core and 2 GB of memory,** PostgreSQL has two cores, keeps its files in memory, and vacuums only before each step, so that no tool is slowed by the rows that it changed in earlier ones (`POSTGRES_SETTINGS` in `scripts/shop/database.ts`), and what sends the requests has the fourth core. The round trip is 1 ms unless a step says otherwise.

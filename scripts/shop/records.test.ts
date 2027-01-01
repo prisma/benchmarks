@@ -188,6 +188,11 @@ test('what nobody can explain is refused, and not left out', () => {
         ),
       /without its key/,
     ],
+    [
+      'a list of unknown objects',
+      () => counted(withOrders, json([{ price_cents: 5 }])),
+      /should hold/,
+    ],
     ['a list of ids', () => counted(withOrders, json([1, 2])), /should hold a Order/],
     ['an empty object', () => counted(withOrders, json([{}])), /should hold a Order/],
     ['another model', () => counted(withOrders, json([{ id: 1, stars: 5 }])), /should hold/],

@@ -116,8 +116,8 @@ export interface Plan {
   readonly warmUpSeconds: number;
   /** For the young shop, whose tables the server's connections haven't met before. */
   readonly youngWarmUpSeconds: number;
-  /** For each way that the whole traffic doesn't use, in each shop. */
-  readonly otherWayWarmUpSeconds: number;
+  /** For each request that is measured alone and that the whole traffic doesn't send in this way, in each shop. */
+  readonly aloneWarmUpSeconds: number;
   readonly maximumSeconds: number;
   readonly trafficSeconds: number;
   readonly aloneSeconds: number;
@@ -155,17 +155,16 @@ export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
   const alone = REQUESTS.flatMap((request) => {
     const other = otherWays[request.name];
     const hasOptionOnlyAlone = requestsWithOptionOnlyAlone.includes(request.name);
+    const isLeftOut = requestsAlone?.includes(request.name) === false;
     return [
       {
         requests: [hasOptionOnlyAlone ? withOption(request, way) : request],
-        isInTraffic: !hasOptionOnlyAlone,
-        ...(requestsAlone?.includes(request.name) === false && {
+        needsWarmUp: !isLeftOut && (hasOptionOnlyAlone || request.share === 0),
+        ...(isLeftOut && {
           leftOut: `With ${way.option}, this request is done as without it.`,
         }),
       },
-      ...(other
-        ? [{ requests: [withOption(request, other)], isInTraffic: false, way: other }]
-        : []),
+      ...(other ? [{ requests: [withOption(request, other)], needsWarmUp: true, way: other }] : []),
     ].map((each) => ({ ...each, roundTripMs: 1 }));
   });
   const maximum = { load: AS_MANY_AS_POSSIBLE, seconds: plan.maximumSeconds };
@@ -177,22 +176,22 @@ export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
     }),
   };
   const warmUp = { ...whole, step: 'warm-up' as const, load: AS_MANY_AS_POSSIBLE };
-  // The warm-up with the whole traffic doesn't run the code of the other ways. Without one of their own, they would
-  // be slower in their first seconds than the usual ways.
-  const otherWayWarmUp = {
+  // The warm-up with the whole traffic doesn't run the code of the other ways, nor that of the requests without a
+  // share of it. Without a warm-up of their own, they would be slower in their first seconds than the others.
+  const aloneWarmUp = {
     ...{ step: 'warm-up' as const, onlyPrepares: true as const },
-    seconds: plan.otherWayWarmUpSeconds,
+    seconds: plan.aloneWarmUpSeconds,
   };
   return [
     { ...warmUp, seconds: plan.warmUpSeconds },
     // Before the single requests, so that the highest memory is that of the whole traffic.
     wholeMaximum,
     { ...wholeMaximum, roundTripMs: 5 },
-    ...shuffled(alone).flatMap(({ isInTraffic, ...one }) => {
+    ...shuffled(alone).flatMap(({ needsWarmUp, ...one }) => {
       const inGrown = { ...one, ...maximum, shopName: 'grown' as const };
       const measured = { ...inGrown, step: 'alone, maximum' as const };
-      // Directly before its own step, so that it changes as little as possible for the usual ways.
-      return isInTraffic ? [measured] : [{ ...inGrown, ...otherWayWarmUp }, measured];
+      // Directly before its own step, so that it changes as little as possible for the others.
+      return needsWarmUp ? [{ ...inGrown, ...aloneWarmUp }, measured] : [measured];
     }),
     ...[100, 200, 400].map((perSecond) => ({ ...wholeTraffic, load: { perSecond } })),
     { ...wholeTraffic, load: { shareOfMaximum: HIGHEST_SHARE_OF_MAXIMUM } },
@@ -200,15 +199,15 @@ export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
     { ...warmUp, shopName: 'young', seconds: plan.youngWarmUpSeconds, onlyPrepares: true },
     // The code is warm by now, but the connections to the young shop haven't met these queries yet.
     ...alone
-      .filter(({ isInTraffic }) => !isInTraffic)
-      .map(({ isInTraffic: _, ...one }) => ({
-        ...{ ...one, ...otherWayWarmUp, shopName: 'young' as const, load: { perSecond: 100 } },
+      .filter(({ needsWarmUp }) => needsWarmUp)
+      .map(({ needsWarmUp: _, ...one }) => ({
+        ...{ ...one, ...aloneWarmUp, shopName: 'young' as const, load: { perSecond: 100 } },
       })),
     // The steps of both shops are shuffled together: with little traffic, Node throws away optimised code after a
     // while, and if one shop always came last, that would look like an effect of its data.
     ...shuffled(
       (['grown', 'young'] as const).flatMap((shopName) =>
-        alone.map(({ isInTraffic: _, ...one }) => ({ ...one, shopName })),
+        alone.map(({ needsWarmUp: _, ...one }) => ({ ...one, shopName })),
       ),
     ).map((one) => ({
       ...{ ...one, step: 'alone, little traffic' as const, load: { perSecond: 10 } },

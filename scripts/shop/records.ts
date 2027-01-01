@@ -81,7 +81,7 @@ class Counter {
    * Counts the records in a JSON value, also those within them. The value should be a record of the model, a list of
    * such records, or null.
    */
-  addJson(value: unknown, modelName: string | undefined, where: string): void {
+  addJson(value: unknown, modelName: string | undefined, where: string, isInList = false): void {
     const model = MODELS.get(modelName ?? '');
     if (modelName === undefined || model === undefined) {
       throw unexplainedError(
@@ -90,12 +90,12 @@ class Counter {
     }
     if (value === null) return;
     if (Array.isArray(value)) {
-      for (const each of value) this.addJson(each, modelName, where);
+      for (const each of value) this.addJson(each, modelName, where, true);
       return;
     }
     const fields = typeof value === 'object' ? Object.entries(value) : [];
     // Such as the count and the sum of a customer's orders, in place of the orders.
-    if (fields.length > 0 && !fields.some(([name]) => isField(name))) return;
+    if (!isInList && fields.length > 0 && !fields.some(([name]) => isField(name))) return;
     const known = fields.filter(([name]) => model.fieldTypes.has(name));
     if (known.length === 0 || known.length < fields.length) {
       throw unexplainedError(
