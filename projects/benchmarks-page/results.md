@@ -119,7 +119,7 @@ These are the thirteen slow patterns, and how each is stored:
 
 ## When a tool couldn't carry the load
 
-**A night on which a tool couldn't carry the load is valid, and counts as worse than every measured one.** That is so if the load was above 80% of its maximum, if over 1% of its requests failed, or if its server ended in this step. If its server never started, or ended in its warm-up, that is so for every step of the night, because the tool could serve nothing at all. The process of the [single calls](architecture.md#single-calls) counts by itself: if it ends in its warm-up, or doesn't answer properly any more, that is so for all single calls. If such nights were left out, a slow tool would keep only its good ones. An example with invented maxima of the whole traffic, in requests per second:
+**A night on which a tool couldn't carry the load is valid, and counts as worse than every measured one.** That is so if the load was above 80% of its maximum, if over 1% of its requests failed, or if its server ended in this step. If its server never started, or ended in its warm-up, that is so for every step of the night, because the tool could serve nothing at all. The process of the [single calls](architecture.md#single-calls) counts by itself: if it ends or stops answering properly in its warm-up, that is so for all single calls. Later, that is so only for the step in which it happens, and those after it are skipped. If such nights were left out, a slow tool would keep only its good ones. An example with invented maxima of the whole traffic, in requests per second:
 
 | | Seven nights | Median |
 | --- | --- | ---: |
