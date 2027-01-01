@@ -36,6 +36,9 @@ export const TASKS = [
   ...(['checkout', 'customers with their latest orders'] as const),
   ...(['customers with what they spent', 'next order to pack', 'all orders'] as const),
   'order by tracking number',
+  // Only for the patterns that make an app slow (see cases.ts).
+  ...(['check out with a payment', 'add new products', 'load a price list'] as const),
+  ...(['import a customer', 'sales by day'] as const),
 ] as const;
 export type Task = (typeof TASKS)[number];
 export const TASK_SIZES = [
@@ -51,6 +54,8 @@ export const TASK_SIZES = [
     '50 orders',
   ] as const),
   ...(['50,000 orders', '550,000 orders'] as const),
+  ...(['10 products', '100 products', '2 orders', '20 orders', '7 days', '30 days'] as const),
+  ...(['10 checkouts per second', '50 checkouts per second'] as const),
 ] as const;
 /** The indexes of shop/schema.sql, or what a case of a slow query changes about them (see cases.ts). */
 export const INDEXES = [
@@ -62,6 +67,8 @@ const WAYS_OF_SERVERS = ['named statements', 'relationJoins', 'prepared queries'
 const WAYS_OF_ONE_REQUEST = [
   ...(['links counted', 'fewer calls', 'one statement', 'same steps as Prisma'] as const),
   ...(['queries in a loop', 'no limit', 'offset', 'concurrent lookups'] as const),
+  ...(['creates in a loop', 'adding up in the app', 'payment in the transaction'] as const),
+  ...(['ids first', 'orders in raw SQL', 'one SQL statement', 'three creates'] as const),
   /** A main way of `pg`, where an index is missing. */
   'orders in a second statement',
 ] as const;
@@ -145,6 +152,8 @@ export const STEPS = [
   ...(['whole traffic', 'whole traffic, maximum'] as const),
   /** One way of a slow query, or the better way beside it, alone and with little traffic. */
   'slow queries',
+  /** Checkouts with a payment in one of the two ways, and the product pages that other customers ask for meanwhile. */
+  'payments beside product pages',
   /** One request at a time, without timing. */
   'counting queries',
 ] as const;
@@ -209,7 +218,9 @@ export interface Measurement {
 
 /** Of a slow query, in any step. */
 export const isSlowCase = ({ step, conditions: { taskSize } }: Measurement): boolean =>
-  step === 'slow queries' || (taskSize !== undefined && taskSize.share === undefined);
+  step === 'slow queries' ||
+  step === 'payments beside product pages' ||
+  (taskSize !== undefined && taskSize.share === undefined);
 
 export const REASONS = [
   ...(['above 80% of the maximum', 'wrong answers'] as const),

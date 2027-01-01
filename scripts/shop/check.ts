@@ -10,8 +10,8 @@ import {
   slowAnswersOf,
   slowProblemsOf,
 } from './answers.ts';
-import { type Client, prepareClients, startShop } from './clients.ts';
-import { prepareDatabase } from './database.ts';
+import { type Client, prepareClients, type ShopServer, startShop } from './clients.ts';
+import { type FreshDatabase, prepareDatabase } from './database.ts';
 import { schemaDifferencesOf } from './descriptions.ts';
 import { caseNameOf, countQueries, prepareToCount } from './queries.ts';
 import { startQueryLog } from './query-log.ts';
@@ -52,6 +52,24 @@ await main(async () => {
         shop.stop();
       }
     });
+  /** In shops of their own, because both these questions and the others store rows. */
+  const problemsInSlowQueries = async (client: Client) => {
+    const ask = <T>(use: (shop: ShopServer, fresh: FreshDatabase) => Promise<T>) =>
+      withFreshDatabase(async (fresh) => {
+        const shop = await startShop(client, fresh.url);
+        try {
+          return await use(shop, fresh);
+        } finally {
+          shop.stop();
+        }
+      });
+    expectedOfSlow ??= requireNoneUnexpected(
+      await ask((shop, fresh) => slowAnswersOf(shop, fresh, 'rightAnswer')),
+    );
+    const right = expectedOfSlow;
+    const found = await ask((shop, fresh) => slowProblemsOf(shop, fresh, right));
+    return found.map(({ details }) => details);
+  };
   for (const client of clients) {
     let failure: Error | undefined;
     const problems = await withFreshDatabase(async (fresh) => {
@@ -59,11 +77,6 @@ await main(async () => {
       const log = await startQueryLog(fresh.url);
       const shop = await startShop(client, log.through(fresh.url));
       try {
-        // First, because the other questions place new orders, which have another time with each client.
-        expectedOfSlow ??= requireNoneUnexpected(
-          await slowAnswersOf(shop, fresh.size, 'rightAnswer'),
-        );
-        const slow = await slowProblemsOf(shop, fresh.size, expectedOfSlow);
         const answers = await answersOf(shop, fresh);
         expected ??= requireNoneUnexpected(answers);
         const cases = await countQueries(shop, log, fresh);
@@ -96,13 +109,17 @@ await main(async () => {
             ),
           ),
         });
-        return [...problemsOf(expected, answers), ...slow].map(({ details }) => details);
+        return problemsOf(expected, answers).map(({ details }) => details);
       } finally {
         shop.stop();
         log.close();
       }
     })
-      .then(async (found) => [...found, ...(await problemsInOtherWays(client))])
+      .then(async (found) => [
+        ...found,
+        ...(await problemsInSlowQueries(client)),
+        ...(await problemsInOtherWays(client)),
+      ])
       .catch((error: Error) => {
         failure = error;
         return [error.message];

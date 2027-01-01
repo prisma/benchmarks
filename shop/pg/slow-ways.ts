@@ -1,5 +1,6 @@
-import type { Calls } from '../server.ts';
-import type { Queryable } from './calls.ts';
+import type pg from 'pg';
+import { addUpByDay, type Calls, CheckoutRefused, PaymentRefused } from '../server.ts';
+import { checkoutWith } from './calls.ts';
 
 const PRODUCTS_IN_CATEGORY = `
   select p.id, p.name, p."priceCents", p.rating, p."reviewCount", (
@@ -23,7 +24,7 @@ const ORDERS_ON_PAGE = `
   order by o.id desc`;
 
 /** Ways to do some of the tasks in calls.ts that make an app slow. */
-export const slowWaysOf = (pool: Queryable) =>
+export const slowWaysOf = (pool: pg.Pool) =>
   ({
     /** One query for the customers, and then one for the orders of each of them. */
     'queries-in-a-loop': {
@@ -83,6 +84,53 @@ export const slowWaysOf = (pool: Queryable) =>
             return { ...order, customer: rows[0] };
           }),
         );
+      },
+    },
+
+    /** One create for each product. */
+    'creates-in-a-loop': {
+      async addProducts(products) {
+        for (const product of products) {
+          const { sku, name, description, priceCents, stock, attributes } = product;
+          await pool.query(
+            `insert into "Product" (sku, name, description, "priceCents", stock, attributes)
+             values ($1, $2, $3, $4, $5, $6)`,
+            [sku, name, description, priceCents, stock, attributes],
+          );
+        }
+        return products.length;
+      },
+    },
+
+    /** Reads all orders of these days, and adds them up in the app. */
+    'adding-up-in-the-app': {
+      async salesByDay(from, until) {
+        const { rows: orders } = await pool.query(
+          'select "placedAt", "totalCents" from "Order" where "placedAt" >= $1 and "placedAt" < $2',
+          [from, until],
+        );
+        return addUpByDay(orders);
+      },
+    },
+
+    /** The transaction stays open, and keeps its connection, until the payment service has answered. */
+    'payment-in-the-transaction': {
+      async checkoutWithPayment(customerId, cartId, pay) {
+        const client = await pool.connect();
+        try {
+          await client.query('begin');
+          const { rows } = await client.query(checkoutWith(), [cartId, customerId]);
+          const [order] = rows;
+          if (order === undefined) throw new CheckoutRefused();
+          if (!(await pay(order.totalCents))) throw new PaymentRefused();
+          await client.query('commit');
+          return order;
+        } catch (error) {
+          await client.query('rollback');
+          throw error;
+        } finally {
+          client.release();
+        }
       },
     },
   }) satisfies Calls['otherWays'];

@@ -94,7 +94,7 @@ create index on "CartItem" ("productId");
 create table "Order" (
   id serial primary key,
   "customerId" integer not null references "Customer",
-  -- open, packing, shipped or delivered
+  -- open, packing, shipped or delivered, and in a checkout with a payment first unpaid, or in the end cancelled
   status text not null default 'open',
   "totalCents" integer not null,
   "trackingNumber" text,

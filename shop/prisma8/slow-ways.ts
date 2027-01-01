@@ -1,5 +1,6 @@
-import type { Calls } from '../server.ts';
+import { addUpByDay, type Calls, PaymentRefused } from '../server.ts';
 import type { openDatabase } from './calls.ts';
+import { placeOrder } from './more-calls.ts';
 
 /** Ways to do some of the tasks in calls.ts that make an app slow. */
 export function slowWaysOf(db: ReturnType<typeof openDatabase>) {
@@ -69,6 +70,37 @@ export function slowWaysOf(db: ReturnType<typeof openDatabase>) {
           })),
         );
       },
+    },
+
+    /** One create for each product. */
+    'creates-in-a-loop': {
+      async addProducts(products) {
+        for (const product of products) {
+          await Product.create(product);
+        }
+        return products.length;
+      },
+    },
+
+    /** Reads all orders of these days, and adds them up in the app. */
+    'adding-up-in-the-app': {
+      async salesByDay(from, until) {
+        const orders = await Order.where((o) => o.placedAt.gte(from))
+          .where((o) => o.placedAt.lt(until))
+          .select('placedAt', 'totalCents')
+          .all();
+        return addUpByDay(orders);
+      },
+    },
+
+    /** The transaction stays open, and keeps its connection, until the payment service has answered. */
+    'payment-in-the-transaction': {
+      checkoutWithPayment: (customerId, cartId, pay) =>
+        db.transaction(async (tx) => {
+          const { order } = await placeOrder(tx, customerId, cartId, 'open');
+          if (!(await pay(order.totalCents))) throw new PaymentRefused();
+          return order;
+        }),
     },
   } satisfies Calls['otherWays'];
 }

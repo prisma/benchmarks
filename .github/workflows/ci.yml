@@ -40,7 +40,7 @@ jobs:
   measure:
     name: Short run of the shop
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:

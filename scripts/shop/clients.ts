@@ -51,6 +51,12 @@ export interface Client {
     readonly slowWaysIn?: string;
     /** Its main way for the customers with their latest orders where the index on the customer is missing, if not the usual one. */
     readonly withoutCustomerIndex?: Way;
+    /** Its better way for a later page by its number, if its call with an offset looks up what belongs to the skipped rows, too. */
+    readonly idsFirst?: Way;
+    /** Its better way for the latest orders of customers who have many, if one call with a limit reads them all. */
+    readonly ordersInSql?: Way;
+    /** The file with its faster options for loading a price list and importing a customer. */
+    readonly fasterWritesIn?: string;
   };
   /** Its name and version. */
   readonly runtime: string;
@@ -89,6 +95,8 @@ const fasterWaysFrom = (code: string): Record<string, Way> => ({
   checkout: { role: 'faster option', option: 'fewer calls', code },
   'next order to pack': { role: 'faster option', option: 'one statement', code },
 });
+
+const idsFirstIn = (code: string): Way => ({ role: 'faster option', option: 'ids first', code });
 
 /** Generates both clients of Prisma 7. They differ only in the preview feature. */
 async function generatePrisma7(): Promise<void> {
@@ -157,7 +165,14 @@ export async function prepareClients(
       tool: prisma7,
       way: { role: 'main', code: 'shop/prisma7/calls.ts' },
       otherWays: fasterWaysFrom('shop/prisma7/other-ways.ts'),
-      slowQueries: { slowWaysIn: 'shop/prisma7/slow-ways.ts' },
+      slowQueries: {
+        slowWaysIn: 'shop/prisma7/slow-ways.ts',
+        ordersInSql: {
+          ...{ role: 'faster option', option: 'orders in raw SQL' },
+          code: 'shop/prisma7/other-ways.ts',
+        },
+        fasterWritesIn: 'shop/prisma7/other-ways.ts',
+      },
       app: join(root, 'shop/prisma7/app.ts'),
     },
     {
@@ -208,7 +223,11 @@ export async function prepareClients(
       ...about,
       way: { role: 'main', code: 'shop/prisma8/calls.ts' },
       otherWays: fasterWaysFrom('shop/prisma8/other-ways.ts'),
-      slowQueries: { slowWaysIn: 'shop/prisma8/slow-ways.ts' },
+      slowQueries: {
+        slowWaysIn: 'shop/prisma8/slow-ways.ts',
+        idsFirst: idsFirstIn('shop/prisma8/other-ways.ts'),
+        fasterWritesIn: 'shop/prisma8/other-ways.ts',
+      },
       app: join(folder, 'app.ts'),
     });
     // Not the first that could be installed, or another build would have the option in such a night.

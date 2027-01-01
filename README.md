@@ -251,28 +251,42 @@ A request asks for such a way by its name, as in `POST /checkout/31?way=fewer-ca
 
 ### Slow queries
 
-Many slow apps have one of a few causes, such as a query in a loop. We write each of these patterns as people really write it, with each tool, and measure it beside the better code. So far, there are those of four tasks:
+Many slow apps have one of a few causes, such as a query in a loop. We write each of these patterns as people really write it, with each tool, and measure it beside the better code. These are the patterns of four tasks that the shop has anyway:
 
 | Task | What is slow | The better way | Sizes |
 |---|---|---|---|
-| Customers with their latest orders | queries in a loop: one for the orders of each customer | one call with a limit | 10 and 50 customers |
+| Customers with their latest orders | queries in a loop: one for the orders of each customer | one call with a limit. For customers with 1,000 orders each, Prisma 7 loads all of them for it, so there its better way is the orders in raw SQL. With these, the loop and the SQL are measured with the index that the SQL needs, on the customer and the order id | 10 and 50 customers, and 50 with 1,000 orders each |
 | | no limit: all orders of each customer | the same | 50 customers, with 50 orders each on average and with 1,000 |
 | | the index on the customer is missing. `pg` reads the orders in a second statement then, because its usual one would be slow | the index | 50 customers |
 | | the index on the customer doesn't have the order id, by which the latest orders are found | an index on both | 50 customers, with 50 orders each on average and with 1,000 |
 | Category | no limit: all products | a page of 20 | 500 and 2,000 products |
-| All orders | offset: a later page by its number | a cursor: the orders before the last one seen | pages 2 and 1,000 |
+| All orders | offset: a later page by its number | a cursor: the orders before the last one seen. For an app that needs page numbers, first the ids of the page and then its orders: with Prisma 8, which otherwise looks up the customers of all the orders that it skips, too | pages 2 and 1,000 |
 | | concurrent lookups: one for the customer of each order, all at the same time | one call that includes the customers | 10 and 50 orders |
 | Order by tracking number | the index on the tracking number is missing | the index | 50,000 orders in the young shop, 550,000 in the grown one |
 
+Five more tasks are in the shop only for such a pattern, and aren't part of the traffic. For two of them, the usual code of Prisma is the slow one, and the better way is a faster option that takes more work to write:
+
+| Task | The usual way | The other way | Sizes |
+|---|---|---|---|
+| Add new products | one call for all of them | slow, creates in a loop: one for each product | 10 and 100 products |
+| Load a price list: change the products that exist, and create the others | Prisma 7 and 8: one upsert for each product, in a transaction. `pg`: one statement | faster, for Prisma 7 and 8: one SQL statement | 10 and 100 products |
+| Import a customer with their orders | Prisma 7 and 8: one nested create. `pg`: one statement for each table | faster, for Prisma 7 and 8: three creates, one for each table | 2 and 20 orders |
+| Sales by day | the database groups the orders and adds them up | slow, adding up in the app: reads every order of these days | 7 and 30 days |
+| Check out with a payment | reserves the products, asks for the payment without a transaction, and then confirms the order or cancels it | slow, payment in the transaction: it stays open until the payment has come, and keeps one of the 10 connections | 10 and 50 checkouts per second |
+
+Nobody is really asked for the payment: the server waits for 300 ms, as for an answer of a payment service.
+
+- **The usual ways of these five are in `shop/<tool>/more-calls.ts`,** and the faster options in `other-ways.ts`.
 - **The slow ways are in `shop/<tool>/slow-ways.ts`.** A request asks for one by its name, as in `GET /customers?after=0&way=queries-in-a-loop`. The better way is the usual one of the task.
 - **`scripts/shop/cases.ts` lists the cases:** which way, in which size, with which indexes, how far from the database and how often. To add one, write it there, and name its way and its size in `scripts/shop/results.ts`. The measurement, the counting of queries and the check all use this list.
 - **A slow way has to give the right answer, too:** the same as the better way of `pg`. Without a limit it returns more, so that answer is compared with the one of `pg` without a limit.
+- **A way that writes has to store the right rows.** The check compares them with those that the usual way of `pg` stores. It also refuses a payment, and expects that no order stays open, and that the stock and the cart are as before.
 - **`relationJoins` of Prisma 7** runs only the cases of the latest orders, with each index.
 
 ### Measure it
 
 ```bash
-pnpm shop:measure            # by calculation, about 5 hours: 31 to 34 minutes for each tool on each runtime, and 16 to 17 for its faster option, without the second or so between two steps. A night also has the newest build of Prisma 8, and so takes over 6
+pnpm shop:measure            # by calculation, about 6 hours: 41 to 46 minutes for each tool on each runtime, and 16 to 17 for its faster option, without the second or so between two steps. A night also has the newest build of Prisma 8, and so takes about 8
 pnpm shop:measure --short    # short steps, fewer carts, and the faster options and slow queries only on Node: to try it out, and not for its numbers
 pnpm shop:show <file>        # the tables of an earlier run
 ```
@@ -298,9 +312,10 @@ One server after the other, in random order, goes through these steps, in the gr
 | Maximum | the whole traffic, with a round trip of 1 and then of 5 ms to the database. Then each request alone | 12 each |
 | Traffic | the whole traffic at 100, 200 and 400 requests per second, as far as that is within 80% of the server's maximum, and at these 80% | 60 each |
 | Little traffic | each request alone, 10 times per second, in the grown and in the young shop, all in random order. Before that, the whole traffic goes to the young shop for 10 seconds, which don't count | 30 each |
-| Slow queries | each case of the [slow queries](#slow-queries) alone, all in random order: 50 requests, 10 per second. Without the index on the customer and for the customers with 1,000 orders each, it is 1 per second, both ways and with every tool, because the slowest of them takes half a second. The moments are random, but at least half a second apart then, so that hardly any request waits for the one before | 5 or 50 |
+| Slow queries | each case of the [slow queries](#slow-queries) alone, in random order, but those that write after those that only read: 50 requests, 10 per second. Without the index on the customer and for the customers with 1,000 orders each, it is 1 per second, both ways and with every tool, because the slowest of them takes half a second. The moments are random, but at least half a second apart then, so that hardly any request waits for the one before. 100 products are added or loaded, and the sales of 30 days read, 5 times per second. The usual way of the five tasks that are there only for a pattern gets 250 requests | 5 to 50 |
+| Payments beside product pages | 10 product pages per second, and meanwhile 10 or 50 checkouts with a payment per second, in both ways. The times of both stand in a table of their own | 30 each |
 
-The slow queries run on fresh copies of both shops, so that every tool meets the same orders, however many it has placed before. Each case first gets 5 seconds of its own that don't count. An index that a case adds or drops is as before for the next one. Those with many queries, the loop and the lookups, also run with 5 ms to the database, with the larger size.
+The slow queries and the payments run on fresh copies of both shops, so that every tool meets the same orders, however many it has placed before. Each case first gets 5 seconds of its own that don't count. One that writes gets a number of requests instead, 100 to 500 by its size, and the payments 150, so that a fast tool doesn't store more rows than a slow one and then work in larger tables. An index that a case adds or drops is as before for the next one. Those with many queries, such as the loops and the lookups, also run with 5 ms to the database, with the larger size.
 
 A faster option of a whole server goes through all but the step "Traffic". Another way to do a request is measured where that request is measured alone, on the same server. What the whole traffic doesn't send, the warm-up doesn't prepare either: these other ways, "All orders", "Order by tracking number", and a prepared query that the traffic leaves out. So each of them gets 5 seconds of its own in each shop, which don't count: in the grown shop directly before its maximum, and in the young shop before "Little traffic". The server opens the young shop only just before "Little traffic". Before all steps, another server of the same tool has [its queries counted](#count-the-queries), which takes some seconds.
 
@@ -309,7 +324,7 @@ A faster option of a whole server goes through all but the step "Traffic". Anoth
 - **What limited a maximum** stands beside it: the app, if its core was at least 95% busy; else the database, if its two cores were at least 85% busy; else the 10 connections, if all of them were in use in at least 90% of the moments at which we asked the server. Otherwise we don't know. If it wasn't the app, the tool can answer at least that many requests, and maybe more with another database or more connections. The server says how many of its connections are in use, at `GET /pool`. For that, `shop/pool.ts` wraps the `connect` of `pg`'s pool, for all tools alike.
 - **A pause** is a period in which answers take over 30 ms longer than the median of the same request in the same step.
 - **A tool that answers wrongly gets no figures** for that request, nor for the whole traffic. Each server is asked the questions of `pnpm shop:check` before and after its steps, in both shops, and once more in its other ways. A wrong answer in another way takes only the figures of that way. The ways of the slow queries are asked before and after their step.
-- **A request fails** if its answer has another status than it should, or doesn't come within 10 seconds. While the load is on, the content isn't compared. If up to 1% of the requests of a step fail, their number stands beside the figures. Above that, the result of this step is that the tool failed. The state of the machine and the response times of the other requests are stored with it, to find the cause. A step in which nothing was sent, because of what happened in an earlier one, is marked as not measured. Before each step, we wait for up to a minute until the server has worked off all requests of the one before, in both shops. If it is still busy then, this step is marked as not measured, too. An error of the measurement itself is marked as such, and says nothing about the tool.
+- **A request fails** if its answer has another status than it should, or doesn't come within 10 seconds. While the load is on, the content isn't compared. If up to 1% of the requests of a step fail, their number stands beside the figures. Above that, the result of this step is that the tool failed. The state of the machine and the response times of the other requests are stored with it, to find the cause. A step in which nothing was sent, because of what happened in an earlier one, is marked as not measured. Before each step, we wait for up to a minute until the server has worked off all requests of the one before, in both shops. If it is still busy then, this step is marked as not measured, too. **The payments are an exception:** there, failed requests are what we want to see, so the figures stay and the number of failures stands beside them. An error of the measurement itself is marked as such, and says nothing about the tool.
 - **"Sent late"** beside a response time means that the program that sends the requests was over 5 ms late with 5% of them. Its delay is part of the response time then.
 - **The results** are in `.builds/shop-results`, one file for each run. `scripts/shop/results.ts` says what they hold. All response times are kept as counts for ranges of 1%, so that any percentile can be worked out later.
 - **The young shop** is on the same server, below the path `/young`. So the same process answers for both shops, and only the data differ.
@@ -322,7 +337,7 @@ A faster option of a whole server goes through all but the step "Traffic". Anoth
 
 - **`set-up.sh`** sets up an Ubuntu machine that measures what is on the branch `performance-site` every night, with the last release of Prisma 8 and its newest unreleased build. A build that can't be installed gets no figures, and the others are measured all the same.
 - **Nothing that is installed or measured in a night runs as root,** because it runs the newest builds of many packages. All of it belongs to a user without sudo and without Docker: installing, the servers, and PostgreSQL in Podman. While it measures, this user has no internet.
-- **`publish.ts`** runs on another machine. It has to be started there every morning, when the night has ended: with the time for installing, a night takes up to 14 hours from 21:00 UTC before systemd ends it, and by calculation about 7. It fetches the new results, writes the page, and pushes both to the branch `shop-nights`. The machine that measures runs many packages by others, so it has no key and can't publish. This script needs none of the repository's packages, so none has to be installed where it runs.
+- **`publish.ts`** runs on another machine. It has to be started there every morning, when the night has ended: with the time for installing, a night takes up to 14 hours from 21:00 UTC before systemd ends it, and by calculation about 8 1/2. It fetches the new results, writes the page, and pushes both to the branch `shop-nights`. The machine that measures runs many packages by others, so it has no key and can't publish. This script needs none of the repository's packages, so none has to be installed where it runs.
 - **Nothing that this machine sends is published as it came,** because one of these packages could have changed it. `reader.ts` builds the results anew from the fields, names and forms that it knows, and refuses a file with anything else. So a new field of the results needs a line there, without which the code doesn't compile. A release with another form of version, such as `8.2.0-beta.1`, is refused, too, until `reader.ts` knows it.
 - **After a merge that adds a field or a name, the next night is refused until `publish.ts` has the same code.** The machine that measures fetches the newest code before every night, and the one that publishes doesn't. An issue then says that the results were refused. They stay on the machine that measures, and are published after the update.
 - **A few texts in the published data are by others:** error messages, SQL, and the names of the processor, the system and the packages. They have a limited length, and none of them is on the page or in an issue.

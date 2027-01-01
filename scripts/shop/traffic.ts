@@ -9,6 +9,8 @@ export interface Stock {
   nextCart(): number;
   /** Throws when no order is left to pack, so that this isn't taken for a failure of the tool. */
   useOpenOrder(): void;
+  /** A number that no other request of this shop has, for the new rows that it writes. */
+  nextBatch(): number;
 }
 
 export interface PlannedRequest {

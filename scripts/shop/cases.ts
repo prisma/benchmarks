@@ -1,4 +1,5 @@
 /** The patterns that make an app slow, each way in each size. The measurement, the counting of queries and the check use this list. */
+import { dirname } from 'node:path';
 import type pg from 'pg';
 import type { Client } from './clients.ts';
 import { ordersIn, type Size } from './database.ts';
@@ -38,6 +39,12 @@ export interface SlowCase {
   readonly indexes: Indexes;
   readonly roundTripMs: number;
   readonly perSecond: number;
+  /** Enough answers for a p95. */
+  readonly hasManyAnswers?: true;
+  /** It adds or changes rows, so it comes after those that only read, and every tool warms up with as many requests. */
+  readonly writes?: { readonly warmUpRequests: number };
+  /** Requests that other customers send meanwhile. What the case does to these is its result. */
+  readonly beside?: { readonly request: RequestKind; readonly perSecond: number };
 }
 
 const USUAL_RATE = 10;
@@ -46,6 +53,16 @@ const USUAL_RATE = 10;
  * needs half a second for the slowest of them, and two at once would make each other slower.
  */
 const LOW_RATE = 1;
+/**
+ * For 100 products and for the sales of 30 days, both ways and with every tool. A loop takes longer than the tenth of a
+ * second between two requests, and Prisma 8 needs about that much CPU time to add up 30 days in the app.
+ */
+const RATE_OF_LONG_CASES = 5;
+/**
+ * How many requests warm up a case that writes. With as many as possible, a fast tool would store many times more rows than
+ * a slow one, and then work in larger tables. The slowest needs about 5 seconds for them.
+ */
+const WARM_UP_REQUESTS = { small: 500, large: 100, payments: 150 };
 
 const ORDERS_PER_PAGE = 20;
 /** Each has 500 products. */
@@ -53,27 +70,31 @@ const USUAL_CATEGORIES = 20;
 
 const upTo = (most: number, random: Random) => 1 + Math.floor(random() * most);
 
+/** The day after the last order of the seed, so that the days before it have orders. */
+const END_OF_SALES = '2026-12-31';
+
 /** The cases that a server does, in both shops. */
 export function slowCasesOf({ way: ownWay, slowQueries }: Client): SlowCase[] {
   if (slowQueries === undefined) return [];
-  const { slowWaysIn, withoutCustomerIndex } = slowQueries;
+  const { slowWaysIn, withoutCustomerIndex, idsFirst, ordersInSql, fasterWritesIn } = slowQueries;
 
   interface Asked {
     readonly task: Task;
     readonly size: TaskSize['name'];
     path(stock: Stock, random: Random): string;
+    /** If it isn't a `GET`. */
+    readonly post?: { readonly status: 200 | 201 };
   }
-  const requestOf = ({ task, path }: Asked): RequestKind => {
-    const usual = REQUESTS.find(({ name }) => name === task);
-    if (usual === undefined) throw new Error(`"${task}" is no request of traffic.ts`);
-    return {
-      ...usual,
-      next: (stock, random): PlannedRequest => ({
-        ...{ method: 'GET', status: 200, path: path(stock, random) },
-        token: tokenOf(upTo(stock.size.customers, random)),
-      }),
-    };
-  };
+  const requestOf = ({ task, path, post }: Asked): RequestKind => ({
+    // The tasks that exist only for a pattern are no requests of traffic.ts.
+    ...(REQUESTS.find(({ name }) => name === task) ?? {
+      ...{ name: task, version: 1, share: 0, answerNames: /^$/ },
+    }),
+    next: (stock, random): PlannedRequest => ({
+      ...{ method: post ? 'POST' : 'GET', status: post?.status ?? 200, path: path(stock, random) },
+      token: tokenOf(upTo(stock.size.customers, random)),
+    }),
+  });
   const inWay = ({ next, ...request }: RequestKind, way: Way): RequestKind => ({
     ...request,
     next(...given) {
@@ -85,7 +106,7 @@ export function slowCasesOf({ way: ownWay, slowQueries }: Client): SlowCase[] {
     const request = requestOf(asked);
     const { way } = conditions;
     return {
-      ...{ request: way ? inWay(request, way) : request, taskSize: { name: asked.size } },
+      ...{ request: way?.option ? inWay(request, way) : request, taskSize: { name: asked.size } },
       ...{ shopName: 'grown', indexes: 'those of the shop', roundTripMs: 1 },
       ...{ perSecond: USUAL_RATE, sameAs: request.next },
       ...conditions,
@@ -116,8 +137,8 @@ export function slowCasesOf({ way: ownWay, slowQueries }: Client): SlowCase[] {
       ...(withoutCustomerIndex && { way: withoutCustomerIndex }),
     }),
   ];
+  // `relationJoins` changes nothing about the other patterns.
   if (slowWaysIn === undefined || ownWay.role !== 'main') return latestOrders;
-
   const slowWay = (option: NonNullable<Way['option']>): Way => ({
     ...{ role: 'slow way', option, code: slowWaysIn },
   });
@@ -146,16 +167,11 @@ export function slowCasesOf({ way: ownWay, slowQueries }: Client): SlowCase[] {
       path: (stock) =>
         `/all-orders?before=${ordersIn(stock.size) + 1 - ORDERS_PER_PAGE * (page - 1)}`,
     });
-    return [
-      main,
-      {
-        ...caseOf(
-          { task, size, path: () => `/all-orders?page=${page}` },
-          { way: slowWay('offset') },
-        ),
-        sameAs: main.request.next,
-      },
-    ];
+    const byNumber = (way: Way): SlowCase => ({
+      ...caseOf({ task, size, path: () => `/all-orders?page=${page}` }, { way }),
+      sameAs: main.request.next,
+    });
+    return [main, byNumber(slowWay('offset')), ...(idsFirst ? [byNumber(idsFirst)] : [])];
   });
   const withTrackingNumber = (shopName: Size['name']): SlowCase[] => {
     const asked: Asked = {
@@ -169,6 +185,77 @@ export function slowCasesOf({ way: ownWay, slowQueries }: Client): SlowCase[] {
       caseOf(asked, { shopName, indexes: 'without the one on the tracking number' }),
     ];
   };
+
+  // The five tasks that exist only for a pattern.
+  const usual: Way = { role: 'main', code: `${dirname(ownWay.code)}/more-calls.ts` };
+  /** The usual way of a task in both sizes, and the other one beside it. */
+  const bothWays = (
+    [small, large]: readonly [Asked, Asked],
+    other: Way | undefined,
+    { hasManyQueries = false, rateOfLarge = USUAL_RATE } = {},
+  ): SlowCase[] => {
+    const inBothWays = (asked: Asked, more: Partial<SlowCase>) => {
+      const conditions = {
+        ...more,
+        ...(asked.post && {
+          writes: { warmUpRequests: WARM_UP_REQUESTS[asked === small ? 'small' : 'large'] },
+        }),
+      };
+      return [usual, other].flatMap((way) => (way ? [caseOf(asked, { ...conditions, way })] : []));
+    };
+    const withP95 = (each: SlowCase): SlowCase =>
+      each.way === usual ? { ...each, hasManyAnswers: true } : each;
+    return [
+      ...inBothWays(small, {}).map(withP95),
+      ...inBothWays(large, { perSecond: rateOfLarge }).map(withP95),
+      ...(hasManyQueries ? inBothWays(large, { perSecond: rateOfLarge, ...far }) : []),
+    ];
+  };
+  const withRows = (
+    task: Task,
+    size: TaskSize['name'],
+    page: string,
+    status: 200 | 201 = 201,
+  ): Asked => ({
+    ...{ task, size, post: { status } },
+    path: (stock) => `/${page}?count=${size.replace(/\D/g, '')}&batch=${stock.nextBatch()}`,
+  });
+  const sales = (size: '7 days' | '30 days'): Asked => ({
+    ...{ task: 'sales by day', size },
+    path: () => `/sales?days=${size.replace(/\D/g, '')}&until=${END_OF_SALES}`,
+  });
+  const fasterWrite = (option: NonNullable<Way['option']>): Way | undefined =>
+    fasterWritesIn === undefined
+      ? undefined
+      : { role: 'faster option', option, code: fasterWritesIn };
+  const productPage = REQUESTS.find(({ name }) => name === 'product page') as RequestKind;
+  const payments = ([10, 50] as const).flatMap((perSecond) =>
+    [usual, slowWay('payment in the transaction')].map((way): SlowCase => {
+      const { request, ...one } = caseOf(
+        {
+          ...{ task: 'check out with a payment', size: `${perSecond} checkouts per second` },
+          ...{ path: (stock) => `/paid-checkout/${stock.nextCart()}`, post: { status: 201 } },
+        },
+        {
+          way,
+          perSecond,
+          writes: { warmUpRequests: WARM_UP_REQUESTS.payments },
+          beside: { request: productPage, perSecond: 10 },
+        },
+      );
+      const ofOwner =
+        (next: RequestKind['next']): RequestKind['next'] =>
+        (stock, random) => {
+          const planned = next(stock, random);
+          const cart = Number(/\d+/.exec(planned.path)?.[0]);
+          return { ...planned, token: tokenOf(1 + ((cart - 1) % stock.size.customers)) };
+        };
+      return {
+        ...{ ...one, request: { ...request, next: ofOwner(request.next) } },
+        ...(one.sameAs && { sameAs: ofOwner(one.sameAs) }),
+      };
+    }),
+  );
   return [
     ...latestOrders,
     caseOf(customers(10)),
@@ -178,6 +265,10 @@ export function slowCasesOf({ way: ownWay, slowQueries }: Client): SlowCase[] {
     caseOf(customers(50), { ...loop, ...far }),
     allRows(caseOf(customers(50), noLimit)),
     allRows(caseOf(withLongHistories, { ...noLimit, ...seldom })),
+    // With the index that the SQL needs. The loop isn't the slower way with every tool here.
+    ...[loop, ...(ordersInSql ? [{ way: ordersInSql }] : [])].map((way) =>
+      caseOf(withLongHistories, { ...way, ...seldom, ...betterIndex }),
+    ),
     ...(['500 products', '2,000 products'] as const).flatMap((size) => [
       caseOf(category(size, '?page=1')),
       allRows(caseOf(category(size, ''), noLimit)),
@@ -191,6 +282,34 @@ export function slowCasesOf({ way: ownWay, slowQueries }: Client): SlowCase[] {
     caseOf(allOrders(50), { ...lookups, ...far }),
     ...withTrackingNumber('young'),
     ...withTrackingNumber('grown'),
+    ...bothWays([sales('7 days'), sales('30 days')], slowWay('adding up in the app'), {
+      rateOfLarge: RATE_OF_LONG_CASES,
+    }),
+    ...bothWays(
+      [
+        withRows('add new products', '10 products', 'products'),
+        withRows('add new products', '100 products', 'products'),
+      ],
+      slowWay('creates in a loop'),
+      { hasManyQueries: true, rateOfLarge: RATE_OF_LONG_CASES },
+    ),
+    ...bothWays(
+      [
+        withRows('load a price list', '10 products', 'price-list', 200),
+        withRows('load a price list', '100 products', 'price-list', 200),
+      ],
+      fasterWrite('one SQL statement'),
+      { hasManyQueries: true, rateOfLarge: RATE_OF_LONG_CASES },
+    ),
+    ...bothWays(
+      [
+        withRows('import a customer', '2 orders', 'customers'),
+        withRows('import a customer', '20 orders', 'customers'),
+      ],
+      fasterWrite('three creates'),
+      { hasManyQueries: true },
+    ),
+    ...payments,
   ];
 }
 
@@ -242,21 +361,52 @@ export interface SlowQuestion {
   readonly asked: PlannedRequest;
   /** What the first client is asked for the right answer. */
   readonly rightAnswer: PlannedRequest;
+  /** Under which its right answer is found. */
+  readonly nameOfRightAnswer: string;
 }
+
+/** Without the numbers of carts and batches, because each way needs its own, also with the same tool. */
+const questionNameOf = ({ method, path }: PlannedRequest) =>
+  `${method} ${path.replace(/batch=\d+/, 'batch=…').replace(/paid-checkout\/\d+/, 'paid-checkout/…')}`;
+
+/** Two price lists then change the same products of the shop. */
+const BATCHES_APART = 200;
+/** The first of the carts that the questions use up. */
+const FIRST_CART_ASKED = 2001;
 
 const TIMES_ASKED = 2;
 
 /** Each way in each size, in a shop with the usual indexes, because an index must not change an answer. */
 export function slowQuestionsOf(client: Client, size: Size): SlowQuestion[] {
-  const stock: Stock = { size, nextCart: () => 1, useOpenOrder() {} };
-  const all = slowCasesOf(client).flatMap(({ request, taskSize, way = client.way, sameAs }) =>
+  let batches = 0;
+  let carts = FIRST_CART_ASKED;
+  const stock: Stock = {
+    ...{ size, useOpenOrder() {}, nextCart: () => carts++ },
+    nextBatch: () => BATCHES_APART * ++batches,
+  };
+  // What is stored by one that writes would be in the answers of those that read.
+  const readingFirst = slowCasesOf(client).sort(
+    (a, b) => Number(a.writes !== undefined) - Number(b.writes !== undefined),
+  );
+  const all = readingFirst.flatMap(({ request, taskSize, way = client.way, sameAs, beside }) =>
     Array.from({ length: TIMES_ASKED }, (_, turn): SlowQuestion => {
-      const plan = (next: RequestKind['next']) =>
-        next(stock, randomOf([request.name, taskSize.name, turn].join()));
+      // A payment that is refused must leave nothing behind.
+      const isRefused = beside !== undefined && turn === 1;
+      const plan = (next: RequestKind['next']): PlannedRequest => {
+        const planned = next(stock, randomOf([request.name, taskSize.name, turn].join()));
+        if (!isRefused) return planned;
+        const { path } = planned;
+        return {
+          ...planned,
+          status: 402,
+          path: `${path}${path.includes('?') ? '&' : '?'}card=refused`,
+        };
+      };
       const asked = plan(request.next);
+      const rightAnswer = sameAs ? plan(sameAs) : asked;
       return {
-        ...{ name: `${asked.method} ${asked.path}`, task: request.name, way, asked },
-        rightAnswer: sameAs ? plan(sameAs) : asked,
+        ...{ name: questionNameOf(asked), task: request.name, way, asked, rightAnswer },
+        nameOfRightAnswer: questionNameOf(rightAnswer),
       };
     }),
   );
@@ -277,7 +427,11 @@ export const withoutWrongCases = (
   measurements.map((each) => {
     const found = problems.find(
       ({ question: { task, way } }) =>
-        isSlowCase(each) && each.task.name === task && each.way.option === way.option,
+        isSlowCase(each) &&
+        each.way.option === way.option &&
+        (each.task.name === task ||
+          // The product pages say what these checkouts do to others.
+          (each.step === 'payments beside product pages' && task === 'check out with a payment')),
     );
     if (found === undefined) return each;
     const { reason, details } = found;

@@ -2,7 +2,7 @@ import { and, or } from '@prisma/orm-postgres/orm-client';
 import { CATEGORY_PAGE_SIZE, type Calls, CheckoutRefused, newOrderOf } from '../server.ts';
 import type { openDatabase } from './calls.ts';
 
-/** Faster ways to do three of the tasks in calls.ts. */
+/** Faster ways to do some of the tasks in calls.ts and more-calls.ts. */
 export function otherWaysOf(db: ReturnType<typeof openDatabase>) {
   const { Order, Product, ProductCategory } = db.orm.public;
   return {
@@ -90,6 +90,66 @@ export function otherWaysOf(db: ReturnType<typeof openDatabase>) {
         ).updateAll({ status: 'packing' });
         return order ?? null;
       },
+    },
+
+    /**
+     * For an app that needs page numbers: first the ids of the page, and then only these orders with their customers.
+     * In one call, Prisma 8 looks up the customers of all orders that the offset skips.
+     */
+    'ids-first': {
+      async allOrdersOnPage(page) {
+        const ids = await Order.orderBy((o) => o.id.desc())
+          .select('id')
+          .offset((page - 1) * 20)
+          .limit(20)
+          .all();
+        return Order.where((o) => o.id.in(ids.map(({ id }) => id)))
+          .orderBy((o) => o.id.desc())
+          .include('customer', (customer) => customer.select('name', 'email'))
+          .all();
+      },
+    },
+
+    /**
+     * The whole price list in one SQL statement. It fails if a SKU stands in the list twice. And it skips what Prisma
+     * fills in by itself, such as a value that it generates, so such a column has to stand in the SQL, too.
+     */
+    'one-SQL-statement': {
+      async loadPriceList(lines) {
+        const { affectedRows } = await db.execute(
+          db.raw.sql`
+            insert into "Product" (sku, name, description, "priceCents", stock, attributes)
+          select sku, name, description, "priceCents", 0, '{}'
+          from jsonb_to_recordset(${JSON.stringify(lines)}::jsonb)
+            as line (sku text, name text, description text, "priceCents" integer)
+          on conflict (sku) do update set name = excluded.name, "priceCents" = excluded."priceCents"`
+            .affectedCount()
+            .build(),
+        );
+        return affectedRows;
+      },
+    },
+
+    /** One create for the customer, and a bulk create each for the orders and for their items. */
+    'three-creates': {
+      importCustomer: ({ orders, ...customer }) =>
+        db.transaction(async (tx) => {
+          const { Customer, Order, OrderItem } = tx.orm.public;
+          const stored = await Customer.create(customer);
+          // Nothing promises that the orders come back in the order given. So each is found by a value that only one
+          // order of this customer has: here, its time. An import often has a number for that.
+          const created = await Order.select('id', 'placedAt').createAll(
+            orders.map(({ items: _, ...order }) => ({ ...order, customerId: stored.id })),
+          );
+          await OrderItem.createAndCount(
+            created.flatMap(({ id, placedAt }) =>
+              (
+                orders.find((order) => order.placedAt.getTime() === placedAt.getTime())?.items ?? []
+              ).map((item) => ({ ...item, orderId: id })),
+            ),
+          );
+          return stored;
+        }),
     },
   } satisfies Calls['otherWays'];
 }

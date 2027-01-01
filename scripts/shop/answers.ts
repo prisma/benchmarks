@@ -11,6 +11,8 @@ import { pathInWay, productInOpenCart, REQUESTS, tokenOf, trackingNumberOf } fro
 export const CHECK_SIZE: Size = {
   ...YOUNG,
   ...{ openCarts: YOUNG.customers, cartsToCheckOut: YOUNG.customers, openOrders: 1000 },
+  // Otherwise, the slow queries that ask for these would get an empty answer, which is the same in a wrong way, too.
+  ...{ longHistories: 5, largeCategory: 100 },
 };
 
 /**
@@ -413,18 +415,118 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
   return answers;
 }
 
-/** The answers to the questions about the slow queries, or, for the first client, what is right for them. */
+interface Cart {
+  readonly lines: { readonly productId: number; readonly quantity: number }[];
+  readonly totalCents: number | null;
+  /** Of all products, so that also a wrong one is noticed. */
+  readonly stock: number;
+}
+const cartIn = async (database: pg.Client, cart: number): Promise<Cart> => {
+  const { rows } = await database.query(
+    `select
+      coalesce(json_agg(json_build_object('productId', p.id, 'quantity', i.quantity) order by p.id)
+        filter (where p.id is not null), '[]') lines,
+      sum(i.quantity * p."priceCents")::int "totalCents",
+      (select sum(stock)::float from "Product") stock
+    from "CartItem" i join "Product" p on p.id = i."productId" where i."cartId" = $1`,
+    [cart],
+  );
+  return rows[0];
+};
+
+/**
+ * What a checkout with a payment has stored, compared with the cart as it was before. Each way has a cart of its own, so
+ * the order itself can't be compared.
+ */
+async function storedByPayment(
+  { database, size }: FreshDatabase,
+  cart: number,
+  before: Cart,
+  answer: unknown,
+) {
+  const after = await cartIn(database, cart);
+  const { rows } = await database.query(
+    `select *, (
+      select json_agg(json_build_object('productId', "productId", 'quantity', quantity) order by "productId")
+      from "OrderItem" where "orderId" = o.id
+    ) lines from "Order" o where id > $1 and "customerId" = $2 and status <> 'cancelled'`,
+    [ordersIn(size), cart],
+  );
+  const pieces = before.lines.reduce((sum, { quantity }) => sum + quantity, 0);
+  return rows.length === 0
+    ? {
+        orders: 0,
+        stockTaken: before.stock - after.stock,
+        keepsTheCart: differences({ lines: before.lines }, { lines: after.lines }).length === 0,
+      }
+    : rows.map(({ lines, ...order }) => ({
+        status: order.status,
+        hasLinesOfCart: differences({ lines: before.lines }, { lines }).length === 0,
+        hasTotalOfCart: order.totalCents === before.totalCents,
+        isTheAnswer:
+          differences({ order: JSON.parse(JSON.stringify(order)) }, { order: answer }).length === 0,
+        hasTakenTheStock: before.stock - after.stock === pieces,
+        linesLeftInCart: after.lines.length,
+      }));
+}
+
+/** The rows that a request with a batch of new rows has stored, without their ids, and without the number of the batch. */
+async function storedByBatch({ database }: FreshDatabase, path: string, answer: unknown) {
+  const batch = /batch=(\d+)/.exec(path)?.[1] ?? '';
+  const isCustomer = path.startsWith('/customers');
+  const { rows } = await (isCustomer
+    ? database.query(
+        `select c.*, (select json_agg(json_build_object(
+            'placedAt', "placedAt", 'status', status, 'totalCents', "totalCents", 'trackingNumber', "trackingNumber",
+            'items', (select json_agg(json_build_array("productId", quantity, "priceCents") order by "productId")
+              from "OrderItem" where "orderId" = o.id)
+          ) order by "placedAt") from "Order" o where "customerId" = c.id) orders
+         from "Customer" c where email = $1`,
+        [`imported${batch}@example.com`],
+      )
+    : database.query(
+        `select sku, name, description, "priceCents", stock, attributes, "reviewCount" from "Product"
+         where sku like $1 or name like $2 order by sku`,
+        [`%-${batch}-%`, `% of price list ${batch}`],
+      ));
+  const withoutNew = ({ id: _, createdAt: __, ...row }: Record<string, unknown>) => row;
+  const [customer] = rows;
+  const isStored =
+    !isCustomer ||
+    (customer !== undefined &&
+      (answer as { id?: unknown }).id === customer.id &&
+      Math.abs(Date.now() - Date.parse(String(customer.createdAt))) < 60_000);
+  const text = JSON.stringify({
+    answer: isCustomer ? withoutNew(Object(answer)) : answer,
+    ...(isCustomer && { isStored }),
+    stored: rows.map(withoutNew),
+  });
+  return JSON.parse(text.replaceAll(new RegExp(`(?<!\\d)${batch}(?!\\d)`, 'g'), '…'));
+}
+
+/**
+ * The answers to the questions about the slow queries, or, for the first client, what is right for them. With an answer
+ * to a request that writes comes what it stored. Use a shop that nothing has changed.
+ */
 export async function slowAnswersOf(
   shop: ShopServer,
-  size: Size,
+  fresh: FreshDatabase,
   chosen: 'asked' | 'rightAnswer',
 ): Promise<Answers> {
   const ask = askerOf(shop);
   const answers: Answers = {};
-  // One after the other, because some answers have several megabytes.
+  const { database, size } = fresh;
+  // One after the other, because some answers have several megabytes, and because each may store something.
   for (const question of slowQuestionsOf(shop.client, size)) {
     const { method, path, token, status } = question[chosen];
-    answers[question.name] = (await ask([status], method, path, token)).body;
+    const name = chosen === 'asked' ? question.name : question.nameOfRightAnswer;
+    if (name in answers) continue;
+    const cart = Number(/^\/paid-checkout\/(\d+)/.exec(path)?.[1]);
+    const before = cart ? await cartIn(database, cart) : undefined;
+    const { body } = await ask([status], method, path, token);
+    if (method === 'GET' || isUnexpected(body)) answers[name] = body;
+    else if (before) answers[name] = await storedByPayment(fresh, cart, before, body);
+    else answers[name] = await storedByBatch(fresh, path, body);
   }
   return answers;
 }
@@ -432,12 +534,14 @@ export async function slowAnswersOf(
 /** Each question about the slow queries that a server answered wrongly. */
 export async function slowProblemsOf(
   shop: ShopServer,
-  size: Size,
+  fresh: FreshDatabase,
   expected: Answers,
 ): Promise<(Problem & { readonly question: SlowQuestion })[]> {
-  const questions = slowQuestionsOf(shop.client, size);
-  const own = Object.fromEntries(questions.map(({ name }) => [name, expected[name]]));
-  return problemsOf(own, await slowAnswersOf(shop, size, 'asked')).flatMap((problem) => {
+  const questions = slowQuestionsOf(shop.client, fresh.size);
+  const own = Object.fromEntries(
+    questions.map(({ name, nameOfRightAnswer }) => [name, expected[nameOfRightAnswer]]),
+  );
+  return problemsOf(own, await slowAnswersOf(shop, fresh, 'asked')).flatMap((problem) => {
     const question = questions.find(({ name }) => name === problem.answerName);
     return question ? [{ ...problem, question }] : [];
   });

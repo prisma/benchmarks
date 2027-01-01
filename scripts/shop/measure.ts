@@ -163,7 +163,7 @@ await main(async () => {
     grown: requireNoneUnexpected(await answersIn('grown', shopsOn(model).grown)),
     young: requireNoneUnexpected(await answersIn('young', shopsOn(model).young)),
     slow: requireNoneUnexpected(
-      await shops.grown(({ size }) => slowAnswersOf(model, size, 'rightAnswer')),
+      await shops.grown((fresh) => slowAnswersOf(model, fresh, 'rightAnswer')),
     ),
   }))().finally(model.stop);
 
@@ -192,7 +192,7 @@ await main(async () => {
     const askSlow = async () => {
       if (!isRunning(shop.pid)) return;
       slowProblems.push(
-        ...(await shops.grown(({ size }) => slowProblemsOf(shop, size, expected.slow))),
+        ...(await shops.grown((fresh) => slowProblemsOf(shop, fresh, expected.slow))),
       );
     };
     const setting = { client, shop, database, generator, loadCore, plan, id: about.id };

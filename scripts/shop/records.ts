@@ -48,12 +48,21 @@ const MODEL_IN_ANSWER: Readonly<Record<string, string>> = {
   'next order to pack': 'Order',
   'all orders': 'Order',
   'order by tracking number': 'Order',
+  'check out with a payment': 'Order',
+  'import a customer': 'Customer',
 };
 /**
  * The model of a list, by its name, where no record around it tells the model: in the answers with a list and a
  * total, and in the row that `pg` loads for the category page.
  */
 const MODEL_OF_LIST: Readonly<Record<string, string>> = { products: 'Product', orders: 'Order' };
+
+/** Their answers are counts and sums. */
+const WITHOUT_RECORDS: readonly string[] = [
+  'add new products',
+  'load a price list',
+  'sales by day',
+];
 
 const JSON_TYPES = [114, 3802];
 /** `bool`, `int8`, `int2`, `int4`, `float4`, `float8` and `numeric`: what a count, a sum or a comparison can be. */
@@ -167,6 +176,8 @@ export function recordsInRows(
     isJson: column.tableId === 0 && JSON_TYPES.includes(column.typeId),
   }));
   const computed = columns.filter(({ tableId, isJson }) => tableId === 0 && !isJson);
+  // Such as the sales of a day, whose name is a text.
+  if (computed.length === columns.length && isGrouped(sql)) return counter.counts;
   for (const { name, typeId } of computed) {
     // It may be the column of a record that PostgreSQL can't trace back to its table.
     if (isField(name) || !COMPUTED_TYPES.includes(typeId)) {
@@ -229,6 +240,7 @@ export function recordsInRows(
 
 export function recordsInAnswer(requestName: string, body: unknown): RecordCounts {
   const counter = new Counter();
+  if (WITHOUT_RECORDS.includes(requestName)) return counter.counts;
   const model = MODEL_IN_ANSWER[requestName];
   if (model !== undefined) {
     counter.addJson(body, model, 'the answer');
