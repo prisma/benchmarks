@@ -131,7 +131,7 @@ The ratio is 1.16, so Prisma 7 is clearly faster. If two older nights with 1240 
 - **With four of seven, there is no median,** and so no ratio and no "faster" or "slower". The comparison says "no figure", and why.
 - **A page says that a tool fails at a load only if it failed on at least four of the last seven nights,** at whichever load. It failed on a night if over 1% of its requests did, or if its server ended. Nights above 80% of its maximum never count towards this, because nothing was sent then. If there are four of those, the page says that the load is above 80% of the tool's maximum. For a mixture, it gives both numbers, such as "failed on 2 of 7 nights, and on 2 the load was above 80% of its maximum". With fewer than seven nights, it also says on how many. Long delays alone are no failure: for the step at 80%, the page then says, for example, "held on 3 of 7 nights".
 
-**A night is skipped only if it says nothing about the speed:** the test failed, the build wasn't installed, nothing was sent, or the answers were wrong. The number of these nights and the reason are shown, too. After a server has ended, nothing is sent in its later steps, so they are skipped, and only the step in which it ended counts as failed.
+**A night is skipped only if it says nothing about the speed:** the test failed, the build wasn't installed, the answers were wrong, or nothing was sent for another reason than a load above 80% of the maximum. There are three such reasons: the server had ended in an earlier step, it was still busy with one, or its maximum isn't known, which decides the load. Nobody knows how these steps would have gone. But the tool can be the cause, so its median may come from its good nights only. So the number of skipped nights and the reason stand beside the figure, such as "not measured on 3 of 10 nights, because its server had ended".
 
 **Only the measuring program says that a test failed,** during the night. Nobody changes that later. Otherwise, we could turn a failure of Prisma into one of the test. A person can only [withdraw a step](#when-a-night-turns-out-to-be-faulty-later), for all tools at once.
 
@@ -174,7 +174,7 @@ A verdict is reached in this way:
 
 **Figures that aren't in the table,** such as memory or the response times at 100 requests per second, have no limit yet, and so no verdict. The numbers of queries and records need none, because they don't vary with the machine. For the bytes, [a quarter](architecture.md#queries-and-where-the-time-goes) is the limit.
 
-**The limits are provisional.** They come from [seven full runs with an earlier set-up](architecture.md#where-the-tests-run), which had three of the tasks, and only a round trip of 1 ms for the tasks alone. They are worked out again when there are seven real nights, with those on which a tool couldn't carry the load.
+**The limits are provisional.** They come from [seven full runs with an earlier set-up](architecture.md#where-the-tests-run), which had three of the tasks, and only a round trip of 1 ms for the tasks alone. They are worked out again when there are seven real nights, with those on which a tool couldn't carry the load. With three of those in seven, the median is the worst of the measured nights, and a disturbance of the machine can cause them, too. So we then also look at how often two equal tools would be called different because of them.
 
 - **Why the maximum of a request alone has a wider limit:** we drew runs at random from the seven and counted how often two equal tools would be called different. With 15%, that never happened for the whole traffic, but for a request alone in 6% of the draws on average, and in 17% in the worst case. With 30%, the worst case was 7%.
 - **Why the CPU time has a wider limit:** it varied two to four times as much as the median response time.
@@ -221,7 +221,7 @@ A rule may change later, and must then hold for past nights, too. Ratios, median
 | Not installed: this build of Prisma couldn't be installed that night, while the others were measured | Nothing about its speed. The median skips this night |
 | The test itself failed, as the measuring program found: every tool failed, `pg` answered wrongly, or there was an error that isn't the tool's | Nothing about the tool. The median skips this night. After seven such nights there is no figure |
 | Fewer than 200 answers in a night, too few for a p95, as for a slow query, or at 100 requests per second for a task with a share of 2% | Only the median is reliable |
-| Nothing was sent in this step, because the server had ended before, or because its maximum isn't known, which decides the load | Nothing about the tool at this load. The step before says what happened. The median skips this night |
+| Nothing was sent in this step, because the server had ended before or was still busy with an earlier step, or because its maximum isn't known, which decides the load | Nothing about the tool at this load. The step before says what happened. The median skips this night |
 | Left out on purpose, such as a faster option at 200 requests per second | That there is no result, and why |
 | No test for it exists yet, such as for another database | That there is no result |
 
