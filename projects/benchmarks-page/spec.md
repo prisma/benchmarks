@@ -216,7 +216,7 @@ await tx.execute(
 
 **The next order to pack has the same cause.** As the documentation leads to it, both versions of Prisma send four statements: `BEGIN`, a query that locks the oldest open order, an update, and `COMMIT`. One update with that query in its condition is enough. In the same tries, this took 2.3 ms instead of 6.6 with Prisma 7, and 3.0 instead of 7.3 with Prisma 8. `pg` took 2.0, and 5.6 in four steps. The cause is that Prisma lacks a feature: for the one update, the developer has to write the query that locks in SQL, in Prisma 8 as [a part of the call](architecture.md#a-transaction-with-several-statements). We measure this way beside the usual one, too.
 
-**For each task alone at 10 requests per second, the response time is divided** between the network, the database, the app's process, and a rest that these don't explain.
+**For each task alone at 10 requests per second, the response time is divided** between the network, the database, the app's process, and a rest that these don't explain. [The architecture](architecture.md#queries-and-where-the-time-goes) says how, and what the division can't show.
 
 **What limits the maximum of the whole shop isn't settled yet.** At a round trip of 5 ms, it was the 10 connections for every tool in all measurements so far. At 1 ms, when the shop had only three tasks, it was the app for both versions of Prisma, with few exceptions. In a short run of the grown shop with all tasks, it was mostly the connections, and for the category page the database. That run had steps of only 2 seconds, on a shared machine, so it doesn't prove what the limit is. It only shows that the result with three tasks can't be assumed for the whole shop. A full measurement has to settle it.
 

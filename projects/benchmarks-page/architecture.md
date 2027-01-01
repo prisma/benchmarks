@@ -471,9 +471,32 @@ One process per client and runtime makes the calls through the same functions as
 
 ## Queries, and where the time goes
 
-A separate pass without timing records what PostgreSQL received for each task, each case and each single call, on each size of the data. Only one runs at a time. We keep the SQL, the number of statements, how many stand in the longest chain in which each waits for the one before, and how many rows the database looked at and returned. Every statement counts, also `BEGIN`, `COMMIT`, savepoints and the login check. That check reads the session by its token, in one query with every tool.
+A separate pass without timing records what PostgreSQL received for each task, each case and each single call, on each size of the data. Only one runs at a time. We keep the SQL, the number of statements, how many stand in the longest chain in which each waits for the one before, and how many rows the database looked at and returned. In a night, this takes about 100 seconds for the ten everyday tasks (calculated). Every statement counts, also `BEGIN`, `COMMIT`, savepoints and the login check. That check reads the session by its token, in one query with every tool.
 
-At 10 requests per second, we divide each request's time into three measured parts: the distance (the longest chain of statements that wait for each other, times the round trip), the database (the time that PostgreSQL reports for them), and the app's process (its CPU time). This comes from the step in which each request runs alone. **What Prisma adds** is the difference from `pg` in all three, so statements that it sends in addition count as Prisma's. We store all three parts and the response time. What the parts don't explain is shown as the rest.
+**How we find the longest chain:** in this pass, a small program of ours stands between the server and PostgreSQL, and holds each answer back for 10 ms. A statement that needs an earlier answer can only be sent after that one has arrived. One that doesn't is sent before. So a chain can't be found too short. It could be too long if the app stood still for 10 ms between two independent statements. So each request is counted twice, and the shorter chain is taken. With 20 ms instead of 10, all chains were the same. In every run, PostgreSQL counts the statements, too, and if the two numbers differ, there is no figure.
+
+**What is counted:** each kind of request for which the number of statements can differ. For the checkout, that is a cart with 1, 2, 3, 4 and 5 items. For "add to cart", it is a product that is not yet in the cart and one that is, because Prisma 8 then sends one statement more. "My orders" is counted only for a customer with about the average number of orders. One customer in ten has none, and for them Prisma 7 sends fewer statements. So its distance comes out a little too long.
+
+**What a reader may rely on:**
+
+- **The SQL, the number of statements, the longest chain and the rows returned** are the same in every run, unless the code, the data or a version changes. They don't depend on the machine.
+- **The rows looked at** hold only for these data and for the plan that PostgreSQL chose. It chooses by statistics from a random sample, so it can take another plan in another run. Rows that a filter removes count, too, and what a foreign key checks inside PostgreSQL doesn't. Each request is sent 12 times before it is counted, because PostgreSQL may change the plan of a prepared statement from the sixth time on.
+- **The division of the time,** described next, is rough if it comes from a short run with about 15 answers for each request.
+
+**At 10 requests per second, we divide the response time of each request** into three parts and a rest. This comes from the step in which each request runs alone:
+
+| Part | How it is worked out |
+|---|---|
+| Distance | the longest chain, times the round trip that we measured before and after the step (the mean of both). If a request has several kinds, the mean of their chains, each counted by its share of these requests |
+| Database | the time that PostgreSQL reports for planning and running the statements |
+| App | the CPU time of the server's process |
+| Rest | what these three don't explain |
+
+- **All are means,** because medians don't add up. So the whole differs from the median that other results show.
+- **The distance uses the measured round trip,** and not the 1 ms that we add, because a statement really waits that long. In a short run, the median was 1.22 ms. It is the time of the smallest query, so up to 0.3 ms of it are the work of PostgreSQL and of our own program, and the distance is somewhat too long. With 13 statements in a chain, the additional 0.2 ms alone make about 3 ms. So a small rest doesn't prove that nothing is missing.
+- **The rest** was about 0.8 ms for each request in that run, such as for its way to the server and back. It can be less than zero, because the other parts also count work that no answer waits for, such as collecting garbage between two requests, and the database's time counts twice while two statements run at once.
+
+**What Prisma adds** is the difference from `pg` in all three parts, so statements that it sends in addition count as Prisma's. We store what the parts are worked out from, and the response time.
 
 ## Pauses
 
@@ -487,7 +510,7 @@ Every client's answers, and the rows that it stored, are compared with those of 
 
 Every client does the same work: in all tests but that of memory, each has its own copy of the database, each checkout takes a cart that hasn't been used, stock never runs out, and an empty cart counts as a failed request.
 
-**Carts have 1 to 5 products, 3 on average,** because a tool may keep something for each new size of a write, and with 3 items every time, such a memory leak would stay unseen. The number follows from the cart's own number. So the same checkout has the same items with every client and in every run, and the answers can be compared. Queries are counted for carts with 1, 3 and 5 products, and each number is stored. The calculation of the shares uses the average.
+**Carts have 1 to 5 products, 3 on average,** because a tool may keep something for each new size of a write, and with 3 items every time, such a memory leak would stay unseen. The number follows from the cart's own number. So the same checkout has the same items with every client and in every run, and the answers can be compared. Queries are counted for carts with 1, 2, 3, 4 and 5 products, and each number is stored. Each size is a fifth of the checkouts, and [the division of the time](#queries-and-where-the-time-goes) uses these shares.
 
 ## When a test has no result
 
@@ -532,7 +555,7 @@ The program that publishes runs every morning on another machine, because the on
 | Single calls | 35 min |
 | Cases and new servers | 2 h 30 min |
 | Memory, all at once, and the exports | 1 h 30 min |
-| Installing, seeding, checking | 25 min |
+| Installing, seeding, checking, counting queries | 25 min |
 | **All** | **about 9 h 45 min** |
 
 **Nothing else runs in the virtual machine beside the tests,** and updates of the system are made by hand, one at a time. The chart marks each. Each result names the processor, kernel, runtime, PostgreSQL, its settings, and the engine and network of its container.
