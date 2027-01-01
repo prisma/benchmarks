@@ -9,8 +9,11 @@ export interface Network {
   setRoundTrip(ms: number): void;
 }
 
-/** The delay is only for the port of PostgreSQL, because the requests to the servers go over the same device. */
-const DELAY_ONLY_POSTGRES = [
+/**
+ * In the container's network, the requests to the web servers go over the same device as those to PostgreSQL.
+ * So these rules lead only the packets from and to PostgreSQL's port to the band that gets the delay.
+ */
+const SEPARATE_POSTGRES = [
   'qdisc replace dev lo root handle 1: prio bands 2 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0',
   ...['sport', 'dport'].map(
     (port) =>
@@ -18,22 +21,24 @@ const DELAY_ONLY_POSTGRES = [
   ),
 ];
 
-export function networkOf({ pid, isInside }: MeasuredPostgres): Network {
+export function prepareNetwork({ pid, isIsolated }: MeasuredPostgres): Network {
   const tc = (command: string) => {
-    const enter = isInside ? [] : ['sudo', 'nsenter', '--net', '--target', String(pid)];
+    const enter = isIsolated ? [] : ['sudo', 'nsenter', '--net', '--target', String(pid)];
     const [program = '', ...args] = [...enter, 'tc', ...command.split(' ')];
     // Lets `sudo` ask for a password.
     const { status, error } = spawnSync(program, args, { stdio: 'inherit' });
     if (status !== 0) {
       throw new Error(
-        `Could not delay the network of the database with ${program}${error ? `: ${error.message}` : ''}. The measurement needs that, and with it the programs nsenter and tc, and a module of the Linux kernel, which "sudo modprobe sch_netem" loads.`,
+        error
+          ? `The measurement delays the connections to PostgreSQL, and needs the program ${program} for that, which could not be started: ${error.message}`
+          : `The measurement delays the connections to PostgreSQL, and this command for it failed: ${[program, ...args].join(' ')}\nIts own message is above. If it does not know a qdisc or a filter, this loads the modules of the Linux kernel: sudo modprobe --all sch_netem sch_prio cls_u32`,
       );
     }
   };
-  if (isInside) for (const command of DELAY_ONLY_POSTGRES) tc(command);
-  // Inside, the packets of both directions wait, so each waits for half the time. Otherwise they come over a
-  // bridge, on which only PostgreSQL's answers wait.
-  const { place, directions } = isInside
+  if (isIsolated) for (const command of SEPARATE_POSTGRES) tc(command);
+  // In the container's network, the packets to and from PostgreSQL wait, so each waits for half the time.
+  // Otherwise the connections come over a bridge, where only PostgreSQL's answers wait, for all of it.
+  const { place, directions } = isIsolated
     ? { place: 'dev lo parent 1:2 handle 20:', directions: 2 }
     : { place: 'dev eth0 root', directions: 1 };
   return {

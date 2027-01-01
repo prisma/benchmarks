@@ -4,7 +4,7 @@ import type pg from 'pg';
 import { root } from '../builds.ts';
 import { startPostgres } from '../container.ts';
 import { connect, connectWhenReady } from '../database.ts';
-import { type Network, networkOf } from './network.ts';
+import { type Network, prepareNetwork } from './network.ts';
 import type { MeasuredPostgres } from './postgres.ts';
 
 const sql = (file: string) => readFileSync(join(root, 'shop', file), 'utf8');
@@ -89,7 +89,7 @@ export async function prepareMeasuredDatabase<Name extends string>(
   postgres: MeasuredPostgres,
 ): Promise<MeasuredDatabase<Name>> {
   const { url, pid } = postgres;
-  const network = networkOf(postgres);
+  const network = prepareNetwork(postgres);
   const { rows } = await (await connectWhenReady(url)).query('show server_version');
   const version = `PostgreSQL ${rows[0].server_version.split(' ')[0]}`;
   const shops: Record<string, WithFreshDatabase> = {};

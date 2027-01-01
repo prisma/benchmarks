@@ -22,8 +22,8 @@ apt-get update -q
 apt-get install -yq podman uidmap dbus-user-session git curl iproute2
 
 # Delays the network of the database.
-echo sch_netem > /etc/modules-load.d/shop-nights.conf
-modprobe sch_netem
+printf '%s\n' sch_netem sch_prio cls_u32 > /etc/modules-load.d/shop-nights.conf
+modprobe --all sch_netem sch_prio cls_u32
 
 curl -fsSL -o /usr/local/bin/pnpm.new "https://github.com/pnpm/pnpm/releases/download/v$pnpm/pnpm-linux-x64"
 echo "$pnpm_sha256  /usr/local/bin/pnpm.new" | sha256sum --check --quiet
@@ -83,6 +83,8 @@ TimeoutStartSec=2h
 UNIT
 # The servers and PostgreSQL run in the session of the user, for which only root can cut the internet off. So
 # this service runs as root, and uses no file or setting of the user's. It ends with the night.
+# It is needed although the servers run in a network without a way out: a package could ask the systemd of the
+# user to start a program outside of that network.
 cat > /etc/systemd/system/shop-offline.service <<UNIT
 [Unit]
 Description=Cuts the internet off for the user who measures the shop

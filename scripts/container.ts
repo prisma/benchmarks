@@ -20,8 +20,8 @@ export function findEngine(alternative = ''): string {
   return program;
 }
 
-/** Whether the containers belong to a user without administrator rights. */
-export function isRootless(): boolean {
+/** Whether Docker or Podman runs without administrator rights. */
+export function isEngineRootless(): boolean {
   const engine = findEngine();
   const says = (format: string) =>
     spawnSync(engine, ['info', '--format', format], { encoding: 'utf8' }).stdout;
@@ -42,7 +42,7 @@ export function pullPostgres(): void {
 
 interface PostgresOptions {
   readonly alternative?: string;
-  /** Whether a local port leads to it. */
+  /** Whether PostgreSQL can be reached through a port of this machine. It can by default. */
   readonly isPublished?: boolean;
   /** For `docker run`. */
   readonly runOptions?: string[];
@@ -51,8 +51,8 @@ interface PostgresOptions {
 }
 
 /**
- * Starts PostgreSQL in a container on a free local port, and returns its address, if it is published. The container ends
- * with this command. If the command was killed, the next one removes the container: only one runs at
+ * Starts PostgreSQL in a container. If `isPublished`, it gets a free local port, and its address is returned,
+ * and otherwise an empty string. The container ends with this command. If the command was killed, the next one removes the container: only one runs at
  * a time, so one that exists has been left behind.
  */
 export function startPostgres({

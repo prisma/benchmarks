@@ -16,16 +16,16 @@ import { prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator, send } from './load.ts';
 import { measureRoundTrip } from './network.ts';
 import { pausesOf } from './pauses.ts';
-import { postgresFromOutside, runInside, startMeasuredPostgres } from './postgres.ts';
+import { postgresFromParent, rerunInNetworkOf, startMeasuredPostgres } from './postgres.ts';
 import { type Load, type RequestKind, randomOf, trafficOf } from './traffic.ts';
 import { cpuReaderOf } from './usage.ts';
 
 const [serverCore = 0, databaseCore = 1, secondDatabaseCore = 2, loadCore = 3] = allowedCores;
-const fromOutside = postgresFromOutside();
-if (fromOutside === undefined) await requireOnlyRun();
+const fromParent = postgresFromParent();
+if (fromParent === undefined) await requireOnlyRun();
 const generator = await prepareLoadGenerator();
-const postgres = fromOutside ?? startMeasuredPostgres([databaseCore, secondDatabaseCore]);
-if (postgres.isInside && fromOutside === undefined) process.exit(await runInside(postgres));
+const postgres = fromParent ?? startMeasuredPostgres([databaseCore, secondDatabaseCore]);
+if (postgres.isIsolated && fromParent === undefined) process.exit(await rerunInNetworkOf(postgres));
 // The connection to PostgreSQL would keep this process alive.
 after(() => setImmediate(() => process.exit()));
 
@@ -128,5 +128,7 @@ test('the round trip to the database', async () => {
         `added for ${ms} ms`,
       );
     }
+    const { median } = await measure({}, { perSecond: 200 }, 5);
+    isBetween(median, 0, 2, 'a request to a server, while PostgreSQL is 5 ms away');
   });
 });

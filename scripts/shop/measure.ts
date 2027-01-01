@@ -17,7 +17,7 @@ import {
 } from './clients.ts';
 import { GROWN, ordersIn, POSTGRES_SETTINGS, prepareMeasuredDatabase, YOUNG } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
-import { postgresFromOutside, runInside, startMeasuredPostgres } from './postgres.ts';
+import { postgresFromParent, rerunInNetworkOf, startMeasuredPostgres } from './postgres.ts';
 import {
   clientNameOf,
   FULL_WARM_UP_SECONDS,
@@ -109,12 +109,12 @@ await main(async () => {
       `The measurement needs four cores: one for the server, two for PostgreSQL, and one for what sends the requests. It may use only ${allowedCores.length}.`,
     );
   }
-  const fromOutside = postgresFromOutside();
-  if (fromOutside === undefined) await requireOnlyRun();
+  const fromParent = postgresFromParent();
+  if (fromParent === undefined) await requireOnlyRun();
   await requireMemoryLimit();
-  if (values.offline || fromOutside) await requireNoInternet();
+  if (values.offline || fromParent) await requireNoInternet();
   const generator = await prepareLoadGenerator();
-  if (!values.offline && fromOutside === undefined) {
+  if (!values.offline && fromParent === undefined) {
     writePreparedClients(await prepareClients(positionals.length > 0 ? positionals : ['latest']));
   }
   const all = readPreparedClients();
@@ -125,8 +125,9 @@ await main(async () => {
     : all;
   const [reference] = clients;
   if (reference === undefined) throw new Error('There is nothing to measure.');
-  const postgres = fromOutside ?? startMeasuredPostgres([databaseCore, secondDatabaseCore]);
-  if (postgres.isInside && fromOutside === undefined) process.exit(await runInside(postgres));
+  const postgres = fromParent ?? startMeasuredPostgres([databaseCore, secondDatabaseCore]);
+  if (postgres.isIsolated && fromParent === undefined)
+    process.exit(await rerunInNetworkOf(postgres));
 
   // This process sends the load generator its requests, so it stays away from the other cores.
   const [pin, pinArgs] = onCores([loadCore], []);
@@ -153,7 +154,7 @@ await main(async () => {
       system: `Linux ${release()}`,
     },
     databaseSettings: POSTGRES_SETTINGS,
-    databaseContainer: postgres.container,
+    databaseContainer: postgres.databaseContainer,
     clientOrder: order.map(({ name }) => name),
     packages: Object.fromEntries(clients.map(({ tool }) => [toolNameOf(tool), tool.packages])),
   };
