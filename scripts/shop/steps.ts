@@ -17,15 +17,15 @@ import { DELAY_THRESHOLD_MS, pausesOf } from './pauses.ts';
 import {
   type FailedRequests,
   type Figures,
-  isOfOneRequest,
+  isWayOfOneRequest,
   type Measurement,
   type Missing,
   type Step,
   type Way,
 } from './results.ts';
 import {
-  inWay,
   type Load,
+  pathInWay,
   REQUESTS,
   type RequestKind,
   randomOf,
@@ -138,7 +138,7 @@ export interface PlannedStep {
 }
 
 export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
-  const { way, requestsAlone, optionOnlyAlone = [], waysOfOneRequest = {} } = client;
+  const { way, requestsAlone, requestsWithOptionOnlyAlone = [], otherWays = {} } = client;
   const whole = {
     requests: REQUESTS.filter(({ share }) => share > 0),
     ...{ shopName: 'grown' as const, roundTripMs: 1 },
@@ -147,14 +147,16 @@ export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
     ...request,
     next(...given) {
       const planned = request.next(...given);
-      return { ...planned, path: inWay(planned.path, other) };
+      return { ...planned, path: pathInWay(planned.path, other) };
     },
   });
   const alone = REQUESTS.flatMap((request) => {
-    const other = waysOfOneRequest[request.name];
+    const other = otherWays[request.name];
     return [
       {
-        requests: [optionOnlyAlone.includes(request.name) ? withOption(request, way) : request],
+        requests: [
+          requestsWithOptionOnlyAlone.includes(request.name) ? withOption(request, way) : request,
+        ],
         ...(requestsAlone?.includes(request.name) === false && {
           leftOut: `With ${way.option}, this request is done as without it.`,
         }),
@@ -198,7 +200,7 @@ export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
 
 const leftOutBecause = (details: string): Missing => ({ reason: 'left out on purpose', details });
 
-const isOneRequest = (step: Step) => step.startsWith('alone') || step === 'counting queries';
+const measuresOneRequest = (step: Step) => step.startsWith('alone') || step === 'counting queries';
 
 type Description = Omit<Measurement, 'start' | 'figures' | 'missing'>;
 
@@ -210,14 +212,14 @@ export function describe(
   { sizes }: Plan,
   database: string,
 ): [Description, ...Description[]] {
-  const { runtime, optionOnlyAlone } = client;
+  const { runtime, requestsWithOptionOnlyAlone } = client;
   const { name, version, build, commit } = client.tool;
   const { customers, ordersPerCustomer, products, reviewsPerProduct } = sizes[shopName];
-  const isAlone = isOneRequest(step);
+  const isAlone = measuresOneRequest(step);
   const rest = {
     way: way ?? {
       ...client.way,
-      ...(optionOnlyAlone && !isAlone && { mainWayFor: optionOnlyAlone }),
+      ...(requestsWithOptionOnlyAlone && !isAlone && { mainWayFor: requestsWithOptionOnlyAlone }),
     },
     tool: { name, version, ...(build && { build }), ...(commit && { commit }) },
     conditions: {
@@ -647,20 +649,23 @@ export const measurementsWithoutFigures = (
 
 /**
  * Removes the figures of every request that a shop didn't answer rightly, and those of its whole traffic.
- * `inOtherWays` says how the shop was asked. What it does in another way is checked apart, so a mistake there says
+ * `askedInOtherWays` says how the shop was asked. What it does in another way is checked apart, so a mistake there says
  * nothing about the usual way.
  */
 export function withoutWrongFigures(
   client: Client,
   measurements: readonly Measurement[],
-  { shopName, inOtherWays }: { readonly shopName: ShopName; readonly inOtherWays: boolean },
+  {
+    shopName,
+    askedInOtherWays,
+  }: { readonly shopName: ShopName; readonly askedInOtherWays: boolean },
   problems: readonly Problem[],
 ): Measurement[] {
   const isInOtherWay = ({ way, step, task }: Measurement) =>
-    isOfOneRequest(way) ||
-    (isOneRequest(step) && client.optionOnlyAlone?.includes(task.name) === true);
+    isWayOfOneRequest(way) ||
+    (measuresOneRequest(step) && client.requestsWithOptionOnlyAlone?.includes(task.name) === true);
   const isConcerned = (each: Measurement) =>
-    each.conditions.shop.name === shopName && isInOtherWay(each) === inOtherWays;
+    each.conditions.shop.name === shopName && isInOtherWay(each) === askedInOtherWays;
   const missing = new Map<string, Missing>();
   // An answer that didn't come also leaves wrong rows behind, so what failed says more than what is wrong.
   const failed = problems.filter(({ reason }) => reason === 'the tool failed');

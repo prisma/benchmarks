@@ -18,7 +18,7 @@ import {
   waitUntilIdle,
   withoutWrongFigures,
 } from './steps.ts';
-import { bottleneckOf, loadedOf, tablesOf } from './tables.ts';
+import { bottleneckOf, shownLoadedRecords, tablesOf } from './tables.ts';
 import { REQUESTS } from './traffic.ts';
 
 const folder = mkdtempSync(join(tmpdir(), 'results-'));
@@ -90,7 +90,7 @@ test('a file of another form is refused, and so is a measurement without figures
 const problem = (answerName: string, reason: Problem['reason'] = 'wrong answers'): Problem => ({
   ...{ answerName, reason, details: `${answerName}: details` },
 });
-const usualIn = (shopName: 'grown' | 'young') => ({ shopName, inOtherWays: false });
+const usualIn = (shopName: 'grown' | 'young') => ({ shopName, askedInOtherWays: false });
 const inGrown = measurements.filter(({ conditions }) => conditions.shop.name === 'grown');
 /** For each task, the reason why it has no figures. */
 const reasonsAfter = (...problems: Problem[]) =>
@@ -261,17 +261,20 @@ test('the records that a request loads are compared with its answer, without tho
     ...{ request: '', longestChain: 1, recordsInAnswer: { Order: 3, Customer: 50 } },
     statements: [statementWith({ Session: 1 }), statementWith({ Customer: 50, Order: 3 })],
   };
-  assert.equal(loadedOf(queries), 'the same');
+  assert.equal(shownLoadedRecords(queries), 'the same');
   const statements = [...queries.statements, statementWith({ Order: 9 })];
-  assert.equal(loadedOf({ ...queries, statements }), '12 Order, 50 Customer');
-  assert.equal(loadedOf({ ...queries, recordsMissing: { details: 'x' } }), 'not counted');
+  assert.equal(shownLoadedRecords({ ...queries, statements }), '12 Order, 50 Customer');
+  assert.equal(
+    shownLoadedRecords({ ...queries, recordsNotCounted: { details: 'x' } }),
+    'not counted',
+  );
 });
 
 const PACKING = 'next order to pack';
 const prepared: Client = {
   ...client,
   way: { role: 'faster option', option: 'prepared queries', code: 'calls.ts' },
-  optionOnlyAlone: [PACKING],
+  requestsWithOptionOnlyAlone: [PACKING],
 };
 
 test('a request that has the option only alone is sent so only alone, and the records of the traffic say so', () => {
@@ -292,7 +295,7 @@ test('a request that has the option only alone is sent so only alone, and the re
 
 const withOtherWay: Client = {
   ...client,
-  waysOfOneRequest: { category: { role: 'faster option', option: 'links counted', code: 'x.ts' } },
+  otherWays: { category: { role: 'faster option', option: 'links counted', code: 'x.ts' } },
 };
 
 test('another way of a request is measured alone beside the usual one, and a mistake in it takes only its figures', () => {
@@ -305,8 +308,8 @@ test('another way of a request is measured alone beside the usual one, and a mis
     'alone, maximum, grown',
   ]);
   const wrong = [problem('GET /categories/1?page=1')];
-  const without = (inOtherWays: boolean) =>
-    withoutWrongFigures(withOtherWay, all, { shopName: 'grown', inOtherWays }, wrong).filter(
+  const without = (askedInOtherWays: boolean) =>
+    withoutWrongFigures(withOtherWay, all, { shopName: 'grown', askedInOtherWays }, wrong).filter(
       ({ missing }) => missing?.reason === 'wrong answers',
     );
   assert.deepEqual(

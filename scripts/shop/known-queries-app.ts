@@ -8,7 +8,7 @@ await serve((databaseUrl) => {
   const query = () => pool.query('select 1');
   return {
     ...calls,
-    /** Loads three customers, each in a row. */
+    /** Loads three customers, each in a row of its own. */
     async product(id) {
       await pool.query('select * from "Customer" order by id limit 3');
       return calls.product(id);
@@ -25,7 +25,7 @@ await serve((databaseUrl) => {
       ]);
       return found;
     },
-    /** One beside the usual ones, and then two more, one after the other. Nobody can see that the first loads records. */
+    /** One beside the usual ones, and then two more, one after the other. The first loads a record, but PostgreSQL names no table for it. */
     async myOrders(customerId) {
       const [found] = await Promise.all([
         calls.myOrders(customerId),

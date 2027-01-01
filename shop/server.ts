@@ -95,7 +95,10 @@ async function route(shops: Shops, request: ShopRequest): Promise<Answer> {
   const page = `${request.method} ${kind}`;
   const usual = await (isYoung ? shops.young() : shops.main);
   const other = way === null ? usual : usual.otherWays?.[way];
-  if (other === undefined) return [404, 'No such way'];
+  if (other === undefined) {
+    const known = Object.keys(usual.otherWays ?? {}).join(', ') || 'none';
+    return [404, `This server has no way named "${way}". It has: ${known}`];
+  }
   // Without the usual calls, so that a way fails for a task that it doesn't have, and isn't taken for the usual one.
   const calls = { session: usual.session, ...other } as Calls;
 

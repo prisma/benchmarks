@@ -20,18 +20,18 @@ const HEADER = Buffer.alloc(5);
 
 type Column = readonly [name: string, table: number, type?: number, format?: number];
 
-/** As PostgreSQL would describe and send them. */
+/** Counts the records in these rows, after encoding them as PostgreSQL's protocol does. */
 const counted = (columns: readonly Column[], ...rows: (string | null)[][]) =>
   recordsInRows(
     {
-      description: Buffer.concat([
+      rowDescription: Buffer.concat([
         ...[HEADER, number(columns.length, 2)],
         ...columns.flatMap(([name, table, type = INT, format = 0]) => [
           ...[Buffer.from(`${name}\0`), number(table, 4), number(0, 2), number(type, 4)],
           ...[number(0, 2), number(0, 4), number(format, 2)],
         ]),
       ]),
-      rows: rows.map((row) =>
+      rowMessages: rows.map((row) =>
         Buffer.concat([
           ...[HEADER, number(row.length, 2)],
           ...row.flatMap((value) =>
@@ -156,7 +156,7 @@ test('what nobody can explain is refused, and not left out', () => {
           ],
           ['1', null],
         ),
-      /are null/,
+      /only nulls/,
     ],
     [
       'an unknown relation',
@@ -168,13 +168,13 @@ test('what nobody can explain is refused, and not left out', () => {
           ],
           json([]),
         ),
-      /relation/,
+      /nobody knows/,
     ],
     ['a list of ids', () => counted(withOrders, json([1, 2])), /should hold a Order/],
     ['an empty object', () => counted(withOrders, json([{}])), /should hold a Order/],
     ['another model', () => counted(withOrders, json([{ id: 1, stars: 5 }])), /should hold/],
     ['binary JSON', () => counted([['products', 0, 3802, 1]], ['x']), /binary/],
-    ['no description', () => recordsInRows({ rows: [HEADER] }, TABLES), /did not describe/],
+    ['no description', () => recordsInRows({ rowMessages: [HEADER] }, TABLES), /without saying/],
   ] as const) {
     assert.throws(count, message, what);
   }

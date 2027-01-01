@@ -8,7 +8,7 @@ import { prepareClients } from './clients.ts';
 import { prepareShops } from './database.ts';
 import { PLANS } from './plans.ts';
 import { measureQueries } from './queries.ts';
-import { clientNameOf, isOfOneRequest, type Measurement, readRun, writeRun } from './results.ts';
+import { clientNameOf, isWayOfOneRequest, type Measurement, readRun, writeRun } from './results.ts';
 import { tablesOf } from './tables.ts';
 
 await main(async () => {
@@ -31,11 +31,11 @@ await main(async () => {
   console.log(tablesOf(readRun(file)));
   console.error(`The results are in ${file}`);
   const reasonOf = ({ missing, figures }: Measurement) =>
-    missing?.details ?? figures?.queries?.recordsMissing?.details;
+    missing?.details ?? figures?.queries?.recordsNotCounted?.details;
   const [failed, ...others] = measurements.filter((each) => reasonOf(each) !== undefined);
   if (failed) {
     throw new Error(
-      `The queries of ${1 + others.length} of ${measurements.length} requests, or the records that they returned, could not be counted. The first was "${failed.task.name}"${isOfOneRequest(failed.way) ? `, ${failed.way.option},` : ''} with ${clientNameOf(failed.tool, failed.way, failed.conditions.runtime)}: ${reasonOf(failed)}`,
+      `The queries of ${1 + others.length} of ${measurements.length} requests, or the records that they returned, could not be counted. The first was "${failed.task.name}"${isWayOfOneRequest(failed.way) ? ` in the way "${failed.way.option}"` : ''} with ${clientNameOf(failed.tool, failed.way, failed.conditions.runtime)}: ${reasonOf(failed)}`,
     );
   }
 });

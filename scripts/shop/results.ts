@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Counts } from './counts.ts';
 import type { Pause } from './pauses.ts';
-import type { Records } from './records.ts';
+import type { RecordCounts } from './records.ts';
 import type { Load } from './traffic.ts';
 
 /** Ways to do a single request. The server of the main way has them beside the usual one. */
@@ -10,7 +10,7 @@ const WAYS_OF_ONE_REQUEST = [
   ...(['links counted', 'fewer calls', 'one statement', 'same steps as Prisma'] as const),
 ] as const;
 
-/** One way to do the tasks with a tool, or one of them. */
+/** One way to use a tool, for all tasks or for a single one. */
 export interface Way {
   /**
    * `main` is how users of the tool do it, as its documentation teaches. `faster option` takes an extra step.
@@ -29,7 +29,7 @@ export interface Way {
   readonly mainWayFor?: readonly string[];
 }
 
-export const isOfOneRequest = ({ option }: Way): boolean =>
+export const isWayOfOneRequest = ({ option }: Way): boolean =>
   WAYS_OF_ONE_REQUEST.some((each) => each === option);
 
 /** The version of the file's format. Raise it when `readRun` can no longer read older files. */
@@ -75,7 +75,7 @@ export const toolNameOf = ({ name, version, build }: Measurement['tool']): strin
 
 /** The server that answers in this way. No other server of a run has this name. */
 export const clientNameOf = (tool: Measurement['tool'], way: Way, runtime: string): string =>
-  `${toolNameOf(tool)}${way.option && !isOfOneRequest(way) ? ` with ${way.option}` : ''} on ${runtime}`;
+  `${toolNameOf(tool)}${way.option && !isWayOfOneRequest(way) ? ` with ${way.option}` : ''} on ${runtime}`;
 
 export type Step =
   | 'warm-up'
@@ -187,10 +187,10 @@ export interface Queries {
      */
     readonly bytesReturned: number;
     /**
-     * The records in these rows, by model, also those within JSON. One counts once, with one column or all, and
-     * twice if it was sent twice. The login check loads a `Session`, which is no part of a task.
+     * The records in these rows, by model, also those within JSON. A record counts each time that it was sent, no
+     * matter with how many of its columns. The login check loads a `Session`, which is no part of a task.
      */
-    readonly records?: Records;
+    readonly records?: RecordCounts;
     /**
      * The rows that the scans of its plan read, those that a filter removed included. It follows from the plan
      * that PostgreSQL chose for these data. Statements without a plan, such as `COMMIT`, have none.
@@ -199,10 +199,10 @@ export interface Queries {
   }[];
   /** How many of them stand in the longest chain in which each waits for the answer to the one before. */
   readonly longestChain: number;
-  /** The records in the answer of the server. If a tool loads more, it needs them for its work, or for nothing. */
-  readonly recordsInAnswer?: Records;
+  /** The records in the answer of the server. If a tool loads more, it needs the others to do the task, or nobody uses them. */
+  readonly recordsInAnswer?: RecordCounts;
   /** Why the records are missing, if they could not be counted. Older files don't say it. */
-  readonly recordsMissing?: { readonly details: string };
+  readonly recordsNotCounted?: { readonly details: string };
 }
 
 /** Each step has only the figures that it can measure. */

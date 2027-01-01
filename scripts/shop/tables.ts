@@ -1,11 +1,11 @@
 import { quantile } from '../report.ts';
 import { type Counts, meanOf, quantileOf, sizeOf } from './counts.ts';
 import { DELAY_THRESHOLD_MS } from './pauses.ts';
-import type { Records } from './records.ts';
+import type { RecordCounts } from './records.ts';
 import {
   DATABASE_CORES,
   type Figures,
-  isOfOneRequest,
+  isWayOfOneRequest,
   type Measurement,
   type Missing,
   type Queries,
@@ -140,7 +140,9 @@ function optionTable(
   const some = run.measurements.filter(isIn);
   const columnOf = (each: Measurement) =>
     ofOneRequest ? toolOf(each) : `${toolOf(each)}, ${each.way.option}`;
-  const others = some.filter((each) => !isMain(each) && isOfOneRequest(each.way) === ofOneRequest);
+  const others = some.filter(
+    (each) => !isMain(each) && isWayOfOneRequest(each.way) === ofOneRequest,
+  );
   const columns = [...new Set(others.map(columnOf))].sort();
   const labelOf = (each: Measurement) =>
     ofOneRequest ? `${each.way.option}: ${rowLabel(each)}` : rowLabel(each);
@@ -198,12 +200,11 @@ export function clientTable(
 export const numberAndChain = (queries: number, longestChain: number) =>
   `${queries}, ${longestChain}`;
 
-/** The option of a whole server, or that of a single request. */
-const serverOptionOf = ({ way }: Measurement) => (isOfOneRequest(way) ? undefined : way.option);
-const requestOptionOf = ({ way }: Measurement) => (isOfOneRequest(way) ? way.option : undefined);
+/** An option is that of a whole server or that of a single request. Each of these two knows only its own kind. */
+const serverOptionOf = ({ way }: Measurement) => (isWayOfOneRequest(way) ? undefined : way.option);
+const requestOptionOf = ({ way }: Measurement) => (isWayOfOneRequest(way) ? way.option : undefined);
 
-/** The name of a server, with the runtime last. */
-const serverOf = (each: Measurement) =>
+const serverNameOf = (each: Measurement) =>
   [toolNameOf(each.tool), serverOptionOf(each), each.conditions.runtime.split(' ')[0]]
     .filter(Boolean)
     .join(', ');
@@ -233,15 +234,19 @@ export function partsOf(
   return { all, distance, database, app, rest: all - distance - database - app };
 }
 
-const shownRecords = (records: Records) =>
+const shownRecords = (records: RecordCounts) =>
   Object.entries(records)
     .map(([model, count]) => `${count} ${model}`)
     .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
     .join(', ') || 'none';
 
 /** What a request loads for its task, and not for the login check. */
-export function loadedOf({ statements, recordsInAnswer, recordsMissing }: Queries): string {
-  if (recordsMissing) return 'not counted';
+export function shownLoadedRecords({
+  statements,
+  recordsInAnswer,
+  recordsNotCounted,
+}: Queries): string {
+  if (recordsNotCounted) return 'not counted';
   const all: Record<string, number> = {};
   for (const { records = {} } of statements) {
     for (const [model, count] of Object.entries(records)) all[model] = (all[model] ?? 0) + count;
@@ -264,7 +269,7 @@ function queryTablesOf({ measurements }: Run): string[] {
   ) =>
     clientTable(title, [
       ...firstColumns,
-      ...[...Map.groupBy(some, serverOf)]
+      ...[...Map.groupBy(some, serverNameOf)]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([name, all]) => ({
           name,
@@ -299,7 +304,7 @@ function queryTablesOf({ measurements }: Run): string[] {
           tableOf(title, some, labelOf, (_, each) => {
             const same = counted.filter(
               (one) =>
-                serverOf(one) === serverOf(each) &&
+                serverNameOf(one) === serverNameOf(each) &&
                 one.task.name === each.task.name &&
                 requestOptionOf(one) === requestOptionOf(each) &&
                 one.conditions.shop.name === each.conditions.shop.name,
@@ -320,7 +325,7 @@ function queryTablesOf({ measurements }: Run): string[] {
     some
       .map((each) =>
         [
-          serverOf(each),
+          serverNameOf(each),
           requestOptionOf(each),
           each.task.name,
           each.conditions.taskSize?.name,
@@ -331,7 +336,7 @@ function queryTablesOf({ measurements }: Run): string[] {
       .join('\n');
   const isSameInBoth = inShop(grown) === inShop(young);
   const withRecords = counted.filter(
-    ({ figures }) => figures?.queries?.recordsInAnswer ?? figures?.queries?.recordsMissing,
+    ({ figures }) => figures?.queries?.recordsInAnswer ?? figures?.queries?.recordsNotCounted,
   );
   const inAnswer = Object.fromEntries(
     counted.flatMap((each) => {
@@ -349,7 +354,7 @@ function queryTablesOf({ measurements }: Run): string[] {
       numbersOf,
     ),
     tableOf(
-      'Rows that the database looked at for each request → rows that it returned, and their bytes. Some ways pack related records into one row, so compare the tools by the records, and not by these rows',
+      "Rows that the database looked at for each request → rows that it returned, and their bytes. Some ways pack related records into one row, so these rows can't be compared between tools",
       counted,
       labelOf,
       ({ queries }) =>
@@ -360,10 +365,10 @@ function queryTablesOf({ measurements }: Run): string[] {
       ? []
       : [
           tableOf(
-            'Records in the answer of the server, by model, and those that each tool loads for it, also if the database packed them into the row of another one. "The same" means as many as in the answer. The session of the login check is left out',
+            'RecordCounts in the answer of the server, by model, and those that each tool loads for it, also if the database packed them into the row of another one. "The same" means as many as in the answer. The session of the login check is left out',
             withRecords,
             labelOf,
-            ({ queries }) => queries && loadedOf(queries),
+            ({ queries }) => queries && shownLoadedRecords(queries),
             [{ name: 'In the answer', cells: inAnswer }],
           ),
         ]),
@@ -372,7 +377,7 @@ function queryTablesOf({ measurements }: Run): string[] {
       withParts.filter(isMain),
     ),
     ...divided(
-      'The same for the other ways',
+      'Where the time of a request alone goes with the faster options and in the other ways of a single request, in ms and in the same parts',
       withParts.filter((each) => !isMain(each)),
     ),
   ];
@@ -431,7 +436,7 @@ function timedTablesOf(run: Run): string[] {
     ),
     ...[false, true].flatMap((ofOneRequest) => {
       const isShown = ({ way }: Measurement) =>
-        way.role !== 'main' && isOfOneRequest(way) === ofOneRequest;
+        way.role !== 'main' && isWayOfOneRequest(way) === ofOneRequest;
       if (!run.measurements.some(isShown)) return [];
       const [what, how] = ofOneRequest
         ? ['Other ways of a single request', 'the main way → this way']

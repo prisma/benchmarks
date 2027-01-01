@@ -2,9 +2,9 @@ import { setTimeout } from 'node:timers/promises';
 import type pg from 'pg';
 import { type Answers, differences, whereTheyDiffer } from '../check.ts';
 import { connect } from '../database.ts';
-import { REQUEST_TIMEOUT_SECONDS, type ShopServer, ToolFailed } from './clients.ts';
+import { type Client, REQUEST_TIMEOUT_SECONDS, type ShopServer, ToolFailed } from './clients.ts';
 import { type FreshDatabase, ordersIn, type Size, YOUNG } from './database.ts';
-import { inWay, productInOpenCart, REQUESTS, tokenOf, trackingNumberOf } from './traffic.ts';
+import { pathInWay, productInOpenCart, REQUESTS, tokenOf, trackingNumberOf } from './traffic.ts';
 
 /** The smallest shop in which every request below finds what it asks for. */
 export const CHECK_SIZE: Size = {
@@ -269,23 +269,30 @@ async function answersToPacking(ask: Ask, { database }: FreshDatabase): Promise<
   return answers;
 }
 
-/**
- * The same server, if it has other ways to do some of its requests, and it then does these in them. So its answers
- * have to be the same.
- */
-export function inOtherWays(shop: ShopServer): ShopServer | undefined {
-  const { way, optionOnlyAlone = [], waysOfOneRequest = {} } = shop.client;
-  const others = new Map([
-    ...optionOnlyAlone.map((name) => [name, way] as const),
-    ...Object.entries(waysOfOneRequest),
+/** The requests that a server can do in another way than in the whole traffic, and that way. */
+const otherWaysOf = ({ way, requestsWithOptionOnlyAlone = [], otherWays = {} }: Client) =>
+  new Map([
+    ...requestsWithOptionOnlyAlone.map((name) => [name, way] as const),
+    ...Object.entries(otherWays),
   ]);
+
+/** For messages about the answers of `serverInOtherWays`. */
+export const inOtherWaysText = (client: Client) =>
+  `With ${[...otherWaysOf(client)].map(([name, { option }]) => `"${name}" in the way "${option}"`).join(', ')}:`;
+
+/**
+ * Lets a server do each request for which it has another way in that way. The answers have to be the same as in the
+ * usual way. Returns nothing if the server has no other ways.
+ */
+export function serverInOtherWays(shop: ShopServer): ShopServer | undefined {
+  const others = otherWaysOf(shop.client);
   if (others.size === 0) return undefined;
   return {
     ...shop,
     ask(method, path, token) {
       const request = REQUESTS.find(({ answerNames }) => answerNames.test(`${method} ${path}`));
       const other = others.get(request?.name ?? '');
-      return shop.ask(method, other ? inWay(path, other) : path, token);
+      return shop.ask(method, other ? pathInWay(path, other) : path, token);
     },
   };
 }

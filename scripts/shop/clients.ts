@@ -36,9 +36,9 @@ export interface Client {
   /** The requests that this way changes, if not all. The others are measured only within the whole traffic. */
   readonly requestsAlone?: readonly string[];
   /** Requests that are done with the option only when they are measured alone, and in the whole traffic as in the main way. */
-  readonly optionOnlyAlone?: readonly string[];
-  /** Another way to do a request, for some of them. This server has it beside its usual way, and it is measured alone. */
-  readonly waysOfOneRequest?: Readonly<Record<string, Way>>;
+  readonly requestsWithOptionOnlyAlone?: readonly string[];
+  /** For some requests, by their name, another way to do them. The server has it beside the usual one. It is measured alone, and is no part of the whole traffic. */
+  readonly otherWays?: Readonly<Record<string, Way>>;
   /** Its name and version. */
   readonly runtime: string;
   readonly command: string[];
@@ -60,9 +60,9 @@ const RELATION_JOINS_REQUESTS = [
 ];
 
 /**
- * The tasks that are slower alone when Prisma 8's query is prepared. The whole traffic sends these unprepared,
- * because one of them could hide what all others gain, and its result names them. Alone, their query is
- * prepared. Full measurements decide which tasks belong here, by the rule in
+ * The tasks that become slower when Prisma 8's query is prepared. In the whole traffic they are sent unprepared,
+ * because one of them could hide what all others gain, and the result of the traffic names them. When they are
+ * measured alone, they are sent prepared, to show the loss. Full measurements decide which tasks belong here, by the rule in
  * projects/benchmarks-page/architecture.md, "A prepared query that is slower", because short runs contradict
  * each other.
  */
@@ -71,7 +71,7 @@ const SLOWER_WHEN_PREPARED = [
   'next order to pack',
 ];
 
-const fasterWaysIn = (code: string): Record<string, Way> => ({
+const fasterWaysFrom = (code: string): Record<string, Way> => ({
   category: { role: 'faster option', option: 'links counted', code },
   checkout: { role: 'faster option', option: 'fewer calls', code },
   'next order to pack': { role: 'faster option', option: 'one statement', code },
@@ -117,7 +117,7 @@ export async function prepareClients(
     {
       tool: pg,
       way: { role: 'main', code: 'shop/pg/calls.ts' },
-      waysOfOneRequest: {
+      otherWays: {
         checkout: {
           ...{ role: 'slow way', option: 'same steps as Prisma' },
           code: 'shop/pg/other-ways.ts',
@@ -136,7 +136,7 @@ export async function prepareClients(
     {
       tool: prisma7,
       way: { role: 'main', code: 'shop/prisma7/calls.ts' },
-      waysOfOneRequest: fasterWaysIn('shop/prisma7/other-ways.ts'),
+      otherWays: fasterWaysFrom('shop/prisma7/other-ways.ts'),
       app: join(root, 'shop/prisma7/app.ts'),
     },
     {
@@ -179,7 +179,7 @@ export async function prepareClients(
     ways.push({
       ...about,
       way: { role: 'main', code: 'shop/prisma8/calls.ts' },
-      waysOfOneRequest: fasterWaysIn('shop/prisma8/other-ways.ts'),
+      otherWays: fasterWaysFrom('shop/prisma8/other-ways.ts'),
       app: join(folder, 'app.ts'),
     });
     // Not the first that could be installed, or another build would have the option in such a night.
@@ -191,7 +191,7 @@ export async function prepareClients(
         code: 'shop/prisma8/prepared-queries.ts',
       },
       app: join(folder, 'prepared-queries-app.ts'),
-      optionOnlyAlone: SLOWER_WHEN_PREPARED,
+      requestsWithOptionOnlyAlone: SLOWER_WHEN_PREPARED,
     });
   }
   const runtimes = [

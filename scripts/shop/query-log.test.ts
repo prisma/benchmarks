@@ -7,7 +7,7 @@ import { longestChainOf, rowsLookedAtIn, startQueryLog } from './query-log.ts';
 const sent = (...times: [sentAt: number, answeredAt: number][]) =>
   times.map(([sentAt, answeredAt]) => ({
     sql: '',
-    rows: [],
+    rowMessages: [],
     sentAt,
     answeredAt,
   }));
@@ -94,7 +94,7 @@ test('a statement that is never answered ends the counting of its request, and n
       await sleep(20);
     });
   const shown = async (sql: string) =>
-    (await record(sql)).map(({ sql, rows, plan }) => [sql, rows, plan]);
+    (await record(sql)).map(({ sql, rowMessages, plan }) => [sql, rowMessages, plan]);
   assert.deepEqual(await shown('all'), [['all', [message('D'), message('D')], undefined]]);
   assert.deepEqual(await shown('portion'), [['portion', [message('D')], undefined]]);
   assert.deepEqual(await shown('broken plan'), [['broken plan', [], undefined]]);

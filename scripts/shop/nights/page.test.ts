@@ -64,9 +64,9 @@ test('counting the queries and measuring can fail apart from each other', () => 
     'Prisma 8 latest on Node 1 has no figures: `It ended`',
   ]);
   assert.deepEqual(nightWith({ ...rest, missing: why }, ...measured(first)), [
-    'The queries of Prisma 8 latest on Node 1, or the records that they returned, could not all be counted: `It ended`',
+    'The queries of Prisma 8 latest on Node 1, or the records that they returned, could not all be counted, for example for "whole traffic": `It ended`',
   ]);
-  const queries = { request: '', statements: [], longestChain: 1, recordsMissing: why };
+  const queries = { request: '', statements: [], longestChain: 1, recordsNotCounted: why };
   assert.match(
     nightWith({ ...rest, figures: { queries } }, ...measured(first)).join(),
     /^The queries of .* or the records that they returned, .*: `It ended`$/,

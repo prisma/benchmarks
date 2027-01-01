@@ -27,7 +27,7 @@ export const clients: Client[] = [
   clientOf('dev', { role: 'main', code: '' }),
   {
     ...clientOf('latest', { role: 'faster option', option: 'prepared queries', code: '' }),
-    optionOnlyAlone: ['next order to pack'],
+    requestsWithOptionOnlyAlone: ['next order to pack'],
   },
 ];
 export const missing = (reason: Missing['reason'], details = ''): Missing => ({ reason, details });

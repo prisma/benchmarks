@@ -8,8 +8,8 @@ export interface SentStatement {
   /** When the app got the answer. */
   answeredAt?: number;
   /** PostgreSQL's messages with the description of the columns, and with each row that it returned. */
-  description?: Buffer;
-  readonly rows: Buffer[];
+  rowDescription?: Buffer;
+  readonly rowMessages: Buffer[];
   /** What `auto_explain` says about it. `BEGIN` and `COMMIT` have no plan. */
   plan?: PlanNode;
 }
@@ -119,7 +119,7 @@ export async function startQueryLog(
     const withoutPlan: SentStatement[] = [];
     const heldBack: (() => void)[] = [];
     const send = (sql: string) => {
-      const statement = { sql, sentAt: performance.now(), rows: [] };
+      const statement = { sql, sentAt: performance.now(), rowMessages: [] };
       noted.push(statement);
       waiting.push(statement);
       withoutPlan.push(statement);
@@ -148,8 +148,8 @@ export async function startQueryLog(
           }
         }
         const copy = Buffer.from(whole);
-        if (type === 'T' && waiting[0]) waiting[0].description = copy;
-        if (type === 'D') waiting[0]?.rows.push(copy);
+        if (type === 'T' && waiting[0]) waiting[0].rowDescription = copy;
+        if (type === 'D') waiting[0]?.rowMessages.push(copy);
         // Done, with an error, empty, or with only the first rows, because the app asked for no more.
         if ('CEIs'.includes(type)) done.push(...waiting.splice(0, 1));
         const answered = type === 'Z' ? done : [];

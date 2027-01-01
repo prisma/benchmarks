@@ -9,12 +9,12 @@ import {
   type SentStatement,
   startQueryLog,
 } from './query-log.ts';
-import { type Records, recordsInAnswer, recordsInRows } from './records.ts';
+import { type RecordCounts, recordsInAnswer, recordsInRows } from './records.ts';
 import type { Figures, Measurement, Missing, Way } from './results.ts';
 import { describe, missingAfter, type Plan, trackStatements, waitUntilIdle } from './steps.ts';
 import {
-  inWay,
   type PlannedRequest,
+  pathInWay,
   productInOpenCart,
   REQUESTS,
   type RequestKind,
@@ -34,7 +34,7 @@ const HOLD_MS = 10;
  * requests on each connection, and a request may use two in turn.
  */
 const TIMES_BEFORE = 12;
-const TURNS = TIMES_BEFORE + 2;
+const TURNS_PER_CASE = TIMES_BEFORE + 2;
 
 type TaskSize = NonNullable<Measurement['conditions']['taskSize']>;
 
@@ -48,10 +48,13 @@ interface Case {
 }
 
 /**
- * For each way of a request one case, or one for each kind of cart if the number of queries depends on that. As when
- * it is measured alone.
+ * For each way of a request one case, or one for each kind of cart if the number of queries depends on that. Each
+ * request is sent as when it is measured alone.
  */
-function casesOf(size: Size, { way, optionOnlyAlone = [], waysOfOneRequest = {} }: Client): Case[] {
+function casesOf(
+  size: Size,
+  { way, requestsWithOptionOnlyAlone = [], otherWays = {} }: Client,
+): Case[] {
   const post = (path: string, customer: number, status: number): PlannedRequest => {
     return { method: 'POST', path, token: tokenOf(customer), status };
   };
@@ -92,16 +95,18 @@ function casesOf(size: Size, { way, optionOnlyAlone = [], waysOfOneRequest = {} 
       ...each,
       next(turn) {
         const usual = each.next(firstTurn + turn);
-        return { ...usual, path: inWay(usual.path, other) };
+        return { ...usual, path: pathInWay(usual.path, other) };
       },
     });
-    const other = waysOfOneRequest[request.name];
+    const other = otherWays[request.name];
     return [
       ...cases.map((each) =>
-        optionOnlyAlone.includes(request.name) ? withOption(each, way, 0) : each,
+        requestsWithOptionOnlyAlone.includes(request.name) ? withOption(each, way, 0) : each,
       ),
       // With carts that the usual way has not emptied.
-      ...(other ? cases.map((each) => ({ ...withOption(each, other, TURNS), way: other })) : []),
+      ...(other
+        ? cases.map((each) => ({ ...withOption(each, other, TURNS_PER_CASE), way: other }))
+        : []),
     ];
   });
 }
@@ -117,8 +122,8 @@ interface Counted {
 
 interface CountedRecords {
   /** Of each statement. */
-  readonly loaded: readonly Records[];
-  readonly inAnswer: Records;
+  readonly loaded: readonly RecordCounts[];
+  readonly inAnswer: RecordCounts;
 }
 
 /** Either what was counted, or why it couldn't be. */
@@ -190,14 +195,18 @@ async function countCase(
     return reply.body;
   };
   const countRecords = (statements: readonly SentStatement[], answer: unknown) => {
+    let what = '';
     try {
-      return {
-        loaded: statements.map((each) => recordsInRows(each, tables)),
-        inAnswer: recordsInAnswer(one.request.name, answer),
-      };
+      const loaded = statements.map((each) => {
+        what = `the rows of this statement: ${each.sql}`;
+        return recordsInRows(each, tables);
+      });
+      what = 'the answer of the server';
+      return { loaded, inAnswer: recordsInAnswer(one.request.name, answer) };
     } catch (error) {
-      const details = error instanceof Error ? error.message : String(error);
-      console.error(`  The records of ${name}: ${details}`);
+      const why = error instanceof Error ? error.message : String(error);
+      const details = `The records of "${name}" could not be counted. ${why} This was found in ${what}`;
+      console.error(`  ${details}`);
       return { details };
     }
   };
@@ -283,14 +292,16 @@ const figuresOf = ({
 }: Counted): Pick<Figures, 'queries'> => ({
   queries: {
     request,
-    statements: statements.map(({ sql, rows, plan }, i) => ({
-      ...{ id: idOf(sql), rowsReturned: rows.length },
-      bytesReturned: rows.reduce((sum, { length }) => sum + length, 0),
+    statements: statements.map(({ sql, rowMessages, plan }, i) => ({
+      ...{ id: idOf(sql), rowsReturned: rowMessages.length },
+      bytesReturned: rowMessages.reduce((sum, { length }) => sum + length, 0),
       ...('loaded' in records && { records: records.loaded[i] ?? {} }),
       ...(plan && { rowsLookedAt: rowsLookedAtIn(plan) }),
     })),
     longestChain,
-    ...('loaded' in records ? { recordsInAnswer: records.inAnswer } : { recordsMissing: records }),
+    ...('loaded' in records
+      ? { recordsInAnswer: records.inAnswer }
+      : { recordsNotCounted: records }),
   },
 });
 

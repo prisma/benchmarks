@@ -6,10 +6,11 @@ import { allowedCores, main, onCores, requireNode, requireOnlyRun, shuffled } fr
 import { aboutRun } from './about.ts';
 import {
   answersOf,
-  inOtherWays,
+  inOtherWaysText,
   type Problem,
   problemsOf,
   requireNoneUnexpected,
+  serverInOtherWays,
 } from './answers.ts';
 import {
   type Client,
@@ -151,10 +152,10 @@ await main(async () => {
     shop: ShopServer,
     counted: readonly Measurement[],
   ): Promise<Measurement[]> {
-    const other = inOtherWays(shop);
+    const other = serverInOtherWays(shop);
     const found = (['grown', 'young'] as const).flatMap((shopName) =>
       (other ? [shop, other] : [shop]).map((asked) => ({
-        ...{ shopName, asked, inOtherWays: asked === other, problems: [] as Problem[] },
+        ...{ shopName, asked, askedInOtherWays: asked === other, problems: [] as Problem[] },
       })),
     );
     const ask = async (name: 'grown' | 'young') => {
@@ -180,7 +181,7 @@ await main(async () => {
       (rest, { problems, ...how }) => {
         const where = [
           how.shopName === 'young' && 'In the young shop: ',
-          how.inOtherWays && 'In its other ways: ',
+          how.askedInOtherWays && `${inOtherWaysText(client)} `,
         ];
         for (const { details } of problems) {
           console.error(`  ${where.filter(Boolean).join('')}${details}`);

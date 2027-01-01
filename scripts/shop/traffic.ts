@@ -19,8 +19,8 @@ export interface PlannedRequest {
   readonly status: number;
 }
 
-/** Where the same request is done in another way that the server has. */
-export const inWay = (path: string, { option }: Way) =>
+/** The path that asks the server to do the same request in another way. */
+export const pathInWay = (path: string, { option }: Way) =>
   option ? `${path}${path.includes('?') ? '&' : '?'}way=${option.replaceAll(' ', '-')}` : path;
 
 /** From 0 up to 1, as `Math.random`. */

@@ -11,9 +11,9 @@ import { requireNode, requireOnlyRun } from '../tools.ts';
 import {
   answersOf,
   CHECK_SIZE,
-  inOtherWays,
   problemsOf,
   requireNoneUnexpected,
+  serverInOtherWays,
 } from './answers.ts';
 import { type Client, prepareClients, type ShopServer, startShop } from './clients.ts';
 import { ordersIn, prepareDatabase } from './database.ts';
@@ -110,13 +110,13 @@ const withFreshDatabase = await prepareDatabase(CHECK_SIZE);
 // The connection to PostgreSQL would keep this process alive.
 after(() => setImmediate(() => process.exit()));
 
-const inUsualWays = (shop: ShopServer): ShopServer | undefined => shop;
-const answersWith = (client: Client, sql: string, use = inUsualWays) =>
+const serverInMainWay = (shop: ShopServer): ShopServer | undefined => shop;
+const answersWith = (client: Client, sql: string, chooseWays = serverInMainWay) =>
   withFreshDatabase(async (fresh) => {
     await fresh.database.query(sql);
     const shop = await startShop(client, fresh.url);
     try {
-      return await answersOf(use(shop) ?? shop, fresh);
+      return await answersOf(chooseWays(shop) ?? shop, fresh);
     } finally {
       shop.stop();
     }
@@ -129,9 +129,11 @@ const expected = requireNoneUnexpected(await answersWith(reference, ''));
 for (const client of clients) {
   for (const { what, sql, expectedProblems } of PLANTED) {
     test(`${what} of ${client.name} is refused`, async () => {
-      const hasOtherWays = client.waysOfOneRequest ?? client.optionOnlyAlone;
-      for (const use of hasOtherWays ? [inUsualWays, inOtherWays] : [inUsualWays]) {
-        const answers = await answersWith(client, sql, use);
+      const hasOtherWays = client.otherWays ?? client.requestsWithOptionOnlyAlone;
+      for (const chooseWays of hasOtherWays
+        ? [serverInMainWay, serverInOtherWays]
+        : [serverInMainWay]) {
+        const answers = await answersWith(client, sql, chooseWays);
         assert.deepEqual(
           problemsOf(expected, answers)
             .map(({ answerName }) => answerName)
@@ -143,12 +145,12 @@ for (const client of clients) {
   }
 }
 
-/** Its usual ways are right, and each of its other ways has a mistake that the comments in `shop` warn of. */
-const withWrongWays: Client = {
+/** Its usual ways are right, and each of its other ways has a mistake, which planted-ways-app.ts describes. */
+const clientWithWrongWays: Client = {
   ...reference,
   name: 'pg with wrong other ways',
   way: { role: 'main', code: '' },
-  waysOfOneRequest: {
+  otherWays: {
     category: { role: 'faster option', option: 'links counted', code: '' },
     checkout: { role: 'faster option', option: 'fewer calls', code: '' },
     'next order to pack': { role: 'faster option', option: 'one statement', code: '' },
@@ -157,8 +159,8 @@ const withWrongWays: Client = {
 };
 
 test('wrong other ways are refused, and only they', async () => {
-  assert.deepEqual(problemsOf(expected, await answersWith(withWrongWays, '')), []);
-  const inThem = await answersWith(withWrongWays, '', inOtherWays);
+  assert.deepEqual(problemsOf(expected, await answersWith(clientWithWrongWays, '')), []);
+  const inThem = await answersWith(clientWithWrongWays, '', serverInOtherWays);
   const names = problemsOf(expected, inThem).map(({ answerName }) => answerName);
   assert(names.every((name) => /categories|checkout|cart|stored|packing/.test(name)));
   for (const name of [

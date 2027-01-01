@@ -3,9 +3,10 @@ import { main, requireNode, requireOnlyRun } from '../tools.ts';
 import {
   answersOf,
   CHECK_SIZE,
-  inOtherWays,
+  inOtherWaysText,
   problemsOf,
   requireNoneUnexpected,
+  serverInOtherWays,
 } from './answers.ts';
 import { type Client, prepareClients, startShop } from './clients.ts';
 import { prepareDatabase } from './database.ts';
@@ -38,10 +39,10 @@ await main(async () => {
     withFreshDatabase(async (fresh) => {
       const shop = await startShop(client, fresh.url);
       try {
-        const other = inOtherWays(shop);
+        const other = serverInOtherWays(shop);
         if (other === undefined) return [];
         return problemsOf(expected ?? {}, await answersOf(other, fresh)).map(
-          ({ details }) => `In its other ways: ${details}`,
+          ({ details }) => `${inOtherWaysText(client)} ${details}`,
         );
       } finally {
         shop.stop();
