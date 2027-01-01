@@ -22,11 +22,7 @@ export const otherWaysOf = (prisma: PrismaClient) =>
       },
     },
 
-    /**
-     * Doesn't ask first whether the product exists, because the foreign key refuses one that doesn't. Not inside a
-     * transaction: there, PostgreSQL refuses everything after the failed statement. A cart that doesn't exist would
-     * give the same error, but this one comes from the session.
-     */
+    /** Doesn't ask first whether the product exists, because the foreign key refuses one that doesn't. */
     'no-lookup': {
       async addToCart(cartId, productId) {
         try {
@@ -36,6 +32,9 @@ export const otherWaysOf = (prisma: PrismaClient) =>
             update: { quantity: { increment: 1 } },
           });
         } catch (error) {
+          // The foreign key refuses a product that doesn't exist. It would refuse a cart, too, but this one comes
+          // from the session. Not inside a transaction: there, PostgreSQL refuses everything after the failed
+          // statement.
           if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
             return null;
           }

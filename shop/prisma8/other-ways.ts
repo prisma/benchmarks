@@ -12,11 +12,7 @@ import type { openDatabase } from './calls.ts';
 export function otherWaysOf(db: ReturnType<typeof openDatabase>) {
   const { CartItem, Order, Product, ProductCategory } = db.orm.public;
   return {
-    /**
-     * Doesn't ask first whether the product exists, because the foreign key refuses one that doesn't. Not inside a
-     * transaction: there, PostgreSQL refuses everything after the failed statement. A cart that doesn't exist would
-     * give the same error, but this one comes from the session.
-     */
+    /** Doesn't ask first whether the product exists, because the foreign key refuses one that doesn't. */
     'no-lookup': {
       async addToCart(cartId, productId) {
         try {
@@ -36,7 +32,10 @@ export function otherWaysOf(db: ReturnType<typeof openDatabase>) {
             }
           }
         } catch (error) {
-          // PostgreSQL's code for a foreign key that refuses.
+          // The foreign key refuses a product that doesn't exist. It would refuse a cart, too, but this one comes
+          // from the session. Not inside a transaction: there, PostgreSQL refuses everything after the failed
+          // statement.
+          // 23503 is PostgreSQL's code for that.
           if (error instanceof Error && 'sqlState' in error && error.sqlState === '23503') {
             return null;
           }
