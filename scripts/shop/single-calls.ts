@@ -218,8 +218,8 @@ const MOST_CALLS: Partial<Record<KindName, number>> = {
   'create 1 product': 100_000,
   'upsert 1 product': 100_000,
   'create 100 products': 1_000,
-  // These get slower with each call, because the next ones pass the rows that are gone. So all tools make as many.
   'delete 1 product': 5_000,
+  // It gets slower with each call, because the next one passes the orders that are taken. So all tools make as many.
   'take the next open order': 5_000,
 };
 const mostCallsOf = (name: KindName) => MOST_CALLS[name] ?? 10_000_000;
@@ -356,7 +356,7 @@ export async function countSingleCalls(
       withoutAll({ reason: 'not installed', details: foreignText(client.installError) });
       continue;
     }
-    await shops[shopName](async (fresh) => {
+    const counted = shops[shopName](async (fresh) => {
       const ofShop: Measurement[] = [];
       await prepareToCount(fresh);
       const log = await startQueryLog(fresh.url);
@@ -368,27 +368,32 @@ export async function countSingleCalls(
           const about = { ...recordOf(each), start: new Date().toISOString() };
           const name = about.task.name as KindName;
           try {
-            const counted = await countCase(name, name, log, fresh.database, tables, (turn) =>
+            const found = await countCase(name, name, log, fresh.database, tables, (turn) =>
               caller.ask(name, turn).then(({ call, answer }) => ({ request: call, answer })),
             );
-            ofShop.push({ ...about, figures: figuresOf(counted) });
-            Object.assign(sqlTexts, sqlTextsOf(counted));
+            ofShop.push({ ...about, figures: figuresOf(found) });
+            Object.assign(sqlTexts, sqlTextsOf(found));
           } catch (error) {
             const missing = missingAfter(error);
             console.error(`  ${name}: ${plainTextOf(missing.details)}`);
             ofShop.push({ ...about, missing });
           }
         }
-        measurements.push(...ofShop);
+        return ofShop;
       } finally {
         caller.stop();
         log.close();
       }
-    }).catch((error: unknown) => {
-      const missing = missingAfter(error);
-      console.error(`  The single calls could not be counted: ${plainTextOf(missing.details)}`);
-      withoutAll(missing);
     });
+    // Only once the shop is closed, too: if that fails, its records would otherwise be there twice.
+    await counted.then(
+      (ofShop) => measurements.push(...ofShop),
+      (error: unknown) => {
+        const missing = missingAfter(error);
+        console.error(`  The single calls could not be counted: ${plainTextOf(missing.details)}`);
+        withoutAll(missing);
+      },
+    );
   }
   return { measurements, sqlTexts };
 }

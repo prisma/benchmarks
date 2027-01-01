@@ -311,7 +311,7 @@ In a request, the work of the web server hides what a call of the tool costs. So
 ### Measure it
 
 ```bash
-pnpm shop:measure            # by calculation, about 6 1/2 hours: 46 to 51 minutes for each tool on each runtime, and 16 to 17 for its faster option, without the second or so between two steps. A night also has the newest build of Prisma 8, and so takes about 9
+pnpm shop:measure            # by calculation, about 6 3/4 hours: 46 to 55 minutes for each tool on each runtime, and 16 to 17 for its faster option, without the second or so between two steps. A night also has the newest build of Prisma 8, and so takes about 9
 pnpm shop:measure --short    # short steps, fewer carts, and the faster options and slow queries only on Node: to try it out, and not for its numbers
 pnpm shop:show <file>        # the tables of an earlier run
 ```
