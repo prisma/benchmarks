@@ -90,6 +90,20 @@ test('the single calls of a tool do not hide that its server failed, nor does th
   assert.deepEqual(problemsIf(isSingleCall), [
     `The single calls of ${first?.name} have no figures, because it failed`,
   ]);
+  const deadServer = without(first, why).filter((each) => !isSingleCall(each));
+  const problemsWith = (calls: Measurement[]) =>
+    nightProblemsOf(night([...deadServer, ...calls, ...others.flatMap(measured)]));
+  const wrong = without(first, missing('wrong answers')).filter(isSingleCall);
+  assert.deepEqual(problemsWith(wrong), [
+    `${first?.name} has no figures, because it failed`,
+    `The single calls of ${first?.name} have no figures, because it gave wrong answers`,
+  ]);
+  const isOfOneKind = ({ task }: Measurement) => task.name === 'read 1 customer';
+  const right = measured(first).filter((each) => isSingleCall(each) && !isOfOneKind(each));
+  assert.deepEqual(problemsWith([...wrong.filter(isOfOneKind), ...right]), [
+    `${first?.name} has no figures, because it failed`,
+    `${first?.name}: it gave wrong answers, so it has no figures for "read 1 customer"`,
+  ]);
 });
 
 test('a wrong answer names its task, and the way if only the other way of a request was wrong', () => {

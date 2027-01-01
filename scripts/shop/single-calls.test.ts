@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { KINDS } from '../../shop/caller.ts';
+import { KINDS, type KindName } from '../../shop/caller.ts';
+import { itemsOfNewOrders } from '../../shop/server.ts';
+import { root } from '../builds.ts';
 import { type Client, ToolFailed } from './clients.ts';
-import { GROWN, YOUNG } from './database.ts';
+import { type FreshDatabase, GROWN, type MeasuredDatabase, YOUNG } from './database.ts';
 import { PLANS } from './plans.ts';
 import { foreignText, type Measurement, SINGLE_CALLS } from './results.ts';
-import { startCaller, withoutWrongCalls } from './single-calls.ts';
-import { singleStepsOf } from './steps.ts';
+import { measureSingleCalls, startCaller, withoutWrongCalls } from './single-calls.ts';
+import { FILES_OF_SINGLE_CALLS, singleStepsOf } from './steps.ts';
 
 const size = { ...YOUNG, openCarts: 1, cartsToCheckOut: 1, openOrders: 1 };
 const clientWith = (script: string): Client => ({
@@ -86,6 +90,63 @@ test('a process that ends says how, with the last that it wrote', async () => {
     return true;
   });
   assert.equal(caller.isRunning(), false);
+});
+
+test('a process that ends in the warm-up has failed in every kind, and each record says how', async () => {
+  const client = clientWith(
+    `process.stdin.once('data', () => { console.error('planted'); process.exit(3); });`,
+  );
+  const database = {
+    ...{ pid: process.pid, version: 'PostgreSQL 1.0', network: { setRoundTrip() {} } },
+  } as unknown as MeasuredDatabase;
+  const fresh = { database: { query: async () => ({ rows: [] }) } } as unknown as FreshDatabase;
+  const measured = await measureSingleCalls({
+    ...{ client, database, fresh, loadCore: 0, plan: PLANS.short },
+    caller: startCaller(client, 'postgresql://nowhere', size),
+  });
+  assert.equal(measured.length, 2 * SINGLE_CALLS.length);
+  for (const { missing, figures } of measured) {
+    assert.equal(figures, undefined);
+    assert.equal(missing?.reason, 'the tool failed');
+    assert.match(JSON.stringify(missing), /ended with code 3.*planted/);
+  }
+});
+
+test('a line that is no reply ends the process, so that no later call gets the reply of another', async () => {
+  for (const line of ['a message for developers', '{"level":"debug"}', '7', 'null']) {
+    const caller = callerWith(`
+      require('node:readline').createInterface({ input: process.stdin }).on('line', () => {
+        console.log(${JSON.stringify(line)});
+        console.log(JSON.stringify({ result: { call: 'x()', answer: 7 } }));
+      });`);
+    for (let n = 0; n < 2; n++) await assert.rejects(caller.ask('read 1 customer', n), ToolFailed);
+  }
+});
+
+test('the file that is named for a kind has its call, with each tool', () => {
+  for (const [name, { method }] of Object.entries(KINDS)) {
+    for (const tool of ['pg', 'prisma7', 'prisma8']) {
+      const file = `shop/${tool}/${FILES_OF_SINGLE_CALLS[name as KindName]}`;
+      assert.match(
+        readFileSync(join(root, file), 'utf8'),
+        new RegExp(`^ +(async )?${method}(\\(|:)`, 'm'),
+        `${name} in ${file}`,
+      );
+    }
+  }
+});
+
+test('the items of a new order are found by its time, and an order with another time is an error', () => {
+  const [first, second] = ['2026-01-01', '2026-01-02'].map((day) => new Date(day));
+  assert(first && second);
+  const item = { productId: 1, quantity: 2, priceCents: 3 };
+  const orders = [{ placedAt: first, totalCents: 6, status: 'open', items: [item] }] as Parameters<
+    typeof itemsOfNewOrders
+  >[1];
+  assert.deepEqual(itemsOfNewOrders([{ id: 9, placedAt: first }], orders), [
+    { ...item, orderId: 9 },
+  ]);
+  assert.throws(() => itemsOfNewOrders([{ id: 9, placedAt: second }], orders), /new order 9/);
 });
 
 test('a wrong answer takes the figures of its kind of call, and a wrong stored row those of all', () => {

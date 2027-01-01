@@ -62,6 +62,18 @@ export interface Caller {
   stop(): void;
 }
 
+/** Nothing if the line isn't a reply, such as what a tool writes for its developers. */
+function replyIn<T>(line: string): Reply<T> | undefined {
+  try {
+    const reply: unknown = JSON.parse(line);
+    const isReply =
+      typeof reply === 'object' && reply !== null && ('result' in reply || 'error' in reply);
+    return isReply ? (reply as Reply<T>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function startCaller(
   { name, singleCalls }: Client,
   databaseUrl: string,
@@ -85,20 +97,28 @@ export function startCaller(
     return new ToolFailed(failure(how ?? 'ended by itself').message.slice(-LONGEST_ERROR));
   });
   const replies = createInterface({ input: stdout })[Symbol.asyncIterator]();
+  let broken: ToolFailed | undefined;
+  /** Without this, each later command would get the reply of the one before, also one that is here already. */
+  const giveUp = (why: string) => {
+    broken = new ToolFailed(`${name} ${why}`);
+    stop();
+    return broken;
+  };
   async function obey<T>(command: Command, seconds: number): Promise<T> {
+    if (broken) throw broken;
     stdin.write(`${JSON.stringify(command)}\n`);
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        // It would give this reply to the next command.
-        stop();
-        reject(new ToolFailed(`${name} did not finish ${JSON.stringify(command)} in time`));
+        reject(giveUp(`did not finish ${JSON.stringify(command)} in time`));
       }, seconds * 1000);
     });
     try {
       const line = await Promise.race([replies.next(), late]);
       if (line.done) throw await end;
-      const reply: Reply<T> = JSON.parse(line.value);
+      const reply = replyIn<T>(line.value);
+      if (reply === undefined)
+        throw giveUp(`wrote something else than a reply: ${line.value.slice(0, LONGEST_ERROR)}`);
       if ('error' in reply) throw new ToolFailed(reply.error);
       return reply.result;
     } finally {
@@ -108,7 +128,7 @@ export function startCaller(
   return {
     ask: (call, n) => obey({ call, n }, REQUEST_TIMEOUT_SECONDS),
     measure: (command) => obey(command, command.seconds + 3 * REQUEST_TIMEOUT_SECONDS),
-    isRunning: () => isRunning,
+    isRunning: () => isRunning && !broken,
     stop,
   };
 }
@@ -191,15 +211,16 @@ export const withoutWrongCalls = (
   });
 
 /**
- * In each of the two ways, so that no tool runs out of rows, and the fastest doesn't fill the memory in which PostgreSQL keeps its files. A tool
- * that gets there before its seconds are over stops earlier.
+ * In each of the two ways, so that no tool runs out of rows, and the fastest doesn't fill the memory in which PostgreSQL
+ * keeps its files. A tool that gets there before its seconds are over stops earlier.
  */
 const MOST_CALLS: Partial<Record<KindName, number>> = {
-  'create 1 product': 200_000,
-  'upsert 1 product': 200_000,
+  'create 1 product': 100_000,
+  'upsert 1 product': 100_000,
   'create 100 products': 1_000,
-  'delete 1 product': 20_000,
-  'take the next open order': 20_000,
+  // These get slower with each call, because the next ones pass the rows that are gone. So all tools make as many.
+  'delete 1 product': 5_000,
+  'take the next open order': 5_000,
 };
 const mostCallsOf = (name: KindName) => MOST_CALLS[name] ?? 10_000_000;
 const SHARE_IN_WARM_UP = 0.2;
@@ -232,15 +253,19 @@ export async function measureSingleCalls({
   );
   await rows.query('checkpoint');
   database.network.setRoundTrip(0);
-  await caller
+  const failedWarmUp = await caller
     .measure({
       kinds: SINGLE_CALLS.map((name) => ({ name, from: 0, most: warmUpCallsOf(name) })),
       ...{ atOnce: CONNECTIONS, seconds: plan.singleWarmUpSeconds },
     })
-    .catch((error: unknown) => {
-      if (!(error instanceof ToolFailed)) throw error;
-      console.error(`  The warm-up of the single calls: ${error.message}`);
-    });
+    .then(
+      () => undefined,
+      (error: unknown) => {
+        if (!(error instanceof ToolFailed)) throw error;
+        console.error(`  The warm-up of the single calls: ${error.message}`);
+        return missingAfter(error);
+      },
+    );
   const measurements: Measurement[] = [];
   for (const planned of singleStepsOf(plan, client)) {
     const [about] = describe(planned, planned.load, client, plan, database.version);
@@ -248,6 +273,11 @@ export async function measureSingleCalls({
     const { atOnce } = planned.load;
     // No two calls may store or delete the same product.
     const from = warmUpCallsOf(name) + (atOnce === 1 ? 0 : mostCallsOf(name));
+    // The warm-up has no record of its own that could say so.
+    if (failedWarmUp) {
+      measurements.push({ ...about, missing: failedWarmUp });
+      continue;
+    }
     if (!caller.isRunning()) {
       const details = foreignText('The process had ended in an earlier step.');
       measurements.push({ ...about, missing: { reason: 'not measured', details } });
@@ -327,6 +357,7 @@ export async function countSingleCalls(
       continue;
     }
     await shops[shopName](async (fresh) => {
+      const ofShop: Measurement[] = [];
       await prepareToCount(fresh);
       const log = await startQueryLog(fresh.url);
       const caller = startCaller(client, log.through(fresh.url), fresh.size);
@@ -340,18 +371,23 @@ export async function countSingleCalls(
             const counted = await countCase(name, name, log, fresh.database, tables, (turn) =>
               caller.ask(name, turn).then(({ call, answer }) => ({ request: call, answer })),
             );
-            measurements.push({ ...about, figures: figuresOf(counted) });
+            ofShop.push({ ...about, figures: figuresOf(counted) });
             Object.assign(sqlTexts, sqlTextsOf(counted));
           } catch (error) {
             const missing = missingAfter(error);
             console.error(`  ${name}: ${plainTextOf(missing.details)}`);
-            measurements.push({ ...about, missing });
+            ofShop.push({ ...about, missing });
           }
         }
+        measurements.push(...ofShop);
       } finally {
         caller.stop();
         log.close();
       }
+    }).catch((error: unknown) => {
+      const missing = missingAfter(error);
+      console.error(`  The single calls could not be counted: ${plainTextOf(missing.details)}`);
+      withoutAll(missing);
     });
   }
   return { measurements, sqlTexts };

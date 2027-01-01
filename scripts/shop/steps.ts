@@ -1,7 +1,7 @@
 import { dirname } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import type pg from 'pg';
-import { KINDS } from '../../shop/caller.ts';
+import type { KindName } from '../../shop/caller.ts';
 import { shuffled } from '../tools.ts';
 import type { Problem } from './answers.ts';
 import { indexesOf, type SlowCase, slowCasesOf } from './cases.ts';
@@ -229,12 +229,20 @@ export const slowStepsOf = (plan: Plan, client: Client): PlannedStep[] => {
   );
 };
 
-/** The file of the calls that the shop makes, too. All others are in single-calls.ts. */
-const FILES_OF_SHOP_CALLS: Partial<Record<(typeof KINDS)[keyof typeof KINDS]['method'], string>> = {
-  customerList: 'calls.ts',
-  customersWithSpending: 'calls.ts',
-  takeOrderToPack: 'calls.ts',
-  addProducts: 'more-calls.ts',
+/** Where each tool has the call. Those that the shop makes, too, are in its own files. */
+export const FILES_OF_SINGLE_CALLS: Record<KindName, string> = {
+  'read 1 customer': 'single-calls.ts',
+  'read 50 customers': 'single-calls.ts',
+  'read 5,000 customers': 'single-calls.ts',
+  'read 50 customers with their latest 3 orders': 'calls.ts',
+  'create 1 product': 'single-calls.ts',
+  'update 1 product': 'single-calls.ts',
+  'upsert 1 product': 'single-calls.ts',
+  'delete 1 product': 'single-calls.ts',
+  'create 100 products': 'more-calls.ts',
+  'add up the orders of 50 customers': 'calls.ts',
+  'read the latest order of each of 50 customers': 'single-calls.ts',
+  'take the next open order': 'calls.ts',
 };
 
 /** One at a time tells what a call costs, and as many as there are connections, what changes on a busy server. */
@@ -262,7 +270,7 @@ export const singleStepsOf = (
           ],
           way: {
             role: 'main',
-            code: `${dirname(way.code)}/${FILES_OF_SHOP_CALLS[KINDS[name].method] ?? 'single-calls.ts'}`,
+            code: `${dirname(way.code)}/${FILES_OF_SINGLE_CALLS[name]}`,
           },
         }),
       );

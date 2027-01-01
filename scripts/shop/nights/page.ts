@@ -60,11 +60,12 @@ export function nightProblemsOf(run: Run): string[] {
     const uncounted = all
       .filter(isCounting)
       .find(({ missing, figures }) => missing ?? figures?.queries?.recordsNotCounted);
-    const withoutFigures = (['wrong answers', 'the test failed'] as const).flatMap((reason) => {
-      const tasks = new Set(timed.filter(({ missing }) => missing?.reason === reason).map(taskOf));
-      // In the same order every night, although the steps are shuffled.
-      return tasks.size > 0 ? [WHAT_HAPPENED[reason]([...tasks].sort().join(', '))] : [];
-    });
+    const whatHappenedTo = (some: typeof all) =>
+      (['wrong answers', 'the test failed'] as const).flatMap((reason) => {
+        const tasks = new Set(some.filter(({ missing }) => missing?.reason === reason).map(taskOf));
+        // In the same order every night, although the steps are shuffled.
+        return tasks.size > 0 ? [WHAT_HAPPENED[reason]([...tasks].sort().join(', '))] : [];
+      });
     // They have a process of their own, so its figures must not hide a server that never ran, nor the other way round.
     const calls = timed.filter(isSingleCall);
     const ofServer = timed.filter((each) => !isSingleCall(each));
@@ -73,16 +74,19 @@ export function nightProblemsOf(run: Run): string[] {
         ? (some[0]?.missing?.reason ?? 'not measured')
         : undefined;
     const ofServerReason = reasonWithoutFigures(ofServer);
-    const ofCallsReason = calls.length > 0 && reasonWithoutFigures(calls);
+    const ofCallsReason = calls.length > 0 ? reasonWithoutFigures(calls) : undefined;
+    const ofCalls = ofCallsReason
+      ? [`The single calls of ${client} have no figures, because ${WITHOUT_FIGURES[ofCallsReason]}`]
+      : whatHappenedTo(calls).map((what) => `${client}: ${what}`);
     if (ofServerReason) {
       problems.push(`${client} has no figures, because ${WITHOUT_FIGURES[ofServerReason]}`);
+      if (ofCallsReason !== ofServerReason) problems.push(...ofCalls);
     } else {
-      if (ofCallsReason) {
-        problems.push(
-          `The single calls of ${client} have no figures, because ${WITHOUT_FIGURES[ofCallsReason]}`,
-        );
-      }
-      problems.push(...withoutFigures.map((what) => `${client}: ${what}`));
+      const withoutFigures = [
+        ...whatHappenedTo(ofServer).map((what) => `${client}: ${what}`),
+        ...ofCalls,
+      ];
+      problems.push(...withoutFigures);
       if (uncounted && withoutFigures.length === 0) {
         problems.push(
           `The queries of ${client}, or the records that they returned, could not all be counted, for example for ${taskOf(uncounted)}`,
