@@ -388,7 +388,7 @@ We tried it with Prisma 8.0.1, Node 24.24.0 and PostgreSQL 18.7 in the grown sho
 
 ## The everyday tasks, compared with `pg`
 
-**In Prisma 7, and in the transactions of both versions, most of the additional time is spent on statements that wait for each other. The customers with their latest orders are an exception: there, Prisma 7 loads far too many records. Outside transactions, most of what Prisma 8 adds is its own work.** All figures here are from the first whole night, if nothing else is said, with Prisma 7.10.1 and 8.0.1. They are what Prisma adds to `pg`. By [the limit in the spec](spec.md#3-pg-and-prisma-7-beside-every-result), the first six tasks were far from `pg`, but my orders only in Prisma 7, and what customers spent only in Prisma 8:
+**In Prisma 7, and in the transactions of both versions, most of the additional time is spent on statements that wait for each other. The customers with their latest orders are one exception: there, Prisma 7 loads far too many records. So is the order by its tracking number, where nothing waits. Outside transactions, most of what Prisma 8 adds is its own work.** All figures here are from the first whole night, if nothing else is said, with Prisma 7.10.1 and 8.0.1. They are what Prisma adds to `pg`. By [the limit in the spec](spec.md#3-pg-and-prisma-7-beside-every-result), the first six tasks were far from `pg`, but my orders only in Prisma 7, and what customers spent only in Prisma 8:
 
 | Task | Prisma | Median response time, Node / Bun | At 5 ms, Node (calculated) | CPU time at the maximum, Node / Bun | Statements that wait for each other, `pg` → Prisma | Distance + database + app, Node |
 |---|---|---:|---:|---:|---:|---:|
@@ -436,8 +436,8 @@ The last column divides the additional mean time [as described below](#queries-a
 | The product page with three reads at once, Prisma 7 | Node | 2.0, 6.0 | 3.3, 11.5 | 2.0, 6.1 | 2,089 → 2,130 |
 | | Bun | 1.9, 5.9 | 3.3, 11.5 | 2.0, 6.1 | 2,470 → 2,514 |
 
-- **Add to cart** also stored the same carts as `pg`, after 100 requests at once for the same product, too. We haven't checked it beside a checkout of the same cart at the same moment. PostgreSQL writes each refused product to its log.
-- **The customers with their latest orders in Prisma 7:** in a profile, about half of the CPU time was the driver reading the 2,500 orders, and a fifth was collecting garbage.
+- **Add to cart** also stored the same carts as `pg`, after 100 requests at once for the same product, too. The trial's code for Prisma 8 didn't have `conflictOn` yet. With it, PostgreSQL gets the same statements, except that the `INSERT` names the key. We haven't checked a checkout of the same cart at the same moment, but the writes are those that the shop's code sends, too. PostgreSQL writes each refused product to its log.
+- **The customers with their latest orders in Prisma 7:** in a profile, about half of the CPU time was the driver and Prisma's adapter reading the 2,500 orders, and a fifth was collecting garbage.
 
 **Tried, and not measured each night:**
 
@@ -736,9 +736,9 @@ Every client does the same work: in all tests but that of memory, each has its o
 ## When a test has no result
 
 - **A client answers wrongly:** it gets no result for that call or request, nor for the mix. If only a better way of a single task answers wrongly, only this way gets no result.
-- **Requests of a client fail, or its server ends:** that is its result, and no missing night. Up to 1% of failed requests, the figures count, and the share that failed stands beside them. Above that, the client has no response time or throughput for this step that night, but the result says how many requests failed, and on how many of the last seven nights. In the median, such a night [counts as worse than every measured one](results.md#when-a-tool-couldnt-carry-the-load), and so does one on which the load was above 80% of the client's maximum. Only from four of the seven on does it say that the client fails at this load, because [a disturbance of the machine can be enough](#the-apps-test) for a single night. That holds for every load. The other clients keep their results.
+- **Requests of a client fail, or its server ends or never starts:** that is its result, and no missing night. If no client's server starts, the test itself has failed. Up to 1% of failed requests, the figures count, and the share that failed stands beside them. Above that, the client has no response time or throughput for this step that night, but the result says how many requests failed, and on how many of the last seven nights. In the median, such a night [counts as worse than every measured one](results.md#when-a-tool-couldnt-carry-the-load), and so does one on which the load was above 80% of the client's maximum. Only from four of the seven on does it say that the client fails at this load, because [a disturbance of the machine can be enough](#the-apps-test) for a single night. That holds for every load. The other clients keep their results.
 - **A build of Prisma can't be installed:** it has no result that night, with this reason, and its median skips the night. The other clients are measured.
-- **The test itself fails,** because every client failed, `pg` answered wrongly, or there was an error that isn't the client's: there is no result that night. The median skips the night, and after seven such nights the line has a gap. Only the measuring program decides this, during the night. Later, a person can only [withdraw a step](results.md#when-a-night-turns-out-to-be-faulty-later), for all clients at once.
+- **The test itself fails,** because every client failed, `pg` answered wrongly, or there was an error that isn't the client's: there is no result that night. The median skips the night. If [the last 14 nights](results.md#when-a-tool-couldnt-carry-the-load) have no valid one, the line has a gap. Only the measuring program decides this, during the night. Later, a person can only [withdraw a step](results.md#when-a-night-turns-out-to-be-faulty-later), for all clients at once.
 
 Nothing is repeated, and everything else is published, also when it is surprising.
 
@@ -762,7 +762,7 @@ The program that publishes runs every morning on another machine, because the on
 
 **Nothing stands between the tools and PostgreSQL.** Without root, Podman leads connections from outside into a container through a program of its own, and that slowed `pg` down more than the others. So the servers, the load generator and the runner run inside the network of PostgreSQL's container. It has no way out, which also keeps the tools from the internet. In three short runs of each, the maximum throughputs agreed with those under Docker as far as such runs can tell: in the median of its tests, `pg` was 1% lower on Node and 4% higher on Bun, and the ORMs were between 6% lower and 1% higher. Whether the ORMs lose a few percent in this arrangement is open. Full runs have to show that before a comparison to cite is published.
 
-**Runs with different container engines or networks never go into one median,** because that changes the results, and not for all tools alike. Each run stores both. If one of them changes, the lines in the charts begin anew. Each step also stores how busy the core of the load generator was with everything that ran on it, because that can hold a tool back when the core is full.
+**Runs with different container engines or networks never go into one median,** because that changes the results, and not for all tools alike. Each run stores both. If one of them changes, the lines in the charts begin anew. A new version of the same engine doesn't begin them anew, and is only marked. Each step also stores how busy the core of the load generator was with everything that ran on it, because that can hold a tool back when the core is full.
 
 **How many nights a comparison needs** follows from the nights themselves. For versions that haven't changed, we work out how far the ratio of two tools still varies if it comes from the medians of three, seven or fourteen nights. The seven nights of the charts are where we start, and may change.
 

@@ -213,7 +213,9 @@ In the first whole night, six of the ten tasks were far in at least one version.
 
 The product page, the category page, all orders and the order by its tracking number are within the limit. The first two have a better way all the same. It is one night, so tasks near the limit can still change sides, above all what customers spent.
 
-**Before you `await`, ask whether the next query needs this answer.** If it needs only an id that you already have, start both at once. If you only ask whether something exists, let the foreign key tell you. That is the shortest advice that follows from these tasks.
+**Add to cart is on this list only because of our own shop's code.** Without the lookup, both versions would be within the limit, and five tasks would remain. The shop keeps the lookup for now, because people write it so, and the better way beside it shows what it costs.
+
+**For reads outside a transaction: before you `await`, ask whether the next query needs this answer.** If it needs only an id that you already have, start both at once. **Before a write,** don't ask whether a record exists that it refers to: let the foreign key tell you.
 
 **Each better way is measured beside its task,** at 10 requests per second and at maximum throughput. Three aren't yet, and come with a later part of the work: add to cart without the lookup, the customers' orders in raw SQL with the usual histories, and the product page with three reads at once.
 
@@ -340,7 +342,7 @@ await tx.execute(
 
 ### A query that waits although it needn't
 
-**The third cause: a query waits for another, although the app already has what it needs, or the database could find it by itself.** Each wait costs a round trip. Outside transactions, this is most of what Prisma 7 adds, except for the customers with their latest orders. In Prisma 8, it happens only in our own code for the cart.
+**The third cause: a query waits for another, although the app already has what it needs, or the database could find it by itself.** Each wait costs a round trip. Outside transactions, this is most of what Prisma 7 adds, except for the customers with their latest orders and the order by its tracking number. In Prisma 8, it happens only in our own code for the cart.
 
 **Add to cart: write at once, and let the foreign key answer.** Our shop first reads the product to see whether it exists. By our rule, that is the app's fault, so about 1.3 ms of the distance from `pg`, which has the check within its `INSERT`, isn't Prisma's. Without the lookup, it took 5.8 ms instead of 7.1 with Prisma 7 and 5.1 instead of 6.3 with Prisma 8 on Node, and 22.1 instead of 27.5 and 17.5 instead of 23.0 at a round trip of 5 ms. The maximum rose by 18 to 30%.
 
@@ -359,10 +361,14 @@ try {
 }
 
 // Prisma 8. upsert() can't add to the quantity, so this is repeated until one of the two calls has counted the product.
+// conflictOn names the key of the line. Without it, a line that breaks another unique constraint is skipped, too, and the loop never ends.
 try {
   let counted = 0;
   while (counted === 0) {
-    counted = await CartItem.createAndCount([{ cartId, productId, quantity: 1 }], { onConflict: 'skip' });
+    counted = await CartItem.createAndCount([{ cartId, productId, quantity: 1 }], {
+      onConflict: 'skip',
+      conflictOn: ['cartId', 'productId'],
+    });
     if (counted === 0) {
       counted = await CartItem.where({ cartId, productId })
         .updateAndCount((i, { fns }) => ({ quantity: fns.add(i.quantity, 1) }));
@@ -377,7 +383,8 @@ try {
 - **Keep the lookup if it asks more,** such as whether the product may still be sold.
 - **Not in a transaction:** after the failed statement, PostgreSQL refuses all that follow.
 - **The database must have the foreign key.** With `relationMode = "prisma"`, Prisma 7 creates none, and a product that doesn't exist would end up in the cart.
-- **Not checked yet:** a checkout of the same cart at the same moment.
+- **With a checkout of the same cart at the same moment,** we expect nothing new, because the writes are the same as with the lookup. A test of it will come with the nightly measurement.
+- **`conflictOn` matters if your table has a second unique constraint,** such as a position within the cart. We tried that with 8.0.1. Without it, a line that broke only the second one was skipped again and again, until our test stopped it after 50 rounds. With it, PostgreSQL's error came at once (`23505`), and everything else worked as before.
 - **The same error comes if the cart doesn't exist.** In our shop, the login check rules that out.
 - **Where the codes come from:** Prisma 7 [documents `P2003`](https://www.prisma.io/docs/orm/v7/reference/error-reference#p2003). Prisma 8's documentation [shows such a `catch`](https://www.prisma.io/docs/orm/fundamentals/writing-data) for `23505`, a value that exists already. `23503` is PostgreSQL's code for a foreign key.
 
@@ -399,7 +406,7 @@ It took 2.0 ms instead of 3.3, about as long as `pg`, and 6.1 instead of 11.5 at
 
 ### Prisma 8's own work
 
-**The fourth cause: Prisma 8 needs CPU time to build each query and to turn the rows into objects.** Outside transactions, this is most of what it adds to `pg`. Its SQL is good there: apart from the cart, no query waits that needn't, and only for the category page does the database work clearly longer.
+**The fourth cause: Prisma 8 needs CPU time to build each query and to turn the rows into objects.** Outside transactions, this is most of what it adds to `pg`. Its SQL is good there: apart from the cart, no query waits that needn't, and the database works clearly longer only for the category page. A smaller exception is what customers spent, where it reads the orders twice.
 
 - **The only thing that we have found to help against this in your code is to prepare reads.** In the first whole night, that took away 19 to 65% of the CPU time that Prisma 8 adds to the eight tasks outside transactions, and 0.3 to 1.2 ms of their response time. It helps least where many records come back, as in the customers with their latest orders. And [one kind of query gets much slower](#3-pg-and-prisma-7-beside-every-result).
 - **The rest is for Prisma to improve.** In the same night, the newest unreleased build added 38 to 73% less CPU time than 8.0.1 on Node, and 15 to 57% less on Bun, depending on the task. With it, both lists of customers would have been within the limit. That is one build in one night. It doesn't say what a release will bring.
@@ -416,7 +423,7 @@ Our [present nightly check](../../README.md#every-night) of single calls stays a
 
 Each chart shows one runtime and has four lines: `pg`, Prisma 7, the last release of Prisma 8 at that time, and the newest unreleased build, which is drawn differently. The days of releases are marked. The faster options stand beside the chart.
 
-**Each point is the median of the last seven nights,** so that one busy night doesn't move the line much. After a release, its line begins anew, with the nights that it has. With a new minor version of Bun, or a major one of Node or PostgreSQL, all lines that were measured with it begin anew. The line of the unreleased build mixes up to seven builds, so a change shows some days late. A night in which over 1% of a tool's requests failed, or its server ended, is marked as such, and at 80% of its maximum, a night in which the server didn't hold the load. A night on which a tool couldn't carry the load counts as worse than every measured one. With four of them in seven, there is no median, and the line has a gap that says why. A night in which the test itself failed is skipped, and after seven of them, the line has a gap, too.
+**Each point is the median of the last seven nights,** so that one busy night doesn't move the line much. After a release, its line begins anew, with the nights that it has. With a new minor version of Bun, or a major one of Node or PostgreSQL, all lines that were measured with it begin anew. The line of the unreleased build mixes up to seven builds, so a change shows some days late. A night in which over 1% of a tool's requests failed, or its server ended, is marked as such, and at 80% of its maximum, a night in which the server didn't hold the load. A night on which a tool couldn't carry the load counts as worse than every measured one. With four of them in seven, there is no median, and the line has a gap that says why. A night in which the test itself failed is skipped, and an older one takes its place, but none from before the last 14 nights. If none of these is valid, the line has a gap, too.
 
 **Milliseconds are approximate, and a comparison needs several nights.** Other programs use the same server as our machine, so a single night can be far off: in two full runs, one after the other, half of the maximum throughputs differed by up to 19%. How many nights are needed follows from versions that haven't changed: we work out how far the median of several nights still varies. By a first estimate, medians of seven nights show large differences, and not changes of around 10% ([more](architecture.md#where-the-tests-run)). So the site calls a tool faster or slower only if the difference is larger than [the limit for this kind of figure](results.md#when-a-tool-counts-as-faster-or-slower), such as 15% for the maximum throughput of the whole traffic. Below it, the site shows the figures and makes no claim, also about a change over time or between two releases. It doesn't say either that the two are equal, because a smaller difference can still exist. A new release has no verdict until it has at least seven nights. Until then, the site shows the verdict of the release before, with its version and date, beside the first figures of the new one. The same holds after a new version of Bun, Node or PostgreSQL with which the lines begin anew. If a tool couldn't carry the load on four of the seven nights, there is no verdict either, and the site says so instead. An unreleased build never gets a verdict, because it changes too often. Each result shows how far it varies. In the charts, the ups and downs of unchanged versions are chance, and we don't call a change within them progress. If all lines move together, the machine has changed, and not Prisma.
 
