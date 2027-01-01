@@ -132,7 +132,7 @@ The rule doesn't fit the long-running transaction, because its SQL is fine. What
 - **For a busy server whose CPU core is the limit, the loop is cheaper from about 130 orders on,** because the call then needs more CPU time. We conclude that from the CPU time, and haven't measured the maximum throughput. At 5 ms, the CPU time is nearly the same.
 - **In Prisma 8, the call is always better:** 5 ms with every length of history, if there is an index on customer and order id.
 
-**What to write instead in Prisma 7: only the orders in raw SQL.** With an index on customer and order id, this took 5 ms and 1 ms of CPU time with every length of history, and 17 to 19 ms at a round trip of 5 ms. With only the index on the customer, it took 13 to 18 ms with 1,000 orders each, at a round trip of 1 ms. It changes no other call:
+**What to write instead in Prisma 7: only the orders in raw SQL.** With an index on customer and order id, this took 5 ms and 1 ms of CPU time with every length of history, and 17 to 19 ms at a round trip of 5 ms. With only the index on the customer, it took 13 to 18 ms with 1,000 orders each, at a round trip of 1 ms. The nights will measure this way only with that usual index of the shop, so the 5 ms stay a figure from a try. It changes no other call:
 
 ```ts
 // Prisma 7. Needs @@index([customerId, id]) on Order.
@@ -144,7 +144,7 @@ const orders = await prisma.$queryRaw<Order[]>`
 const list = customers.map((customer) => ({ ...customer, orders: orders.filter(({ customerId }) => customerId === customer.id) }));
 ```
 
-**Or switch on the preview feature `relationJoins`,** and keep the one call. With the same index, it took 4 ms and 1 ms of CPU time. But it changes every call that loads related records. A far page by offset gets about ten times slower with it, 22 ms instead of 2.3, for [the same reason as in Prisma 8](#a-later-page-by-its-number-in-prisma-8). For such a list, set `relationLoadStrategy: 'query'` in the call, which brings back the usual way.
+**Or switch on the preview feature `relationJoins`,** and keep the one call. With the same index, it took 4 ms and 1 ms of CPU time. But it changes every call that loads related records. In a try, a far page by offset got about ten times slower with it, 22 ms instead of 2.3, for [the same reason as in Prisma 8](#a-later-page-by-its-number-in-prisma-8). For such a list, set `relationLoadStrategy: 'query'` in the call, which brings back the usual way. The nights don't measure later pages with `relationJoins`.
 
 - **What raw SQL costs:** TypeScript doesn't check the names in it, and it needs a change when the table gets another name.
 - **Without the index on customer and order id,** both are still much cheaper for the app, but the database sorts all orders of each customer. With 1,000 orders each, `relationJoins` then took over 100 ms.
