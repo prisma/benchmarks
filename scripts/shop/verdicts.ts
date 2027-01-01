@@ -103,7 +103,52 @@ export interface Seen {
 
 const WORST: readonly Missing['reason'][] = ['the tool failed', 'above 80% of the maximum'];
 
+/** What all tools do under the same conditions. At 80% of its maximum, each has another number of requests. */
+const placeOf = ({ task, conditions, step, load }: Measurement) =>
+  JSON.stringify([
+    ...[task, conditions, step],
+    'shareOfMaximum' in load ? { shareOfMaximum: load.shareOfMaximum } : load,
+  ]);
+
+const failedTests = new WeakMap<Run, ReadonlySet<string>>();
+
+/**
+ * Where the test itself failed, and not a tool: every tool failed, such as when no server started, or `pg` answered
+ * wrongly. Where only one tool has a result, nobody can tell.
+ */
+function failedTestsIn(run: Run): ReadonlySet<string> {
+  const known = failedTests.get(run);
+  if (known) return known;
+  const places = Map.groupBy(run.measurements, placeOf);
+  const found = new Set(
+    [...places].flatMap(([place, all]) => {
+      const failed = all.filter(({ missing }) => missing?.reason === 'the tool failed');
+      const worked = all.some(
+        ({ figures, missing }) =>
+          figures ||
+          missing?.reason === 'above 80% of the maximum' ||
+          missing?.reason === 'wrong answers',
+      );
+      const isOfAll = !worked && new Set(failed.map(({ tool }) => tool.name)).size > 1;
+      const isPgWrong = all.some(
+        ({ tool, way, missing }) =>
+          tool.name === 'pg' && way.role === 'main' && missing?.reason === 'wrong answers',
+      );
+      return isOfAll || isPgWrong ? [place] : [];
+    }),
+  );
+  failedTests.set(run, found);
+  return found;
+}
+
 function seenIn(night: Night, measurement: Measurement | undefined): Seen {
+  if (measurement && failedTestsIn(night.run).has(placeOf(measurement))) {
+    const reason = measurement.figures ? 'the test failed' : measurement.missing?.reason;
+    return {
+      ...{ night, measurement, countsAs: 'skipped' },
+      reason: reason === 'the tool failed' || reason === undefined ? 'the test failed' : reason,
+    };
+  }
   if (measurement?.figures) return { night, measurement, countsAs: 'measured' };
   const reason = measurement?.missing?.reason ?? 'not measured';
   return {

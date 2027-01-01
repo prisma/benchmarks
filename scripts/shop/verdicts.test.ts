@@ -11,6 +11,7 @@ import {
   maximumOf,
   nightOf,
   releaseOf,
+  without,
 } from './site/made-nights.ts';
 import {
   type Figure,
@@ -173,6 +174,45 @@ test('a night that says nothing about the tool is skipped, and older ones take i
     const { result, nights: compared } = onCheckouts(nights, 8);
     assert.deepEqual([result, compared], ['clear difference', 7]);
   }
+});
+
+test('if every tool fails, such as when no server starts, the test failed, and the night is skipped', () => {
+  const failed = (names: readonly string[]) =>
+    nightOf(8, [
+      ({ figures, ...each }) =>
+        figures && names.includes(each.tool.name)
+          ? without({ figures, ...each }, 'the tool failed')
+          : undefined,
+    ]);
+  const before = nightsWith(checkoutOf, sevenOf(20), sevenOf(16));
+  const lastOf = (last: Night) => lastNightsOf([...before, last], dayOf(8), checkouts.of)[0];
+  assert.deepEqual(
+    [failed(['Prisma 8', 'Prisma 7', 'pg']), failed(['Prisma 8', 'Prisma 7'])]
+      .map(lastOf)
+      .map((each) => [each?.reason, each?.countsAs]),
+    [
+      ['the test failed', 'skipped'],
+      ['the tool failed', 'worst'],
+    ],
+  );
+  const nights = [...before, failed(['Prisma 8', 'Prisma 7', 'pg'])];
+  assert.deepEqual(
+    [onCheckouts(nights, 8).result, onCheckouts(nights, 8).nights],
+    ['clear difference', 7],
+  );
+});
+
+test('if pg answers wrongly, the test failed, also for the tools that have figures', () => {
+  const nights = [
+    ...nightsWith(checkoutOf, sevenOf(20), sevenOf(16)),
+    nightOf(8, [
+      ...[checkoutOf('Prisma 8', 90), checkoutOf('Prisma 7', 16)],
+      checkoutOf('pg', 'wrong answers'),
+    ]),
+  ];
+  const seen = lastNightsOf(nights, dayOf(8), checkouts.of);
+  assert.deepEqual([seen[0]?.reason, seen[0]?.countsAs], ['the test failed', 'skipped']);
+  assert.equal(spreadOf(seen, time)?.highestNight.toFixed(0), '20');
 });
 
 test('the compared medians come from the nights that both have', () => {

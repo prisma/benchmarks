@@ -398,8 +398,8 @@ export class Answers {
         )
       : undefined;
     const sentPerSecond = isAtShare && isWhole ? this.#spread(seen, sent, toWhole) : undefined;
-    const failed = seen.flatMap(({ measurement }) => {
-      const some = measurement?.figures?.failedRequests;
+    const failed = seen.flatMap(({ measurement, countsAs }) => {
+      const some = countsAs === 'measured' ? measurement?.figures?.failedRequests : undefined;
       return some ? [(100 * some.failed) / some.sent] : [];
     });
     const averageQueries = this.#averageQueries(seen);
