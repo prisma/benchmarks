@@ -12,10 +12,12 @@ import {
   type ShopServer,
   startShop,
   withMemoryLimit,
+  writePreparedClients,
   youngShopOf,
 } from './clients.ts';
 import { GROWN, ordersIn, POSTGRES_SETTINGS, prepareMeasuredDatabase, YOUNG } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
+import { postgresFromParent, rerunInNetworkOf, startMeasuredPostgres } from './postgres.ts';
 import {
   clientNameOf,
   FULL_WARM_UP_SECONDS,
@@ -107,17 +109,15 @@ await main(async () => {
       `The measurement needs four cores: one for the server, two for PostgreSQL, and one for what sends the requests. It may use only ${allowedCores.length}.`,
     );
   }
-  await requireOnlyRun();
+  const fromParent = postgresFromParent();
+  if (fromParent === undefined) await requireOnlyRun();
   await requireMemoryLimit();
-  if (values.offline) await requireNoInternet();
-  // This process sends the load generator its requests, so it stays away from the other cores.
-  const [pin, pinArgs] = onCores([loadCore], []);
-  await runProgram([pin, '--all-tasks', '--pid', ...pinArgs.slice(1), String(process.pid)], root);
-
+  if (values.offline || fromParent) await requireNoInternet();
   const generator = await prepareLoadGenerator();
-  const all = values.offline
-    ? readPreparedClients()
-    : await prepareClients(positionals.length > 0 ? positionals : ['latest']);
+  if (!values.offline && fromParent === undefined) {
+    writePreparedClients(await prepareClients(positionals.length > 0 ? positionals : ['latest']));
+  }
+  const all = readPreparedClients();
   // A short run measures the faster options only on Node. Their code is the same on Bun, and `shop:check`
   // compares the answers on both.
   const clients = values.short
@@ -125,11 +125,18 @@ await main(async () => {
     : all;
   const [reference] = clients;
   if (reference === undefined) throw new Error('There is nothing to measure.');
+  const postgres = fromParent ?? startMeasuredPostgres([databaseCore, secondDatabaseCore]);
+  if (postgres.isIsolated && fromParent === undefined)
+    process.exit(await rerunInNetworkOf(postgres));
+
+  // This process sends the load generator its requests, so it stays away from the other cores.
+  const [pin, pinArgs] = onCores([loadCore], []);
+  await runProgram([pin, '--all-tasks', '--pid', ...pinArgs.slice(1), String(process.pid)], root);
   console.error(
     `Filling two shops: a grown one with ${ordersIn(plan.sizes.grown)} orders, and a young one with ${ordersIn(plan.sizes.young)}`,
   );
-  const database = await prepareMeasuredDatabase(plan.sizes, [databaseCore, secondDatabaseCore]);
-  const { shops, network, container } = database;
+  const database = await prepareMeasuredDatabase(plan.sizes, postgres);
+  const { shops, network } = database;
   network.setRoundTrip(1);
 
   const start = new Date().toISOString();
@@ -147,7 +154,7 @@ await main(async () => {
       system: `Linux ${release()}`,
     },
     databaseSettings: POSTGRES_SETTINGS,
-    databaseContainer: container,
+    databaseContainer: postgres.databaseContainer,
     clientOrder: order.map(({ name }) => name),
     packages: Object.fromEntries(clients.map(({ tool }) => [toolNameOf(tool), tool.packages])),
   };

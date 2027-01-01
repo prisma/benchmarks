@@ -16,12 +16,16 @@ import { prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator, send } from './load.ts';
 import { measureRoundTrip } from './network.ts';
 import { pausesOf } from './pauses.ts';
+import { postgresFromParent, rerunInNetworkOf, startMeasuredPostgres } from './postgres.ts';
 import { type Load, type RequestKind, randomOf, trafficOf } from './traffic.ts';
 import { cpuReaderOf } from './usage.ts';
 
 const [serverCore = 0, databaseCore = 1, secondDatabaseCore = 2, loadCore = 3] = allowedCores;
-await requireOnlyRun();
+const fromParent = postgresFromParent();
+if (fromParent === undefined) await requireOnlyRun();
 const generator = await prepareLoadGenerator();
+const postgres = fromParent ?? startMeasuredPostgres([databaseCore, secondDatabaseCore]);
+if (postgres.isIsolated && fromParent === undefined) process.exit(await rerunInNetworkOf(postgres));
 // The connection to PostgreSQL would keep this process alive.
 after(() => setImmediate(() => process.exit()));
 
@@ -111,21 +115,21 @@ test('a server that does nothing: the load generator can send more than any tool
 });
 
 test('the round trip to the database', async () => {
-  const { shops, network } = await prepareMeasuredDatabase({ shop: CHECK_SIZE }, [
-    databaseCore,
-    secondDatabaseCore,
-  ]);
+  const { shops, network } = await prepareMeasuredDatabase({ shop: CHECK_SIZE }, postgres);
   await shops.shop(async ({ database }) => {
     network.setRoundTrip(0);
     const without = await measureRoundTrip(database);
     for (const ms of [1, 5]) {
       network.setRoundTrip(ms);
+      // It can be a little below, because the time without the delay is a measured one, too, and varies.
       isBetween(
         (await measureRoundTrip(database)) - without,
-        ms,
+        ms - 0.1,
         ms * 1.1 + 0.3,
         `added for ${ms} ms`,
       );
     }
+    const { median } = await measure({}, { perSecond: 200 }, 5);
+    isBetween(median, 0, 2, 'a request to a server, while PostgreSQL is 5 ms away');
   });
 });

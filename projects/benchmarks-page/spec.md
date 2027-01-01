@@ -246,7 +246,7 @@ Every result is published, with its date, versions, conditions, code and SQL. Th
 
 One command repeats the test of the shop on Node in about an hour. It needs Linux, four CPU cores, and Docker or Podman. Options add Bun and the other tests.
 
-Ours run every night on an ordinary virtual machine that shares its processor with other programs. Nothing between a tool and PostgreSQL may slow down one tool more than another. The trial nights don't meet this yet: they have a proxy there, which slowed `pg` down the most in one short run. Before we publish a comparison with `pg`, [the proxy has to go](architecture.md#where-the-tests-run). Each tool runs once a night, one after the other, in a new random order. Only memory is measured for all at the same time.
+Ours run every night on an ordinary virtual machine that shares its processor with other programs. Nothing between a tool and PostgreSQL may slow down one tool more than another. So [nothing stands between them](architecture.md#where-the-tests-run). Each tool runs once a night, one after the other, in a new random order. Only memory is measured for all at the same time.
 
 ## 7. What isn't measured
 

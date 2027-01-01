@@ -227,7 +227,7 @@ pnpm shop:show <file>        # the tables of an earlier run
 
 **One run can't rank the tools.** On our test machine, half of the maximum throughputs differed by up to 19% between two full runs, and one by 82%. Compare the medians of several runs.
 
-It needs Linux with systemd and `tc`, four processor cores, and Docker or Podman. If nobody stays logged in while it runs, as at night, systemd needs `loginctl enable-linger`. With Docker, it asks for administrator rights, to delay the network of PostgreSQL's container. With Podman without such rights, it needs none. It builds the program that sends the requests in a container, and so downloads the image of Go the first time.
+It needs Linux with systemd and `tc`, four processor cores, and Docker or Podman. If nobody stays logged in while it runs, as at night, systemd needs `loginctl enable-linger`. With Docker, it asks for administrator rights, to delay the network of PostgreSQL's container. With Podman without such rights, it needs none: all that is measured then runs inside the network of PostgreSQL's container, which has no way out, because Podman would lead connections from outside through a program that slows them down. It builds the program that sends the requests in a container, and so downloads the image of Go the first time.
 
 One server after the other, in random order, goes through these steps, in the grown shop unless the table says otherwise:
 
@@ -254,7 +254,7 @@ A faster option goes through all but the step "Traffic". The server opens the yo
 
 ### Its nights
 
-**A machine can measure the shop every night, and the branch `shop-nights` then shows the last night,** with links to the data of all. It is a trial that shows how much the results vary, and not a comparison to cite. `pg` is even held back there, by a proxy through which all tools reach PostgreSQL. Everything is in `scripts/shop/nights`:
+**A machine can measure the shop every night, and the branch `shop-nights` then shows the last night,** with links to the data of all. It is a trial that shows how much the results vary, and not a comparison to cite. Everything is in `scripts/shop/nights`:
 
 - **`set-up.sh`** sets up an Ubuntu machine that measures what is on the branch `performance-site` every night, with the last release of Prisma 8 and its newest unreleased build. A build that can't be installed gets no figures, and the others are measured all the same.
 - **Nothing that is installed or measured in a night runs as root,** because it runs the newest builds of many packages. All of it belongs to a user without sudo and without Docker: installing, the servers, and PostgreSQL in Podman. While it measures, this user has no internet.

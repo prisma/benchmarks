@@ -20,6 +20,18 @@ export function findEngine(alternative = ''): string {
   return program;
 }
 
+/** Whether Docker or Podman runs without administrator rights. */
+export function isEngineRootless(): boolean {
+  const engine = findEngine();
+  const says = (format: string) =>
+    spawnSync(engine, ['info', '--format', format], { encoding: 'utf8' }).stdout;
+  // The first is Podman's way to say it, and the second Docker's.
+  return (
+    says('{{.Host.Security.Rootless}}').trim() === 'true' ||
+    says('{{.SecurityOptions}}').includes('rootless')
+  );
+}
+
 /** Downloads the image of PostgreSQL, for a run that will have no internet. */
 export function pullPostgres(): void {
   const { status, stderr } = spawnSync(findEngine(), ['pull', '--quiet', IMAGE], {
@@ -30,6 +42,8 @@ export function pullPostgres(): void {
 
 interface PostgresOptions {
   readonly alternative?: string;
+  /** Whether PostgreSQL can be reached through a port of this machine. It can by default. */
+  readonly isPublished?: boolean;
   /** For `docker run`. */
   readonly runOptions?: string[];
   /** What the container runs instead of its usual command. */
@@ -37,12 +51,13 @@ interface PostgresOptions {
 }
 
 /**
- * Starts PostgreSQL in a container on a free local port, and returns its address. The container ends
- * with this command. If the command was killed, the next one removes the container: only one runs at
+ * Starts PostgreSQL in a container. If `isPublished`, it gets a free local port, and its address is returned,
+ * and otherwise an empty string. The container ends with this command. If the command was killed, the next one removes the container: only one runs at
  * a time, so one that exists has been left behind.
  */
 export function startPostgres({
   alternative = '',
+  isPublished = true,
   runOptions = [],
   command = [],
 }: PostgresOptions = {}): string {
@@ -55,7 +70,8 @@ export function startPostgres({
   const started = spawnSync(
     program,
     [
-      ...['run', '--detach', '--rm', '--name', NAME, '--publish', '127.0.0.1::5432'],
+      ...['run', '--detach', '--rm', '--name', NAME],
+      ...(isPublished ? ['--publish', '127.0.0.1::5432'] : []),
       ...['--env', 'POSTGRES_HOST_AUTH_METHOD=trust', ...runOptions, IMAGE],
       ...command,
     ],
@@ -64,6 +80,7 @@ export function startPostgres({
   if (started.status !== 0) {
     throw new Error(`${program} could not start PostgreSQL: ${started.stderr}`);
   }
+  if (!isPublished) return '';
   const { stdout } = spawnSync(program, ['port', NAME, '5432/tcp'], { encoding: 'utf8' });
   const [address = ''] = stdout.trim().split('\n');
   return `postgresql://postgres@${address}/postgres`;

@@ -2,10 +2,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type pg from 'pg';
 import { root } from '../builds.ts';
-import { containerOfPostgres, inspectPostgres, startPostgres } from '../container.ts';
+import { startPostgres } from '../container.ts';
 import { connect, connectWhenReady } from '../database.ts';
-import { type Network, networkOf } from './network.ts';
-import type { Run } from './results.ts';
+import { type Network, prepareNetwork } from './network.ts';
+import type { MeasuredPostgres } from './postgres.ts';
 
 const sql = (file: string) => readFileSync(join(root, 'shop', file), 'utf8');
 
@@ -81,31 +81,22 @@ export interface MeasuredDatabase<Name extends string = Size['name']> {
   readonly pid: number;
   /** Such as `PostgreSQL 18.7`. */
   readonly version: string;
-  readonly container: Run['databaseContainer'];
 }
 
-/** Like `prepareDatabase`, but for measuring: with the files in memory, on the given cores, and on a network that can be delayed. */
+/** Like `prepareDatabase`, but for measuring: in a container that `startMeasuredPostgres` started, and on a network that can be delayed. */
 export async function prepareMeasuredDatabase<Name extends string>(
   sizes: Record<Name, Size>,
-  cores: number[],
+  postgres: MeasuredPostgres,
 ): Promise<MeasuredDatabase<Name>> {
-  const settings = Object.entries(POSTGRES_SETTINGS).flatMap((each) => ['-c', each.join('=')]);
-  const url = new URL(
-    startPostgres({
-      runOptions: ['--tmpfs', '/var/lib/postgresql:rw,size=4g', '--entrypoint', 'taskset'],
-      command: ['--cpu-list', cores.join(), 'docker-entrypoint.sh', 'postgres', ...settings],
-    }),
-  );
-  const pid = Number(inspectPostgres('{{.State.Pid}}'));
-  const network = networkOf(pid);
-  if (network.address !== undefined) url.host = network.address;
-  const { rows } = await (await connectWhenReady(url.href)).query('show server_version');
+  const { url, pid } = postgres;
+  const network = prepareNetwork(postgres);
+  const { rows } = await (await connectWhenReady(url)).query('show server_version');
   const version = `PostgreSQL ${rows[0].server_version.split(' ')[0]}`;
   const shops: Record<string, WithFreshDatabase> = {};
   for (const [name, size] of Object.entries<Size>(sizes)) {
-    shops[name] = await fill(url.href, size, name);
+    shops[name] = await fill(url, size, name);
   }
-  return { shops, network, pid, version, container: containerOfPostgres() };
+  return { shops, network, pid, version };
 }
 
 /** `name` tells the shops in one PostgreSQL apart. */
