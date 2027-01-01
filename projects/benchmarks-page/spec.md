@@ -161,7 +161,8 @@ It was as fast as counting the links through a model ([the try](architecture.md#
 | Prisma 8 | 1.2 to 1.3 ms | 0.5 to 0.6 ms |
 | `pg`, which counts the links in our shop | | 0.4 ms |
 
-- **What the figures are:** medians of two tries in the grown shop, with one request at a time, on a shared machine. They are times in the database only. What a whole request gains under load isn't measured yet.
+- **What the figures are:** medians of two tries in the grown shop, with one request at a time, on a shared machine. They are times in the database only.
+- **Whether the user notices it isn't known yet.** What is certain is the work that the database is spared: for page 3, it looks at 670 rows instead of 7,670 with Prisma 7, and at 1,359 instead of 8,380 with Prisma 8. But this is a small part of the response time. A short run showed no clear gain there, and had too few answers to settle it. A full run has to show it.
 - **How to recognise it:** the query log shows a `COUNT` of the products with an `EXISTS` for the category. `EXPLAIN` shows a scan of all products for it. That can be an `Index Only Scan` on `Product`, as in our shop, with as many rows as there are products, and not only a `Seq Scan`.
 - **Cause:** Prisma 7 and 8 are inefficient. Their schema says that a product is linked to a category only once and that it exists, so the number of links is the total. PostgreSQL doesn't conclude that by itself: the same `EXISTS`, written by hand for `pg`, is as slow. No index is missing.
 - **With another condition on the product,** such as a price, keep one filter for the list and its total. Adding the condition to the count of the links makes the total right again, but was no faster in our try, because the products have to be read anyway.
@@ -219,8 +220,8 @@ await tx.execute(
 
 "Fewer calls" in the table means both steps, in both versions ([in full](architecture.md#a-transaction-with-several-statements)).
 
-- **What the figures are:** medians of 90 checkouts, one at a time, in tries in the grown shop on a shared machine. They are the call alone, without the web server. What a whole request gains isn't measured yet.
-- **How many a second:** with 10 checkouts at once, mostly of different products and without the web server, fewer calls raised the number by 30 and 40% in two tries with Prisma 8. With Prisma 7, they raised it by 1, 15 and 20% in three, so there they shorten the wait more than they raise the throughput. The maximum of a server isn't measured yet.
+- **What the figures are:** medians of 90 checkouts, one at a time, in tries in the grown shop on a shared machine. They are the call alone, without the web server. What a whole request gains isn't measured in a full run yet.
+- **How many a second:** with 10 checkouts at once, mostly of different products and without the web server, fewer calls raised the number by 30 and 40% in two tries with Prisma 8. With Prisma 7, they raised it by 1, 15 and 20% in three, so there they shorten the wait more than they raise the throughput. In a test of whole servers on Node, in the young shop and with 32 requests always under way, fewer calls raised the number from about 310 to 440 with Prisma 8, and from about 430 to 480 with Prisma 7. A full run has to confirm this.
 - **About 60% of the difference comes from doing it in steps, which costs `pg` the same.** The rest are statements that Prisma adds, and its work in the app. The database itself needed under 0.5 ms with every tool.
 - **How to recognise it in your own app:** let PostgreSQL log every statement (`log_statement = 'all'`), send one request, and count them. Multiply that by the time that a `SELECT 1` takes from your app. If this is most of the response time, fewer statements help. `EXPLAIN` shows nothing, because each statement is fast, and no index helps.
 - **Cause of the loop:** both versions lack a feature. They have no call that takes another amount for each record, so the developer has to write a query in SQL.
