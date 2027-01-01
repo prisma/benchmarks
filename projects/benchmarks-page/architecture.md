@@ -180,10 +180,22 @@ We tried all ways with Prisma 7.10.1 and 8.0.1, in a database with the shop's ta
 | Prisma 8, one call | 5, 2 | 6, 3 | 5, 2 | 5, 2 | 5, 2 |
 | Prisma 8, loop | 72, 13 | 74, 13 | 75, 15 | 72, 15 | 72, 13 |
 
-- **With only the index on the customer,** Prisma 7 is nearly the same in both ways. The one call of `relationJoins` then takes 9 ms with 50 orders each, 24 with 200 and 107 with 1,000, nearly all of it in the database, and that of Prisma 8 takes 6, 9 and 19. The orders in raw SQL take 6 ms with 50, 8 with 200 and 13 to 18 with 1,000.
-- **At a round trip of 5 ms,** the loop takes 274 to 292 ms with every tool. Prisma 7's one call takes 22 ms with 50 orders each, 33 with 200 and 112 to 140 with 1,000. So it stays ahead in the response time, and its CPU time is about the same as at 1 ms. The orders in raw SQL take 17 to 19 ms, with the index on customer and order id.
-- **Where the two meet in Prisma 7:** at about 600 orders for each customer in the response time at 1 ms, and at about 130 in the CPU time. Both are read off between the measured lengths.
+- **At a round trip of 5 ms,** the loop takes 274 to 289 ms with every tool. Prisma 7's one call takes 22 ms with 50 orders each, 33 with 200 and 129 to 140 with 1,000. So it stays ahead in the response time, and its CPU time is about the same as at 1 ms. The orders in raw SQL take 17 to 19 ms.
+- **Where the two meet in Prisma 7:** at about 600 orders for each customer in the response time at 1 ms, and between 130 and 250 in the CPU time, depending on the run. The loop needed 8 to 9 ms of it in this try, 12 in a short run, and 16 in the trial below. All are read off between the measured lengths.
 - **`relationJoins` changes nothing in the loop,** because its calls load no related records.
+- **A short run of the shop agrees,** with five answers each and 1,000 orders for each customer: in Prisma 7, the one call took 113 ms, the loop 70, and the orders in raw SQL 7.
+
+**With only the index on the customer, every way is slower with long histories,** except for Prisma 7's one call. These figures are from a trial in the shop of the nights, with 20 answers each, on a shared machine. With this index, the nights measure only the one call:
+
+| 1,000 orders each, only the index on the customer, round trip of 1 ms | One call | Loop | Orders in raw SQL |
+|---|---:|---:|---:|
+| `pg` | 36, 2 | 121, 9 | |
+| Prisma 7 | 112, 95 | 128, 16 | 39, 7 |
+| Prisma 8 | 44, 8 | 133, 20 | |
+
+- **The one call of `pg` and Prisma 8, and the raw SQL,** read all 50,000 orders in the database to find 150. A customer's orders arrive over time, so each lies on another page of the table. In a try on PostgreSQL alone, these 50,000 pages took 25 to 33 ms. `relationJoins` needed 122 to 135 ms in the database, in three short runs.
+- **Our first figures with this index were too low, so they aren't shown here.** In that try, we had given the customers their orders by an update, and PostgreSQL writes changed rows next to each other. So it read about half as many pages, in 8 to 10 ms. With the better index, this hardly matters, because only 3 orders of each customer are read.
+- **The loop is slower for customers who haven't ordered for a month.** For a single customer with many orders, PostgreSQL doesn't use the index. It goes through all orders from the latest on, until it has found three. The shop's customers with long histories have no orders in the last 30 days, so it passes over about 15,900 orders of others for each. All 50 queries took 55 ms in the database. With 1,000 orders each up to the last day, they took 5. So for such customers, the loop should stay about as fast as with the better index, but we haven't tried that with the web server.
 
 ## Many records in one answer
 
@@ -197,6 +209,8 @@ The same try also read all orders of 50 customers, without a limit, with the ind
 | Prisma 8 | 31, 23 | 475, 370 |
 
 **Prisma 8 took almost twice as long as Prisma 7 in both, mostly because of its CPU time.** So an app that reads many records at once gets slower when it moves from Prisma 7. An earlier short run of the shop with five answers for each figure gave the same order for `pg`, Prisma 7 and Prisma 8, on Node and on Bun. A full run has to confirm how far apart they are.
+
+**Adding up the sales in the app shows the same.** It reads 14,400 orders for 30 rows. In short runs on a shared machine, that took Prisma 8 99 to 113 ms of CPU time, Prisma 7 27 to 37, and `pg` 19 to 20. Adding up in the database took every tool at most 2. So the app is the cause, but it costs much more with Prisma 8.
 
 ## The total of the category page
 
@@ -522,14 +536,14 @@ One process per client and runtime makes the calls through the same functions as
 
 ## Cases and new servers
 
-- **Cases** are those in section 2 of the spec. Each belongs to a task, and runs both ways, on small and on large data, in the grown shop if the table says nothing else, in a random order, those that only read before those that write, because the new rows would lengthen the lists. We take the median of 50 answers. The time is divided into as many equal parts, and each request comes at a random moment in the first half of its part. So two requests hardly ever meet. Each client runs its cases at the end of the app's test, on the same server, because that is warm. But they run on fresh copies of both shops: in the copies of the steps before, a fast tool has placed more orders than a slow one, and so would read longer lists. The code of most cases isn't warm yet, as they aren't in the mix. So each way first runs for 5 seconds with as many requests as possible, which don't count: 32 at a time, or 4 where the case runs at fewer than 10 requests per second. With 32, those would wait for over 10 seconds and count as failed. The long-running transaction comes last.
-- **The rate** is 10 requests per second, and lower for all tools and both ways if one of them can't carry that: 1 for the customers with 1,000 orders each, and for the customers without an index on the customer. In both, Prisma 8 needs about half a second for the slowest answer, and without the index so does `relationJoins`. So that the index can be compared at the same rate, the 50 customers with the usual index are measured at 1 per second, too.
+- **Cases** are those in section 2 of the spec. Each belongs to a task, and runs both ways, on small and on large data, in the grown shop if the table says nothing else, in a random order, those that only read before those that write, because the new rows would lengthen the lists. We take the median of 50 answers. The time is divided into as many equal parts, and each request comes at a random moment in the first half of its part. So two requests hardly ever meet. Only where many queries follow one another at a round trip of 5 ms, so that an answer takes 0.3 to 0.6 seconds, are about three under way at once. Each client runs its cases at the end of the app's test, on the same server, because that is warm. But they run on fresh copies of both shops: in the copies of the steps before, a fast tool has placed more orders than a slow one, and so would read longer lists. The code of most cases isn't warm yet, as they aren't in the mix. So each way first runs for 5 seconds with as many requests as possible, which don't count: 32 at a time, or 4 where the case runs at fewer than 5 requests per second. With 32, those would wait for over 10 seconds and count as failed. A case that writes is warmed up with the same number of requests for every tool, for at most 60 seconds: 500 for the small ones, 100 for those with 100 products, and 150 for the payments. Otherwise, a fast tool would store far more rows, and measure its later cases in larger tables. The long-running transaction comes last.
+- **The rate** is 10 requests per second, and lower for all tools and both ways if one of them can't carry that: 1 for the customers with 1,000 orders each, and for the customers without an index on the customer. In both, Prisma 8 needs about half a second for the slowest answer, and without the index so does `relationJoins`. It is 5 for adding or loading 100 products, and for the sales of 30 days: 100 creates in a loop take longer than the tenth of a second between two requests, and Prisma 8 needs about that much CPU time to add up 30 days. Otherwise, requests would queue, and the result would show the queue. In a trial of every case on Node and on Bun, with 15 answers each, the app's core was at most 53% busy at these rates. A full run has to confirm them. So that the index can be compared at the same rate, the 50 customers with the usual index are measured at 1 per second, too.
 - **Five tasks exist only here:** checking out with a payment, adding 100 new products, loading a supplier's price list, importing a customer, and sales by day. For the last four, what a tool's users would write first gets 250 answers instead of 50, so that they have a p95 like every other task. They have no figures under load, because nobody does them many times a second.
 
 | Task | Case | Small and large | Note |
 |---|---|---|---|
 | Customers with their latest orders | N+1 loop | 10 and 50 customers | |
-| | N+1 loop with long histories, and in Prisma 7 also the orders in raw SQL | 50 customers with 1,000 orders each | with every tool, the index on the customer, and only at a round trip of 1 ms. Both stand beside the one call in the same condition, which is a case below. The [figures that we have today](#the-loop-and-the-one-call-with-long-histories) are from a try |
+| | N+1 loop with long histories, and in Prisma 7 also the orders in raw SQL | 50 customers with 1,000 orders each | with every tool, the index on customer and order id, and only at a round trip of 1 ms. Both stand beside the one call in the same condition, which is a case below. The [figures that we have today](#the-loop-and-the-one-call-with-long-histories) are from tries and short runs |
 | | no limit | 50 customers with 50 orders each on average, and with 1,000 | this is also the usual cure for the loop. So one sees from how many records on the cure gets slow itself |
 | | latest 3 orders in one call, with the index on the customer, and with that on customer and order id | 50 customers with 50 orders each on average, and with 1,000 | with 50 and the first index, it is the task itself. It is measured again here, so that all figures of a pattern come from the same step, with the same requests. The runner creates the second index before the case and drops it afterwards |
 | | latest 3 orders in one call, without an index on the customer | 50 customers with 50 orders each on average | as after moving from Prisma 7. `pg` reads the customers and then the orders of all of them here, in two statements, because that is much faster. The runner drops the index and creates it again |
@@ -543,11 +557,11 @@ One process per client and runtime makes the calls through the same functions as
 | Import a customer | nested create | 2 and 20 orders | |
 | Sales by day | adding up in the app | the last 7 and 30 days, 3,360 and 14,400 orders | days are those of UTC. In a try on PostgreSQL alone, the statement took 32 ms for 43,200 orders, so the database will do most of the work with every tool |
 
-- **The long-running transaction:** the checkout calls a payment service that answers after 300 ms. The service is a timer in the app. In the slow way, one transaction creates the order, reduces the stock and waits for the service. In the better way, a short transaction creates the order as unpaid and reduces the stock. Then the app calls the service, and a second short transaction marks the order as paid, or cancels it and gives the stock back. So nobody pays for something that is sold out, and no connection is held meanwhile. Calling the service before any transaction would be simpler, but a customer could pay and get nothing. At 50 checkouts per second, the slow way would need 15 connections, and there are 10. Meanwhile, 10 product pages per second are sent, and their response time is the result, with the number of requests that fail. Here, a failed request is a result, and doesn't make the test invalid. Each of the four runs takes 30 seconds.
+- **The long-running transaction:** the checkout calls a payment service that answers after 300 ms. The service is a timer in the app. In the slow way, one transaction creates the order, reduces the stock and waits for the service. In the better way, a short transaction creates the order as unpaid and reduces the stock. Then the app calls the service, and a second short transaction marks the order as paid, or cancels it and gives back the stock and the cart. So nobody pays for something that is sold out, and no connection is held meanwhile. Calling the service before any transaction would be simpler, but a customer could pay and get nothing. At 50 checkouts per second, the slow way would need 15 connections, and there are 10. They carry at most 33 per second, so the queue grows while the load lasts, until requests fail because they have waited too long. So each figure of this case names the 30 seconds and the share of failed checkouts. Meanwhile, 10 product pages per second are sent, and their response time is the result, with the number of requests that fail. Here, a failed request is a result, and doesn't make the test invalid. Each of the four runs takes 30 seconds.
 - **The cases with many queries** (loops, lookups by id, upserts, nested create) also run with 5 ms distance, both ways, on the large data only.
 - **We record** the response times, the CPU time of the process, and the time in the database that PostgreSQL reports, because each way runs alone. The time of a case isn't divided any further.
 - **New servers:** 20 starts of each client, with the app bundled into one file, from starting Node to the first answer that needed the database. How long a server takes to reach its normal speed follows from the warm-up in the app's test. Lambda and Vercel add a start-up time of their own, which we don't measure.
-- **Time:** about 1 h 15 min on one runtime (calculated). Of this, the eight patterns of the everyday tasks take 42 minutes: 9.5 for each of the four servers with plain calls, and 4.1 for `relationJoins`. The loop with long histories and the raw SQL take 5 more, and the ids first with Prisma 8 about 1. That includes about a second between two cases, but not the fresh copies. So 27 minutes are left for the patterns of the five other tasks and for the new servers, which may not be enough. The night has room for more: it is stopped only after 12 hours.
+- **Time:** the patterns take about 90 minutes on one runtime (calculated): 19 to 21 for each of the four servers with plain calls, 4 for `relationJoins`, and about 5 for what happens between the cases. The time for the new servers isn't calculated yet ([the whole night](#where-the-tests-run)).
 
 ## Queries, and where the time goes
 
@@ -651,7 +665,7 @@ The program that publishes runs every morning on another machine, because the on
 | It needs | For what |
 |---|---|
 | 4 virtual CPU cores | one for the app, two for PostgreSQL, one for the load generator, the runner and the system |
-| 12 GB of memory (calculated) | the web server up to 2 GB; PostgreSQL's files 3 to 4 GB, as the originals of both shops and one copy of each exist at a time; its buffers 1 GB; all else about 2 GB. That is about 9 GB. The test of memory runs eight servers at once, but on one database, and needs about as much |
+| 12 GB of memory (calculated) | the web server up to 2 GB; PostgreSQL's files up to 4 GB, which is their limit, as the originals of both shops and one copy of each exist at a time (`pg` took at most 3.3 GB in a trial of the cases that write, 2.1 of them for PostgreSQL's log); its buffers 1 GB; all else about 2 GB. That is about 9 GB. The test of memory runs eight servers at once, but on one database, and needs about as much |
 | 50 GB of disk | builds of Prisma, containers, results |
 | Root | setting the machine up, and a small service that cuts off the internet for the tests. Nothing that is installed or measured runs as root |
 | Outgoing internet | installing the builds. It is cut off before the measuring begins |
@@ -676,10 +690,13 @@ The program that publishes runs every morning on another machine, because the on
 |---|---:|
 | The app: four clients, and three faster ways | 4 h 51 min |
 | Single calls | 35 min |
-| Cases and new servers | 2 h 30 min |
+| Cases | 3 h 2 min |
+| New servers | not calculated yet |
 | Memory, all at once, and the exports | 1 h 30 min |
 | Installing, seeding, checking, counting queries | 25 min |
-| **All** | **about 9 h 50 min** |
+| **All, without the new servers** | **about 10 h 30 min** |
+
+**About 1 h 30 min are left until the limit of 12 hours,** at which the night is stopped. The new servers have to fit into that. Without single calls, memory and the exports, a night takes about 8 h 25 min, with about 20 minutes between all steps. That is a little more than the rows add up to, and the total includes it. No full run has had all cases yet, and on Bun, the last five tasks have run only in a trial, so the time isn't confirmed.
 
 The app's row includes the pauses between its steps, about half a second each. Starting its servers, counting their queries and checking their answers takes about 4 minutes, and belongs to the row with 25. In this, a server that has better ways of single tasks is asked everything twice, once in these ways, which takes about 6.5 s more for each server.
 
