@@ -101,7 +101,7 @@ The spec compares Prisma's SQL with SQL that a developer would write to return e
 
 | Pattern | Would hand-written SQL do clearly less work for the same calls? | Has Prisma a better call, or is an index missing? | Cause |
 |---|---|---|---|
-| N+1 loop that reads | no, the calls come one after the other | yes, one call that includes the orders. With [long histories in Prisma 7](#the-loop-and-the-one-call-with-long-histories), only with `relationJoins` | the app. With long histories, Prisma 7's one call is no cure for a busy server, which is Prisma's fault (see "Latest 3 orders of many customers") |
+| N+1 loop that reads | no, the calls come one after the other | yes, one call that includes the orders. With [long histories in Prisma 7](#the-loop-and-the-one-call-with-long-histories), only with `relationJoins` | the app. With long histories, Prisma 7's one call is no cure, because it needs more CPU time than the loop. That is Prisma's fault (see "Latest 3 orders of many customers") |
 | N+1 loop that writes | no, the same | yes, a bulk create | the app |
 | List, or all related records, without a limit | no, all rows were asked for | yes, a limit | the app |
 | Filter without an index | no | an index is missing | the database schema |
