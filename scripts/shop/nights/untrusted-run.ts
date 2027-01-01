@@ -3,7 +3,7 @@ import { FULL_WARM_UP_SECONDS, type Run, readRun } from '../results.ts';
 /** Fields with what the tools wrote, which can be anything. Show them only with `quoted`. */
 const FREE_TEXT = ['details', 'firstFailure'];
 /** Not checked, because no page and no issue shows them. */
-const NOT_SHOWN = ['packages', 'sqlTexts'];
+const NOT_SHOWN = ['packages', 'sqlTexts', 'request'];
 
 /** Letters, digits and what versions, names and times need: nothing that makes a link, a mention or a table. */
 const PLAIN = /^(?!.*(\/\/|www\.|\bgh-\d))(?:[\w .,:;()+/-]|@(?= )){0,150}$/i;

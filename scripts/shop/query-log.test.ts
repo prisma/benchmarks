@@ -51,7 +51,7 @@ const message = (type: string, body = '') => {
   return Buffer.concat([Buffer.from(type), length, Buffer.from(body)]);
 };
 
-/** A server that answers each statement with the given messages, or waits for so many ms, and an app that reaches it through a log. */
+/** A PostgreSQL that is none, and an app that reaches it through a query log. `answers` has the messages for each statement. A number among them is a pause in ms. */
 async function withAnswers(t: TestContext, answers: Record<string, (Buffer | number)[]>) {
   const postgres = net.createServer((socket) => {
     let isStarted = false;
@@ -101,7 +101,7 @@ test('a statement that is never answered ends the counting of its request, and n
   assert.deepEqual(await shown('all'), [['all', 2, 10, undefined]]);
   assert.deepEqual(await shown('portion'), [['portion', 1, 5, undefined]]);
   assert.deepEqual(await shown('broken plan'), [['broken plan', 0, 0, undefined]]);
-  await assert.rejects(record('never'), /didn't come within 0\.1 seconds.*: never$/);
+  await assert.rejects(record('never'), /within 0\.1 seconds.*: never$/);
 });
 
 test('the app gets the parts of an answer in their order, also if its request failed between them', async (t) => {

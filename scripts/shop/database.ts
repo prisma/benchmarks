@@ -75,7 +75,7 @@ export const POSTGRES_SETTINGS = {
   'pg_stat_statements.track_planning': 'on',
 };
 
-/** The command that starts PostgreSQL with them. */
+/** The command that starts PostgreSQL with `POSTGRES_SETTINGS`. */
 export const postgresWithSettings = [
   'postgres',
   ...Object.entries(POSTGRES_SETTINGS).flatMap((each) => ['-c', each.join('=')]),

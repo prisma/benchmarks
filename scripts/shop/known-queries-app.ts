@@ -16,7 +16,7 @@ await serve((databaseUrl) => {
       const [found] = await Promise.all([calls.productsInCategory(id, page), query()]);
       return found;
     },
-    /** Two side by side, and then one that waits for both. */
+    /** One beside the usual ones, and then two more, one after the other. */
     async myOrders(customerId) {
       const [found] = await Promise.all([calls.myOrders(customerId), query()]);
       await query();

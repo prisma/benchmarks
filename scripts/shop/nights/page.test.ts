@@ -64,7 +64,7 @@ test('counting the queries and measuring can fail apart from each other', () => 
     'Prisma 8 latest on Node 1 has no figures: `It ended`',
   ]);
   assert.deepEqual(nightWith({ ...rest, missing: why }, ...measured(first)), [
-    'The queries of Prisma 8 latest on Node 1 could not be counted: `It ended`',
+    'The queries of Prisma 8 latest on Node 1 could not all be counted: `It ended`',
   ]);
 });
 
@@ -131,9 +131,12 @@ test('a file with a link, a mention or a table where a version should stand is r
   };
   try {
     const intel = { ...good.machine, processor: 'Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz' };
-    // SQL has signs that no page may show, and none does.
+    // SQL and addresses may have characters that are refused in other texts, because no page shows them.
     const sqlTexts = { a1: 'select "id" from "Order" | @somebody' };
-    const fine = { ...good, machine: intel, sqlTexts };
+    const statements = [{ id: 'a1', rowsReturned: 1, bytesReturned: 9 }];
+    const queries = { request: 'GET /categories/8?page=3', statements, longestChain: 1 };
+    const measurements = good.measurements.map((each) => ({ ...each, figures: { queries } }));
+    const fine = { ...good, machine: intel, sqlTexts, measurements };
     assert.equal(read(fine).measurements.length, good.measurements.length);
     for (const text of [
       '1 @somebody',

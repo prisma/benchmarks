@@ -208,7 +208,7 @@ export function partsOf(
         (each.conditions.taskSize?.share ?? 100)) /
       100,
   );
-  // As measured before and after the step, because a statement really waits that long.
+  // The round trip as it was measured before and after the step, because it is longer than the delay that we add.
   const distance = (sum(chains) * sum(roundTrips)) / roundTrips.length;
   if (chains.length === 0 || Number.isNaN(distance)) return undefined;
   const all = meanOf(responseTimes);
@@ -244,7 +244,7 @@ function queryTablesOf({ measurements }: Run): string[] {
     ]
       .filter(Boolean)
       .join(', ');
-  // In a run, they have a random order.
+  // The requests are measured in a random order, so this puts them into that of the counting.
   const placeOf = ({ task, conditions }: Measurement) =>
     counted.findIndex(
       (one) => one.task.name === task.name && one.conditions.shop.name === conditions.shop.name,
@@ -292,7 +292,7 @@ function queryTablesOf({ measurements }: Run): string[] {
   const withParts = alone.filter((each) => !isLeftOut(each));
   return [
     tableOf(
-      `Queries of each request${isSameInBoth ? ', in both shops' : ''}, and how many of them stand in the longest chain in which each waits for the one before. \`BEGIN\`, \`COMMIT\` and the one that looks up the session count, too`,
+      `Queries of each request${isSameInBoth ? ', in both shops' : ''}: their number, and how many of them stand in the longest chain in which each waits for the one before. \`BEGIN\`, \`COMMIT\` and the one that looks up the session count, too`,
       isSameInBoth ? grown : counted,
       labelOf,
       numbersOf,
@@ -325,7 +325,7 @@ function shopsNoteOf({ measurements }: Run): string {
       shop && `${shop.customers} customers with ${shop.ordersPerCustomer} orders each on average`
     );
   };
-  return `The young shop has ${about('young')}. All other rows are from the grown shop, with ${about('grown')}.`;
+  return `The young shop has ${about('young')}. The grown shop has ${about('grown')}. Rows are from the grown shop, unless they or their title say otherwise.`;
 }
 
 function timedTablesOf(run: Run): string[] {

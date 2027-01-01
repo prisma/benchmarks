@@ -351,7 +351,7 @@ test('the tables show the queries, and divide the mean response time into its pa
   assert.match(tables, /^Queries of each request, in both shops/m);
   assert.match(tables, /^\| checkout, 1 item \| 6, 5 \|$/m);
   assert.match(tables, /^\| checkout, 2 items, young shop \| 80 → 16, 800 bytes \|$/m);
-  // Three of four have a chain of 5, and one of 7, so the distance is 5.5 round trips of 1.2 ms.
+  // 75% of the checkouts have a chain of 5 and 25% one of 7, so the distance is 5.5 round trips of 1.2 ms.
   assert.match(tables, /^\| checkout \| (7\.9|8\.0)\d = 6\.60 \+ 0\.25 \+ 0\.50 \+ 0\.[56]\d \|$/m);
 
   const withOneMore = counted.map((each) =>

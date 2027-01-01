@@ -31,7 +31,7 @@ export function nightProblemsOf(run: Run): string[] {
     );
   }
   for (const [client, all] of byClient) {
-    // What could be counted doesn't show that anything could be measured, and the other way round.
+    // Counting queries and timing requests can fail apart from each other.
     const isCounting = ({ step }: (typeof all)[number]) => step === 'counting queries';
     const timed = all.filter((each) => !isCounting(each));
     const uncounted = all.find((each) => isCounting(each) && each.missing);
@@ -48,7 +48,7 @@ export function nightProblemsOf(run: Run): string[] {
       for (const reason of reasons) problems.push(`${client}: ${WHAT_HAPPENED[reason]}`);
       if (uncounted && reasons.size === 0) {
         problems.push(
-          `The queries of ${client} could not be counted: ${quoted(uncounted.missing?.details)}`,
+          `The queries of ${client} could not all be counted: ${quoted(uncounted.missing?.details)}`,
         );
       }
     }

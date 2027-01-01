@@ -39,7 +39,7 @@ export interface QueryLog {
 /** How long a statement may take to be answered after the app itself has answered. */
 const ANSWER_TIMEOUT_MS = 10_000;
 
-const startsWithType = (buffer: Buffer) => String.fromCharCode(buffer[0] ?? 0);
+const typeOf = (buffer: Buffer) => String.fromCharCode(buffer[0] ?? 0);
 
 /** Cuts a stream into the messages of the protocol. Each has a type, its length, and a body. */
 function messagesOf(
@@ -58,7 +58,7 @@ function messagesOf(
       if (rest.length < length) return;
       const whole = rest.subarray(0, length);
       rest = rest.subarray(length);
-      onMessage(isStart ? '' : startsWithType(whole), whole.subarray(header + 4), whole);
+      onMessage(isStart ? '' : typeOf(whole), whole.subarray(header + 4), whole);
       isStart = false;
     }
   };
@@ -185,14 +185,14 @@ export async function startQueryLog(
           if (open === undefined) return statements;
           if (performance.now() > deadline) {
             throw new Error(
-              `PostgreSQL's answer to this statement didn't come within ${timeoutMs / 1000} seconds, or our query log doesn't know its kind: ${open.sql}`,
+              `Our query log saw no end of the answer to this statement within ${timeoutMs / 1000} seconds. Either PostgreSQL didn't answer, or in a way that the log doesn't know: ${open.sql}`,
             );
           }
           await sleep(1);
         }
       } finally {
         holdMs = 0;
-        // What is still sent belongs to nobody.
+        // What is sent from now on goes into a list that nobody reads.
         noted = [];
       }
     },

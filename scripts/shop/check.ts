@@ -83,7 +83,7 @@ await main(async () => {
   }
   console.log(
     clientTable(
-      '\nStatements for each request, with BEGIN, COMMIT and the one that looks up the session, and how many of them stand in the longest chain in which each waits for the one before',
+      '\nQueries of each request: their number, and how many of them stand in the longest chain in which each waits for the one before. BEGIN, COMMIT and the one that looks up the session count, too',
       columns,
     ),
   );

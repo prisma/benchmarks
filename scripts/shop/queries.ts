@@ -27,8 +27,9 @@ import {
  */
 const HOLD_MS = 10;
 /**
- * A new connection also asks other things. And from the sixth time on that it runs a prepared statement, PostgreSQL
- * may choose another plan, which then stays. A request may use two connections in turn, so this is twice as often.
+ * How often each request is made before it is counted. A new connection first sends statements of its own. And at
+ * the sixth run of a prepared statement, PostgreSQL may change to another plan, which then stays. That takes 6
+ * requests on each connection, and a request may use two in turn.
  */
 const TIMES_BEFORE = 12;
 
@@ -41,12 +42,13 @@ interface Case {
   next(turn: number): PlannedRequest;
 }
 
-/** Each request, and where the number of queries depends on what is in the cart, each kind of cart. */
+/** One case for each request, or one for each kind of cart if the number of queries depends on that. */
 function casesOf(size: Size, pathsAlone: ShopServer['pathsAlone']): Case[] {
   const post = (path: string, customer: number, status: number): PlannedRequest => {
     return { method: 'POST', path, token: tokenOf(customer), status };
   };
-  // Carts 31, 36 and so on have one item, 32, 37 and so on two. The check of the answers uses those before.
+  // The number of items repeats every five carts: 31 has one, 32 two, 35 five, and 36 one again. The check of
+  // the answers uses the carts up to 30.
   const withItems = (items: number, turn: number) => 30 + items + 5 * turn;
   const add = (line: number, from: number) => (turn: number) => {
     const customer = from + withItems(1, turn);
@@ -78,7 +80,7 @@ function casesOf(size: Size, pathsAlone: ShopServer['pathsAlone']): Case[] {
     const path = pathsAlone?.[request.name] ?? planned.path;
     if (several[request.name] && pathsAlone?.[request.name]) {
       throw new Error(
-        `"${request.name}" is counted for several kinds of carts or for a certain customer, and only in the main way. Write in casesOf how ${path} is counted.`,
+        `This tool has a path of its own for "${request.name}", ${path}, and the counting of queries doesn't know which requests to send there. Add them to casesOf in scripts/shop/queries.ts.`,
       );
     }
     const cases = several[request.name] ?? [{ next: () => ({ ...planned, path }) }];
@@ -134,7 +136,7 @@ async function countedByPostgres(database: pg.Client): Promise<number> {
 const textsOf = (statements: readonly SentStatement[]) =>
   JSON.stringify(statements.map(({ sql }) => sql).sort());
 
-/** What a server that reaches its database through `log` sends for a request, which is made one at a time. */
+/** Counts what the server sends for one case. It has to reach its database through `log`, and nothing else may use it meanwhile. */
 async function countCase(
   one: Case,
   shop: ShopServer,
@@ -157,13 +159,16 @@ async function countCase(
     const expected = await countedByPostgres(database);
     if (statements.length !== expected) {
       throw new Error(
-        `"${name}" sent ${statements.length} statements by our query log, and ${expected} by PostgreSQL's own count.`,
+        `For "${name}", our query log saw ${statements.length} statements, but PostgreSQL counted ${expected}. So neither number is stored.`,
       );
     }
     const unexplained = statements.find(
       ({ sql, plan }) => !plan && /^\s*(select|insert|update|delete|with)\b/i.test(sql),
     );
-    if (unexplained) throw new Error(`PostgreSQL gave no plan for: ${unexplained.sql}`);
+    if (unexplained)
+      throw new Error(
+        `Nobody knows how many rows this statement looked at, because auto_explain of PostgreSQL gave no plan for it: ${unexplained.sql}`,
+      );
     const { method, path } = one.next(turn);
     return { request: `${method} ${path}`, statements, longestChain: longestChainOf(statements) };
   };
@@ -171,7 +176,9 @@ async function countCase(
   const first = await record(TIMES_BEFORE);
   const second = await record(TIMES_BEFORE + 1);
   if (textsOf(first.statements) !== textsOf(second.statements)) {
-    throw new Error(`"${name}" sent other statements the second time, so they can't be counted.`);
+    throw new Error(
+      `"${name}" was asked twice and sent different statements, so there is no single number. First: ${textsOf(first.statements)} Then: ${textsOf(second.statements)}`,
+    );
   }
   // If the app stood still for a moment, a statement seems to have waited for another. So a chain can be found
   // too long, but never too short.
@@ -200,7 +207,13 @@ export async function countQueries(
       const missing = missingAfter(error);
       console.error(`  ${caseNameOf(one)}: ${missing.details}`);
       results.push({ ...about, missing });
-      if (!(await waitUntilIdle([shop], { seconds: 5 }))) stuck = missing;
+      if (!(await waitUntilIdle([shop], { seconds: 5 }))) {
+        const details = `Not counted, because the server was still busy 5 seconds after "${caseNameOf(one)}" had failed: ${missing.details}`;
+        console.error(
+          '  The server is still busy, so the remaining requests of this shop are not counted.',
+        );
+        stuck = { ...missing, details };
+      }
     }
   }
   return results;
@@ -282,7 +295,7 @@ export async function measureQueries(
     };
   } catch (error) {
     const missing = missingAfter(error);
-    console.error(`  ${missing.details}`);
+    console.error(`  The queries could not be counted: ${missing.details}`);
     return without(missing);
   } finally {
     shop?.stop();

@@ -4,7 +4,7 @@ import type { Client } from './clients.ts';
 import { POSTGRES_SETTINGS } from './database.ts';
 import { type Run, toolNameOf } from './results.ts';
 
-/** What holds for all of a run that begins now, with the clients in the order in which they have their turns. */
+/** The machine, the settings and so on of a run that begins now. The clients are in the order in which they have their turns. */
 export async function aboutRun(
   clients: readonly Client[],
   databaseContainer: Run['databaseContainer'],

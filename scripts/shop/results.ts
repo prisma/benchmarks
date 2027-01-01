@@ -103,14 +103,15 @@ export interface Measurement {
     };
     /** So far always those of shop/schema.sql. A measurement with others would say here what was added or removed. */
     readonly indexes: 'those of the shop';
+    /** The delay of the network. While queries are counted, how long our query log holds each answer back instead. */
     readonly roundTripMs: number;
     readonly connections: number;
     /** Not limited while queries are counted. */
     readonly serverCores?: number;
     readonly serverMemoryGb?: number;
     /**
-     * Where the number of queries depends on it: what the definition of the task leaves open, such as `3 items`,
-     * and how many percent of these requests are of this kind in the other steps.
+     * The kind of this request, such as `3 items`, if the number of queries depends on it, and how many percent
+     * of these requests are of this kind in the other steps.
      */
     readonly taskSize?: { readonly name: string; readonly share: number };
     /** A request that takes longer has failed. */
