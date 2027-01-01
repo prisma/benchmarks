@@ -244,10 +244,10 @@ pnpm shop:show <file>        # the tables of an earlier run
 
 | Part | What it is |
 |---|---|
-| Distance | the longest chain of statements, times the round trip to the database, here 1 ms |
+| Distance | the longest chain of statements, times the round trip to the database, as measured before and after the step. We add 1 ms, and the way there takes some time by itself, so it was 1.2 ms in a short run |
 | Database | the time that PostgreSQL reports for planning and running them |
 | App | the CPU time of the server, which is the work of the tool, of the web server, and of JSON |
-| The rest | what these three don't explain: in a short run, about 0.7 ms for each request and 0.3 ms for each statement of the chain. A statement takes longer on the way than the 1 ms that we add, 1.2 ms in that run. The rest can be less than zero, because the other parts also count work that no answer waits for, such as collecting garbage between two requests, and both of two queries that run at the same moment |
+| The rest | what these three don't explain: in that run, about 0.8 ms for each request, such as for its way to the server and back. The rest can be less than zero, because the other parts also count work that no answer waits for, such as collecting garbage between two requests, and both of two queries that run at the same moment |
 
 **One run can't rank the tools.** On our test machine, half of the maximum throughputs differed by up to 19% between two full runs, and one by 82%. Compare the medians of several runs.
 

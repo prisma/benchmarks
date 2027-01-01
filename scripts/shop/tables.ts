@@ -194,18 +194,22 @@ const sum = (numbers: readonly number[]) => numbers.reduce((all, each) => all + 
 
 /** The mean response time of a request alone, and its parts. Means, because only these add up. */
 export function partsOf(
-  { figures, conditions }: Measurement,
+  { figures }: Measurement,
   counted: readonly Measurement[],
 ): { all: number; distance: number; database: number; app: number; rest: number } | undefined {
   const { responseTimes, databaseMsPerRequest: database, cpuMsPerRequest: app } = figures ?? {};
-  if (!responseTimes?.length || database === undefined || app === undefined) return undefined;
+  const roundTrips = figures?.machine?.measuredRoundTripMs;
+  if (!responseTimes?.length || database === undefined || app === undefined || !roundTrips) {
+    return undefined;
+  }
   const chains = counted.map(
     (each) =>
       ((each.figures?.queries?.longestChain ?? Number.NaN) *
         (each.conditions.taskSize?.share ?? 100)) /
       100,
   );
-  const distance = sum(chains) * conditions.roundTripMs;
+  // As measured before and after the step, because a statement really waits that long.
+  const distance = (sum(chains) * sum(roundTrips)) / roundTrips.length;
   if (chains.length === 0 || Number.isNaN(distance)) return undefined;
   const all = meanOf(responseTimes);
   return { all, distance, database, app, rest: all - distance - database - app };
@@ -301,7 +305,7 @@ function queryTablesOf({ measurements }: Run): string[] {
         `${sum(queries.statements.map(({ rowsLookedAt = 0 }) => rowsLookedAt))} → ${sum(queries.statements.map(({ rowsReturned }) => rowsReturned))}`,
     ),
     ...divided(
-      'Where the time of a request alone goes, 10 per second, in ms: mean response time = distance (the longest chain, times the round trip) + database + CPU time of the app + the rest, which these parts do not explain',
+      'Where the time of a request alone goes, 10 per second, in ms: mean response time = distance (the longest chain, times the measured round trip, of which we add 1 ms) + database + CPU time of the app + the rest, which these parts do not explain',
       withParts.filter(isMain),
     ),
     ...divided(
