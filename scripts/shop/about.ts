@@ -1,7 +1,7 @@
 import { cpus, release, totalmem, type } from 'node:os';
 import { commitAt, root } from '../builds.ts';
 import type { Client } from './clients.ts';
-import { POSTGRES_SETTINGS } from './database.ts';
+import { POSTGRES_SETTINGS } from './postgres-settings.ts';
 import { foreignText, type Run, toolNameOf } from './results.ts';
 
 /** The machine, the settings and so on of a run that begins now. The clients are in the order in which they have their turns. */

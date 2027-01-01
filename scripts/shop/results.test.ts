@@ -172,7 +172,11 @@ test('up to 1% of failed requests are stored beside the figures, and more are a 
   const sent = { kind: [...Array(990).fill(0), ...Array(99).fill(1)], firstFailure: 'no answer' };
   assert.equal(requireFewFailed({ ...sent, failedKinds: [] }), undefined);
   const few = { ...sent, failedKinds: Array(10).fill(0) };
-  assert.deepEqual(requireFewFailed(few), { failed: 10, sent: 1099, firstFailure: 'no answer' });
+  assert.deepEqual(requireFewFailed(few), {
+    failed: 10,
+    sent: 1099,
+    firstFailure: foreignText('no answer'),
+  });
   assert.equal(requireFewFailed(few, 1), undefined);
   assert.throws(
     () => requireFewFailed({ ...sent, failedKinds: Array(12).fill(0) }),
@@ -181,12 +185,12 @@ test('up to 1% of failed requests are stored beside the figures, and more are a 
       assert.deepEqual(missingAfter(error).failedRequests, {
         failed: 12,
         sent: 1101,
-        firstFailure: 'no answer',
+        firstFailure: foreignText('no answer'),
       });
       assert.deepEqual(missingForKind(error, 1).failedRequests, {
         failed: 0,
         sent: 99,
-        firstFailure: 'no answer',
+        firstFailure: foreignText('no answer'),
       });
       return error instanceof ToolFailed;
     },

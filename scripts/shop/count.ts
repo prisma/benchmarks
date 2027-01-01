@@ -13,6 +13,7 @@ import {
   type ForeignText,
   isWayOfOneRequest,
   type Measurement,
+  plainTextOf,
   readRun,
   writeRun,
 } from './results.ts';
@@ -37,8 +38,10 @@ await main(async () => {
   writeRun(file, { ...about, sqlTexts, measurements });
   console.log(tablesWithMachineOf(readRun(file)));
   console.error(`The results are in ${file}`);
-  const reasonOf = ({ missing, figures }: Measurement) =>
-    missing?.details ?? figures?.queries?.recordsNotCounted?.details;
+  const reasonOf = ({ missing, figures }: Measurement) => {
+    const details = missing?.details ?? figures?.queries?.recordsNotCounted?.details;
+    return details && plainTextOf(details);
+  };
   const [failed, ...others] = measurements.filter((each) => reasonOf(each) !== undefined);
   if (failed) {
     throw new Error(

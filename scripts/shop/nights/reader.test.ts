@@ -3,7 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import type { Run } from '../results.ts';
+import { POSTGRES_SETTINGS } from '../postgres-settings.ts';
+import { plainTextOf, type Run, readRun } from '../results.ts';
+import { clients, measured, missing, night, without } from './example.ts';
 import { lastNightProblem, page } from './page.ts';
 import { readUntrustedRun, requireNoLinks } from './untrusted-run.ts';
 
@@ -12,11 +14,12 @@ const REAL = readFileSync(join(import.meta.dirname, 'real-run.json'), 'utf8');
 const folder = mkdtempSync(join(tmpdir(), 'nights-'));
 after(() => rmSync(folder, { recursive: true }));
 
-const read = (content: string): Run => {
+const fileOf = (content: string): string => {
   const file = join(folder, 'night.json');
   writeFileSync(file, content);
-  return readUntrustedRun(file);
+  return file;
 };
+const read = (content: string): Run => readUntrustedRun(fileOf(content));
 /** All that a run brings to the public. */
 const shownOf = (run: Run) =>
   `${page([{ file: 'one.json', run }])}\n${lastNightProblem(run, new Date(run.start))}`;
@@ -69,8 +72,11 @@ const root = JSON.parse(REAL);
 const places = placesIn(root);
 const kinds = kindsOf(places);
 
-test('a real file is read as it is, but for the line breaks in its SQL', () => {
-  assert.deepEqual(read(REAL), JSON.parse(REAL.replaceAll('\\n', ' ')));
+const asWritten = (run: Run) => JSON.parse(JSON.stringify(run));
+
+test('a real file is read as it is', () => {
+  assert.match(REAL, /\\n/);
+  assert.deepEqual(asWritten(read(REAL)), JSON.parse(REAL));
   assert.match(shownOf(read(REAL)), /Prisma 7 7\.10\.1/);
 });
 
@@ -102,6 +108,66 @@ test('whatever stands at a place of a real file, nothing of it is shown', () => 
     'processor',
     'system',
   ]);
+});
+
+test('a night with an unreleased build, one that could not be installed, and Podman is read', () => {
+  const [latest, dev] = clients;
+  const commit = 'a'.repeat(40);
+  const unknown = { version: 'unknown', commit: 'unknown' };
+  const notInstalled = without(dev, missing('not installed', 'npm\n\tfailed')).map((each) => ({
+    ...each,
+    tool: { ...each.tool, ...unknown },
+  }));
+  const good = measured(dev).map((each) => ({ ...each, tool: { ...each.tool, commit } }));
+  for (const ofDev of [good, notInstalled]) {
+    const run = {
+      ...night([...measured(latest), ...ofDev]),
+      databaseSettings: POSTGRES_SETTINGS,
+      packages: { 'Prisma 8 8.1.0-dev.51 (dev)': ['@prisma/orm@8.1.0-dev.51', 'pg@8.23.1'] },
+      clientOrder: [
+        'Prisma 8 8.0.1 (latest) on Node 24.0.0',
+        'Prisma 8 unknown (dev) on Bun 1.5.0',
+      ],
+    };
+    assert.deepEqual(asWritten(read(JSON.stringify(run))), asWritten(run));
+  }
+  assert.match(
+    shownOf(read(JSON.stringify(night([...measured(latest), ...notInstalled])))),
+    /Prisma 8 unknown \(dev\) on Node 24\.0\.0 has no figures, because it could not be installed/,
+  );
+});
+
+test('a run without servers or measurements is refused, and so is an unknown setting', () => {
+  for (const [place, value] of [
+    [['clientOrder'], []],
+    [['measurements'], []],
+    [['databaseSettings', 'www.evil.example'], 'on'],
+  ] as const) {
+    assert.throws(() => read(withAt([place], () => value)), /should be/, place.join('.'));
+  }
+});
+
+test('a text by others keeps its lines, ends with a mark if it was cut, and cannot get into ours', () => {
+  const sql = Object.keys(JSON.parse(REAL).sqlTexts)[0] ?? '';
+  const readSql = (text: string) => {
+    const found = read(withAt([['sqlTexts', sql]], () => text)).sqlTexts?.[sql];
+    assert(found);
+    return found;
+  };
+  const text = 'select 1 -- one\n\tfrom x';
+  assert.equal(plainTextOf(readSql(text)), text);
+  assert.equal(plainTextOf(readSql('a\u001b\u202eb')), 'a  b');
+  const cut = plainTextOf(readSql('x'.repeat(20_001)));
+  assert.equal(cut.length, 20_000);
+  assert.match(cut, /x \[cut off here\]$/);
+  for (const each of [
+    readSql(text),
+    read(REAL).machine.processor,
+    readRun(fileOf(REAL)).machine.system,
+  ]) {
+    assert.throws(() => [each].join(), /must not become a part of ours/);
+    assert.throws(() => String(each), /must not become a part of ours/);
+  }
 });
 
 test('a field that nobody knows is refused in every object', () => {

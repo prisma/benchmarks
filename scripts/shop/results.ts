@@ -7,15 +7,27 @@ import type { Load } from './traffic.ts';
 
 declare const foreign: unique symbol;
 /**
- * A text that we didn't write, such as the error of a tool, or its SQL. It can say anything. So it is no `string` for
- * TypeScript, and no public page may show it.
+ * A text that we didn't write, such as the error of a tool, or its SQL. It can say anything, so no public page may show
+ * it. TypeScript takes it for a symbol, because it refuses one in a template string, too. Really, it is an object that
+ * throws wherever it would become a part of a text, as in `join()`. In a results file, it is an ordinary text.
  */
-export interface ForeignText {
-  readonly [foreign]: true;
+export type ForeignText = symbol & { readonly [foreign]: true };
+
+class TextByOthers {
+  readonly text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+  toString(): never {
+    throw new Error('A text that we did not write must not become a part of ours.');
+  }
+  toJSON() {
+    return this.text;
+  }
 }
-export const foreignText = (text: string) => text as unknown as ForeignText;
+export const foreignText = (text: string) => new TextByOthers(text) as unknown as ForeignText;
 /** Only for the terminal of whoever measures. */
-export const plainTextOf = (text: ForeignText) => text as unknown as string;
+export const plainTextOf = (text: ForeignText) => (text as unknown as TextByOthers).text;
 
 // The lists of names that a results file may hold. nights/reader.ts refuses all others.
 export const TOOLS = ['pg', 'Prisma 7', 'Prisma 8'] as const;
@@ -290,8 +302,19 @@ export function writeRun(file: string, run: Omit<Run, 'format'>): void {
   writeFileSync(file, `${head},\n  "measurements": [\n${lines}\n]}\n`);
 }
 
+const FOREIGN_FIELDS = new Set(['processor', 'system', 'details', 'firstFailure']);
+/** For `JSON.parse`: gives the texts by others their type again. */
+function withForeignTexts(name: string, value: unknown): unknown {
+  if (name === 'sqlTexts') {
+    const texts = Object.entries(value as Record<string, string>);
+    return Object.fromEntries(texts.map(([id, sql]) => [id, foreignText(sql)]));
+  }
+  return FOREIGN_FIELDS.has(name) ? foreignText(String(value)) : value;
+}
+
+/** Only for the results of this machine. Those of another one go through `readUntrustedRun`. */
 export function readRun(file: string): Run {
-  const run: Run = JSON.parse(readFileSync(file, 'utf8'));
+  const run: Run = JSON.parse(readFileSync(file, 'utf8'), withForeignTexts);
   if (run.format === undefined) throw new Error(`${file} is not a results file of the shop.`);
   if (run.format !== FORMAT) {
     throw new Error(

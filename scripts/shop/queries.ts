@@ -16,6 +16,7 @@ import {
   foreignText,
   type Measurement,
   type Missing,
+  plainTextOf,
   type Way,
 } from './results.ts';
 import { describe, missingAfter, type Plan, trackStatements, waitUntilIdle } from './steps.ts';
@@ -275,10 +276,10 @@ export async function countQueries(
       results.push({ ...about, counted: await countCase(one, shop, log, database, tables) });
     } catch (error) {
       const missing = missingAfter(error);
-      console.error(`  ${caseNameOf(one)}: ${missing.details}`);
+      console.error(`  ${caseNameOf(one)}: ${plainTextOf(missing.details)}`);
       results.push({ ...about, missing });
       if (!(await waitUntilIdle([shop], { seconds: 5 }))) {
-        const details = `Not counted, because the server was still busy 5 seconds after "${caseNameOf(one)}" had failed: ${missing.details}`;
+        const details = `Not counted, because the server was still busy 5 seconds after "${caseNameOf(one)}" had failed: ${plainTextOf(missing.details)}`;
         console.error(
           '  The server is still busy, so the remaining requests of this shop are not counted.',
         );
@@ -375,7 +376,7 @@ export async function measureQueries(
     };
   } catch (error) {
     const missing = missingAfter(error);
-    console.error(`  The queries could not be counted: ${missing.details}`);
+    console.error(`  The queries could not be counted: ${plainTextOf(missing.details)}`);
     return without(missing);
   } finally {
     shop?.stop();

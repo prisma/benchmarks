@@ -33,6 +33,7 @@ import {
   foreignText,
   type Measurement,
   type Missing,
+  plainTextOf,
   readRun,
   writeRun,
 } from './results.ts';
@@ -225,7 +226,7 @@ await main(async () => {
       const missing: Missing = client.installError
         ? { reason: 'not installed', details: foreignText(client.installError) }
         : missingAfter(error);
-      console.error(`  ${missing.details}`);
+      console.error(`  ${plainTextOf(missing.details)}`);
       measurements.push(
         ...counted.measurements,
         ...measurementsWithoutFigures(client, plan, database.version, missing),

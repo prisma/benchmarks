@@ -1,5 +1,6 @@
 import type { Counts } from '../counts.ts';
 import type { Pause } from '../pauses.ts';
+import { POSTGRES_SETTINGS } from '../postgres-settings.ts';
 import { MODEL_NAMES } from '../records.ts';
 import {
   type Figures,
@@ -50,13 +51,19 @@ const form =
       ? value
       : refuse(value, path, `like ${pattern.source}`);
 
-/** Control characters, and the signs that change the direction of a text or can't be seen. */
-const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+/** Control characters, but for line breaks and tabs, and the signs that change the direction of a text or can't be seen. */
+const INVISIBLE = /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+const CUT = ' [cut off here]';
 const foreign =
   (longest: number): Reader<ForeignText> =>
   (value, path) =>
     typeof value === 'string'
-      ? foreignText(value.slice(0, longest).replace(INVISIBLE, ' '))
+      ? foreignText(
+          (value.length > longest
+            ? `${value.slice(0, longest - CUT.length)}${CUT}`
+            : value
+          ).replace(INVISIBLE, ' '),
+        )
       : refuse(value, path, 'a text');
 
 const list =
@@ -65,6 +72,13 @@ const list =
     Array.isArray(value)
       ? value.map((one, i) => each(one, `${path}[${i}]`))
       : refuse(value, path, 'a list');
+
+const atLeastOne =
+  <T>(each: Reader<T>): Reader<T[]> =>
+  (value, path) => {
+    const all = list(each)(value, path);
+    return all.length > 0 ? all : refuse(value, path, 'a list of at least one');
+  };
 
 const pair =
   (each: Reader<number>): Reader<[number, number]> =>
@@ -287,20 +301,20 @@ const run = object<Run>({
     system: foreign(100),
   }),
   databaseSettings: map(
-    whole('[a-z_.]{1,60}'),
+    oneOf(Object.keys(POSTGRES_SETTINGS)),
     whole(String.raw`(on|off|pg_stat_statements|\d{1,6}(kB|MB|GB|ms|s|min|h|d)?)`),
   ),
   databaseContainer: object<Run['databaseContainer']>({
     engine: whole(String.raw`(docker|podman) \d{1,4}(\.\d{1,4}){1,3}`),
     network: oneOf(['none', 'pasta', 'slirp4netns', 'bridge', 'default', 'host']),
   }),
-  clientOrder: list(whole(`${TOOL}( with (${WAYS.join('|')}))? on ${RUNTIME}`)),
+  clientOrder: atLeastOne(whole(`${TOOL}( with (${WAYS.join('|')}))? on ${RUNTIME}`)),
   packages: map(
     whole(TOOL),
     list(whole(String.raw`(@[a-z0-9._-]{1,80}/)?[A-Za-z0-9._-]{1,80}@\d[\w.+-]{0,80}`)),
   ),
   sqlTexts: optional(map(whole('[0-9a-f]{12}'), foreign(LONGEST_TEXT))),
-  measurements: list(measurement),
+  measurements: atLeastOne(measurement),
 });
 
 /**

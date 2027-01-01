@@ -21,6 +21,7 @@ import {
   isWayOfOneRequest,
   type Measurement,
   type Missing,
+  plainTextOf,
   type Step,
   type Task,
   type Way,
@@ -80,7 +81,7 @@ export function requireFewFailed(result: Failures, wanted?: number): FailedReque
   const requests = countFailed(result, wanted);
   const { failed, sent, firstFailure } = requests;
   if (failed > sent * HIGHEST_SHARE_OF_FAILED) {
-    const message = `${failed} of ${sent} requests failed. The first: ${firstFailure}`;
+    const message = `${failed} of ${sent} requests failed. The first: ${plainTextOf(firstFailure)}`;
     throw new TooManyFailed(message, requests, result);
   }
   return failed > 0 ? requests : undefined;
@@ -103,7 +104,7 @@ export function missingForKind(error: unknown, kind: number): Missing {
   if (!(error instanceof TooManyFailed)) return missing;
   const failedRequests = countFailed(error.result, kind);
   const { failed, sent } = failedRequests;
-  const details = `Too many requests of the whole traffic failed, but only ${failed} of ${sent} of this kind. ${missing.details}`;
+  const details = `Too many requests of the whole traffic failed, but only ${failed} of ${sent} of this kind. ${plainTextOf(missing.details)}`;
   return {
     ...missing,
     details: failed > sent * HIGHEST_SHARE_OF_FAILED ? missing.details : foreignText(details),
@@ -503,7 +504,7 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
       } catch (error) {
         const missing = missingAfter(error);
         console.error(
-          `  ${whole.task.name}, ${planned.step}, ${JSON.stringify(load)}: ${missing.details}`,
+          `  ${whole.task.name}, ${planned.step}, ${JSON.stringify(load)}: ${plainTextOf(missing.details)}`,
         );
         measurements.push({ ...whole, start, missing });
         for (const [kind, each] of within.entries()) {

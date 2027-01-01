@@ -160,7 +160,7 @@ test('the results are published as they were read, and too large a file is not r
   );
   add(run);
   publish();
-  assert.match(published(run), /"details":"It failed "/);
+  assert.match(published(run), /"details":"It\\nfailed "/);
   const large = night(good, hoursAgo(8));
   add(large);
   const file = join(folder, 'benchmarks/.builds/shop-results', fileOf(large));
@@ -174,9 +174,40 @@ test('a file whose name is not its start is refused, and one from the future is 
   add(night(good, hoursAgo(9)), '2026-01-01T21-00-00-000Z.json');
   const { changes, files, stderr } = publish();
   assert.deepEqual(files, ['']);
-  assert.match(stderr, /Not published: 2099/);
+  assert.match(stderr, /times in the future \(1\): 2099/);
   assert.match(changes, /results 2026-01-01T21-00-00-000Z\.json could not be fetched/);
   assert.doesNotMatch(changes, /2099/);
+});
+
+test('many spoiled files neither silence the alarm nor hold up the newest night', (t) => {
+  const { folder, add, publish } = standIns(t);
+  const results = join(folder, 'benchmarks/.builds/shop-results');
+  for (let i = 0; i < 900; i++) {
+    const nameOf = (year: number) => `${year}-01-01T00-00-00-${String(i).padStart(3, '0')}Z.json`;
+    for (const year of [2025, 2099]) writeFileSync(join(results, nameOf(year)), '{}');
+  }
+  const first = publish();
+  assert.equal(first.changes.match(/could not be fetched/g)?.length, 10);
+  assert.match(first.stderr, /newest 10 of 900 new files/);
+  const run = night(good, hoursAgo(9));
+  add(run);
+  const { files, hasIssue } = { ...publish(), hasIssue: existsSync(join(folder, 'issue')) };
+  assert.ok(files.includes(`results/${fileOf(run)}`));
+  assert.ok(!hasIssue);
+});
+
+test('an issue is never too long for GitHub', (t) => {
+  const { add, publish } = standIns(t);
+  const [first] = measured(latest);
+  assert(first);
+  const many = Array.from({ length: 3000 }, (_, i) => ({
+    ...without(latest, missing('not installed'))[0],
+    ...{ tool: { ...first.tool, version: `1.${i}.0` } },
+  })) as typeof good;
+  add(night(many, hoursAgo(9)));
+  const { changes } = publish();
+  assert.match(changes, /There are more problems than an issue can hold/);
+  assert.ok(changes.length < 65_536, String(changes.length));
 });
 
 test('what a tool wrote is neither in the issue nor on the page', (t) => {
