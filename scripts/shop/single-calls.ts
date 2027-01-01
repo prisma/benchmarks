@@ -195,6 +195,8 @@ export const withoutWrongCalls = (
  * that gets there before its seconds are over stops earlier.
  */
 const MOST_CALLS: Partial<Record<KindName, number>> = {
+  'create 1 product': 200_000,
+  'upsert 1 product': 200_000,
   'create 100 products': 1_000,
   'delete 1 product': 20_000,
   'take the next open order': 20_000,

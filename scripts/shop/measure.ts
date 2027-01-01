@@ -345,19 +345,25 @@ await main(async () => {
   console.log(tablesWithMachineOf(readRun(file)));
   console.error(`The results are in ${file}`);
   // A tool that fails at some load is a result. One without any figures points to a mistake of ours.
-  const withFigures = new Set(
-    measurements
-      .filter((each) => each.figures && each.step !== 'counting queries' && !isSingleCall(each))
-      .map(({ tool, way, conditions }) => clientNameOf(tool, way, conditions.runtime)),
-  );
+  const withFigures = (which: (each: Measurement) => boolean) =>
+    new Set(
+      measurements
+        .filter((each) => each.figures && each.step !== 'counting queries' && which(each))
+        .map(({ tool, way, conditions }) => clientNameOf(tool, way, conditions.runtime)),
+    ).size;
+  const servers = withFigures((each) => !isSingleCall(each));
+  const ofCalls = order.filter(({ singleCalls }) => singleCalls).length;
+  const callers = withFigures(isSingleCall);
   const refused = measurements.filter(
     ({ missing }) => missing?.reason === 'wrong answers' || missing?.reason === 'the test failed',
   );
   const reasons = [
     refused.length > 0 &&
       `${refused.length} of ${measurements.length} measurements have no figures, because answers were wrong or the benchmark itself failed.`,
-    withFigures.size < order.length &&
-      `Nothing could be measured for ${order.length - withFigures.size} of ${order.length} servers.`,
+    servers < order.length &&
+      `Nothing could be measured for ${order.length - servers} of ${order.length} servers.`,
+    callers < ofCalls &&
+      `No single call could be measured for ${ofCalls - callers} of ${ofCalls} processes.`,
   ].filter(Boolean);
   if (reasons.length > 0) {
     throw new Error(`${reasons.join(' ')} The details are above the tables, and in the results.`);

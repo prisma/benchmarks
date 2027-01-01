@@ -1,5 +1,6 @@
 import {
   clientNameOf,
+  isSingleCall,
   isWayOfOneRequest,
   type Measurement,
   type Missing,
@@ -64,10 +65,23 @@ export function nightProblemsOf(run: Run): string[] {
       // In the same order every night, although the steps are shuffled.
       return tasks.size > 0 ? [WHAT_HAPPENED[reason]([...tasks].sort().join(', '))] : [];
     });
-    if (timed.every(({ figures }) => figures === undefined)) {
-      const reason = timed[0]?.missing?.reason ?? 'not measured';
-      problems.push(`${client} has no figures, because ${WITHOUT_FIGURES[reason]}`);
+    // They have a process of their own, so its figures must not hide a server that never ran, nor the other way round.
+    const calls = timed.filter(isSingleCall);
+    const ofServer = timed.filter((each) => !isSingleCall(each));
+    const reasonWithoutFigures = (some: typeof all) =>
+      some.every(({ figures }) => figures === undefined)
+        ? (some[0]?.missing?.reason ?? 'not measured')
+        : undefined;
+    const ofServerReason = reasonWithoutFigures(ofServer);
+    const ofCallsReason = calls.length > 0 && reasonWithoutFigures(calls);
+    if (ofServerReason) {
+      problems.push(`${client} has no figures, because ${WITHOUT_FIGURES[ofServerReason]}`);
     } else {
+      if (ofCallsReason) {
+        problems.push(
+          `The single calls of ${client} have no figures, because ${WITHOUT_FIGURES[ofCallsReason]}`,
+        );
+      }
       problems.push(...withoutFigures.map((what) => `${client}: ${what}`));
       if (uncounted && withoutFigures.length === 0) {
         problems.push(

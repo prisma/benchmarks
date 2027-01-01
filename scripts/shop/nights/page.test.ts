@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Run, Way } from '../results.ts';
+import { isSingleCall, type Measurement, type Run, type Way } from '../results.ts';
 import { measurementsWithoutFigures } from '../steps.ts';
 import { clients, measured, missing, night, plan, without } from './example.ts';
 import { isComplete, lastNightProblem, nightProblemsOf, page } from './page.ts';
@@ -70,6 +70,26 @@ test('counting the queries and measuring can fail apart from each other', () => 
     nightWith({ ...rest, figures: { queries } }, ...measured(first)).join(),
     /^The queries of .* or the records that they returned, .*for "whole traffic"$/,
   );
+});
+
+test('the single calls of a tool do not hide that its server failed, nor does the server hide them', () => {
+  const [first, ...others] = clients;
+  const why = missing('the tool failed', 'It ended');
+  const problemsIf = (fails: (each: Measurement) => boolean) =>
+    nightProblemsOf(
+      night([
+        ...measured(first).filter((each) => !fails(each)),
+        ...without(first, why).filter(fails),
+        ...others.flatMap(measured),
+      ]),
+    );
+  assert.deepEqual(
+    problemsIf((each) => !isSingleCall(each)),
+    [`${first?.name} has no figures, because it failed`],
+  );
+  assert.deepEqual(problemsIf(isSingleCall), [
+    `The single calls of ${first?.name} have no figures, because it failed`,
+  ]);
 });
 
 test('a wrong answer names its task, and the way if only the other way of a request was wrong', () => {

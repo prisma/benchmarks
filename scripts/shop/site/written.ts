@@ -205,7 +205,7 @@ export const NOT_MEASURED = {
     what: 'memory over an hour and during an export',
     reason: 'no test for it exists yet',
   },
-  singleCalls: { what: 'single calls without a web server', reason: 'no test for it exists yet' },
+  singleCalls: { what: 'single calls without a web server', reason: 'no answer shows them yet' },
   coldStart: {
     what: 'the time until a new server answers',
     reason: 'no test for it exists yet',
