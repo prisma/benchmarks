@@ -13,6 +13,7 @@ import { prepareDatabase } from './database.ts';
 import { schemaDifferencesOf } from './descriptions.ts';
 import { caseNameOf, countQueries, prepareToCount } from './queries.ts';
 import { startQueryLog } from './query-log.ts';
+import { plainTextOf } from './results.ts';
 import { clientTable, numberAndChain } from './tables.ts';
 
 await main(async () => {
@@ -60,10 +61,12 @@ await main(async () => {
         const cases = await countQueries(shop, log, fresh);
         for (const each of cases) {
           const { missing, counted } = each;
-          const why = missing ?? (counted && 'details' in counted.records && counted.records);
+          const why = missing
+            ? plainTextOf(missing.details)
+            : counted && 'details' in counted.records && counted.records.details;
           if (why) {
             throw new Error(
-              `The queries of "${caseNameOf(each)}", or the records that they returned, could not be counted: ${why.details}`,
+              `The queries of "${caseNameOf(each)}", or the records that they returned, could not be counted: ${why}`,
             );
           }
         }

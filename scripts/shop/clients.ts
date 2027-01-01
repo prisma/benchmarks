@@ -13,11 +13,17 @@ import { startApp } from '../clients.ts';
 import { packagesIn } from '../lockfiles.ts';
 import { run } from '../processes.ts';
 import { pinnedVersion } from '../tools.ts';
-import { clientNameOf, type FailedRequests, type Way } from './results.ts';
+import {
+  clientNameOf,
+  type FailedRequests,
+  type Measurement,
+  type Task,
+  type Way,
+} from './results.ts';
 
 /** `pg`, Prisma 7, or a build of Prisma 8. */
 export interface Tool {
-  readonly name: string;
+  readonly name: Measurement['tool']['name'];
   readonly version: string;
   /** Of Prisma 8: the build as it was asked for, such as `latest` or `dev`, and its commit of prisma/orm. */
   readonly build?: string;
@@ -36,7 +42,7 @@ export interface Client {
   /** The requests that this way changes, if not all. The others are measured only within the whole traffic. */
   readonly requestsAlone?: readonly string[];
   /** Requests that are done with the option only when they are measured alone, and in the whole traffic as in the main way. */
-  readonly requestsWithOptionOnlyAlone?: readonly string[];
+  readonly requestsWithOptionOnlyAlone?: readonly Task[];
   /** For some requests, by their name, another way to do them. The server has it beside the usual one. It is measured alone, and is no part of the whole traffic. */
   readonly otherWays?: Readonly<Record<string, Way>>;
   /** Its name and version. */
@@ -66,7 +72,7 @@ const RELATION_JOINS_REQUESTS = [
  * projects/benchmarks-page/architecture.md, "A prepared query that is slower", because short runs contradict
  * each other.
  */
-const SLOWER_WHEN_PREPARED = [
+const SLOWER_WHEN_PREPARED: Task[] = [
   // PostgreSQL then can't use the index of only the open orders (see shop/prisma8/prepared-queries.ts).
   'next order to pack',
 ];
@@ -111,8 +117,8 @@ export async function prepareClients(
   const { dependencies } = readManifest(root);
   await generatePrisma7();
   const packages = packagesIn(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8'));
-  const pg = { name: 'pg', version: dependencies.pg, packages };
-  const prisma7 = { name: 'Prisma 7', version: dependencies['@prisma/client'], packages };
+  const pg = { name: 'pg' as const, version: dependencies.pg, packages };
+  const prisma7 = { name: 'Prisma 7' as const, version: dependencies['@prisma/client'], packages };
   const ways: (Omit<Client, 'name' | 'runtime' | 'command'> & { app: string })[] = [
     {
       tool: pg,
@@ -159,7 +165,7 @@ export async function prepareClients(
   const prisma8 = [
     ...installed.map((build) => ({
       tool: {
-        name: 'Prisma 8',
+        name: 'Prisma 8' as const,
         version: build.version,
         build: build.name,
         commit: build.commit,
@@ -170,7 +176,13 @@ export async function prepareClients(
     })),
     ...failed.map(({ name, version = 'unknown', commit, error }) => ({
       tool: {
-        ...{ name: 'Prisma 8', version, build: name, ...(commit && { commit }), packages: [] },
+        ...{
+          name: 'Prisma 8' as const,
+          version,
+          build: name,
+          ...(commit && { commit }),
+          packages: [],
+        },
       },
       ...{ folder: '', installError: error.message },
     })),

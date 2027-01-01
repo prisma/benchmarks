@@ -5,10 +5,51 @@ import type { Pause } from './pauses.ts';
 import type { RecordCounts } from './records.ts';
 import type { Load } from './traffic.ts';
 
+declare const foreign: unique symbol;
+/**
+ * A text that we didn't write, such as the error of a tool, or its SQL. It can say anything, so no public page may show
+ * it. TypeScript takes it for a symbol, because it refuses one in a template string, too. Really, it is an object that
+ * throws wherever it would become a part of a text, as in `join()`. In a results file, it is an ordinary text.
+ */
+export type ForeignText = symbol & { readonly [foreign]: true };
+
+class TextByOthers {
+  readonly text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+  toString(): never {
+    throw new Error('A text that we did not write must not become a part of ours.');
+  }
+  toJSON() {
+    return this.text;
+  }
+}
+export const foreignText = (text: string) => new TextByOthers(text) as unknown as ForeignText;
+/** Only for the terminal of whoever measures. */
+export const plainTextOf = (text: ForeignText) => (text as unknown as TextByOthers).text;
+
+// The lists of names that a results file may hold. nights/reader.ts refuses all others.
+export const TOOLS = ['pg', 'Prisma 7', 'Prisma 8'] as const;
+export const TASKS = [
+  ...(['whole traffic', 'product page', 'category', 'add to cart', 'my orders'] as const),
+  ...(['checkout', 'customers with their latest orders'] as const),
+  ...(['customers with what they spent', 'next order to pack', 'all orders'] as const),
+  'order by tracking number',
+] as const;
+export type Task = (typeof TASKS)[number];
+export const TASK_SIZES = [
+  ...(['not yet in it', 'already in it'] as const),
+  ...(['1 item', '2 items', '3 items', '4 items', '5 items'] as const),
+] as const;
+const WAYS_OF_SERVERS = ['named statements', 'relationJoins', 'prepared queries'] as const;
 /** Ways to do a single request. The server of the main way has them beside the usual one. */
 const WAYS_OF_ONE_REQUEST = [
   ...(['links counted', 'fewer calls', 'one statement', 'same steps as Prisma'] as const),
 ] as const;
+
+export const WAYS = [...WAYS_OF_SERVERS, ...WAYS_OF_ONE_REQUEST] as const;
+export const ROLES = ['main', 'faster option', 'slow way'] as const;
 
 /** One way to use a tool, for all tasks or for a single one. */
 export interface Way {
@@ -16,24 +57,20 @@ export interface Way {
    * `main` is how users of the tool do it, as its documentation teaches. `faster option` takes an extra step.
    * `slow way` is code that makes an app slow.
    */
-  readonly role: 'main' | 'faster option' | 'slow way';
+  readonly role: (typeof ROLES)[number];
   /** What is different from the main way. */
-  readonly option?:
-    | 'named statements'
-    | 'relationJoins'
-    | 'prepared queries'
-    | (typeof WAYS_OF_ONE_REQUEST)[number];
+  readonly option?: (typeof WAYS)[number];
   /** The file in this repository. */
   readonly code: string;
   /** In the whole traffic: the requests that are sent as in the main way, because the option would slow them down. */
-  readonly mainWayFor?: readonly string[];
+  readonly mainWayFor?: readonly Task[];
 }
 
 export const isWayOfOneRequest = ({ option }: Way): boolean =>
   WAYS_OF_ONE_REQUEST.some((each) => each === option);
 
 /** The version of the file's format. Raise it when `readRun` can no longer read older files. */
-const FORMAT = 2;
+export const FORMAT = 2;
 
 /** How long the warm-up of a full run takes. A shorter one shows that a run was made with `--short`. */
 export const FULL_WARM_UP_SECONDS = 240;
@@ -49,10 +86,10 @@ export interface Run {
   /** Of this repository. */
   readonly benchmarkCommit: string;
   readonly machine: {
-    readonly processor: string;
+    readonly processor: ForeignText;
     readonly cores: number;
     readonly memoryGb: number;
-    readonly system: string;
+    readonly system: ForeignText;
   };
   readonly databaseSettings: Readonly<Record<string, string>>;
   /**
@@ -65,7 +102,7 @@ export interface Run {
   /** All packages of each tool, by its name and version. */
   readonly packages: Record<string, string[]>;
   /** Each SQL text that the tools sent while their queries were counted, by the id that the figures name. */
-  readonly sqlTexts?: Readonly<Record<string, string>>;
+  readonly sqlTexts?: Readonly<Record<string, ForeignText>>;
   readonly measurements: Measurement[];
 }
 
@@ -77,26 +114,25 @@ export const toolNameOf = ({ name, version, build }: Measurement['tool']): strin
 export const clientNameOf = (tool: Measurement['tool'], way: Way, runtime: string): string =>
   `${toolNameOf(tool)}${way.option && !isWayOfOneRequest(way) ? ` with ${way.option}` : ''} on ${runtime}`;
 
-export type Step =
-  | 'warm-up'
-  | 'alone, little traffic'
-  | 'alone, maximum'
-  | 'whole traffic'
-  | 'whole traffic, maximum'
+export const STEPS = [
+  ...(['warm-up', 'alone, little traffic', 'alone, maximum'] as const),
+  ...(['whole traffic', 'whole traffic, maximum'] as const),
   /** One request at a time, without timing. */
-  | 'counting queries';
+  'counting queries',
+] as const;
+export type Step = (typeof STEPS)[number];
 
 /** One task, done by one version of a tool, under one set of conditions, in one step of the run. */
 export interface Measurement {
   /** A request, or the whole traffic, which has the share of each request. */
   readonly task: {
-    readonly name: string;
+    readonly name: Task;
     readonly version: number;
-    readonly shares?: Record<string, number>;
+    readonly shares?: Partial<Record<Task, number>>;
   };
   readonly way: Way;
   readonly tool: {
-    readonly name: string;
+    readonly name: (typeof TOOLS)[number];
     readonly version: string;
     readonly build?: string;
     readonly commit?: string;
@@ -129,7 +165,7 @@ export interface Measurement {
      * The kind of this request, such as `3 items`, if the number of queries depends on it, and how many percent
      * of these requests are of this kind in the other steps.
      */
-    readonly taskSize?: { readonly name: string; readonly share: number };
+    readonly taskSize?: { readonly name: (typeof TASK_SIZES)[number]; readonly share: number };
     /** A request that takes longer has failed. */
     readonly requestTimeoutSeconds: number;
   };
@@ -144,22 +180,23 @@ export interface Measurement {
   readonly missing?: Missing;
 }
 
+export const REASONS = [
+  ...(['above 80% of the maximum', 'wrong answers'] as const),
+  /** A result of the tool in this step. */
+  'the tool failed',
+  /** This says nothing about the tool. */
+  'the test failed',
+  /** Neither does this: nothing was sent, because of what happened in an earlier step. */
+  'not measured',
+  /** What no run measures. */
+  'left out on purpose',
+  /** The build could not be installed. The cause may be the tool, the registry or us. */
+  'not installed',
+] as const;
+
 export interface Missing {
-  /**
-   * `the tool failed` is a result of the tool in this step. `the test failed` says nothing about the
-   * tool, and neither does `not measured`: nothing was sent, because of what happened in an earlier step.
-   * `left out on purpose` is what no run measures.
-   */
-  readonly reason:
-    | 'above 80% of the maximum'
-    | 'wrong answers'
-    | 'the tool failed'
-    | 'the test failed'
-    | 'not measured'
-    | 'left out on purpose'
-    /** The build could not be installed. The cause may be the tool, the registry or us. */
-    | 'not installed';
-  readonly details: string;
+  readonly reason: (typeof REASONS)[number];
+  readonly details: ForeignText;
   readonly failedRequests?: FailedRequests;
 }
 
@@ -168,7 +205,7 @@ export interface FailedRequests {
   /** All that were sent, those that failed included. */
   readonly sent: number;
   /** The error of the first request that failed in this step, whatever kind of request it was. */
-  readonly firstFailure: string;
+  readonly firstFailure: ForeignText;
 }
 
 /** What a server sent to PostgreSQL for one request, `BEGIN`, `COMMIT` and the login check included. */
@@ -202,7 +239,7 @@ export interface Queries {
   /** The records in the answer of the server. If a tool loads more, it needs the others to do the task, or nobody uses them. */
   readonly recordsInAnswer?: RecordCounts;
   /** Why the records are missing, if they could not be counted. Older files don't say it. */
-  readonly recordsNotCounted?: { readonly details: string };
+  readonly recordsNotCounted?: { readonly details: ForeignText };
 }
 
 /** Each step has only the figures that it can measure. */
@@ -265,20 +302,35 @@ export function writeRun(file: string, run: Omit<Run, 'format'>): void {
   writeFileSync(file, `${head},\n  "measurements": [\n${lines}\n]}\n`);
 }
 
+const FOREIGN_FIELDS = new Set(['processor', 'system', 'details', 'firstFailure']);
+/** For `JSON.parse`: gives the texts by others their type again. */
+function withForeignTexts(name: string, value: unknown): unknown {
+  if (name === 'sqlTexts') {
+    const texts = Object.entries(value as Record<string, string>);
+    return Object.fromEntries(texts.map(([id, sql]) => [id, foreignText(sql)]));
+  }
+  return FOREIGN_FIELDS.has(name) ? foreignText(String(value)) : value;
+}
+
+/** Only for the results of this machine. Those of another one go through `readUntrustedRun`. */
 export function readRun(file: string): Run {
-  const run: Run = JSON.parse(readFileSync(file, 'utf8'));
+  const run: Run = JSON.parse(readFileSync(file, 'utf8'), withForeignTexts);
   if (run.format === undefined) throw new Error(`${file} is not a results file of the shop.`);
   if (run.format !== FORMAT) {
     throw new Error(
       `${file} has format ${run.format}, and this version of the benchmark reads format ${FORMAT}. The commit ${run.benchmarkCommit} wrote it and can show it.`,
     );
   }
-  for (const { figures, missing, step, task } of run.measurements) {
+  requireFiguresOrReason(run, file);
+  return run;
+}
+
+export function requireFiguresOrReason({ measurements }: Run, file: string): void {
+  for (const { figures, missing, step, task } of measurements) {
     if ((figures === undefined) === (missing === undefined)) {
       throw new Error(
         `${file} is not valid: "${task.name}" in the step "${step}" must have either figures or a reason why they are missing.`,
       );
     }
   }
-  return run;
 }

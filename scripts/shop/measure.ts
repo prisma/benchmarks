@@ -27,7 +27,16 @@ import { prepareLoadGenerator } from './load.ts';
 import { PLANS } from './plans.ts';
 import { postgresFromParent, rerunInNetworkOf, startMeasuredPostgres } from './postgres.ts';
 import { measureQueries } from './queries.ts';
-import { clientNameOf, type Measurement, type Missing, readRun, writeRun } from './results.ts';
+import {
+  clientNameOf,
+  type ForeignText,
+  foreignText,
+  type Measurement,
+  type Missing,
+  plainTextOf,
+  readRun,
+  writeRun,
+} from './results.ts';
 import {
   measurementsWithoutFigures,
   measureSteps,
@@ -36,7 +45,7 @@ import {
   stepsOf,
   withoutWrongFigures,
 } from './steps.ts';
-import { tablesOf } from './tables.ts';
+import { tablesWithMachineOf } from './tables.ts';
 import { isRunning } from './usage.ts';
 
 async function requireMemoryLimit(): Promise<void> {
@@ -200,7 +209,7 @@ await main(async () => {
       ) / 60,
     );
   const measurements: Measurement[] = [];
-  const sqlTexts: Record<string, string> = {};
+  const sqlTexts: Record<string, ForeignText> = {};
   for (const [i, client] of order.entries()) {
     console.error(`${i + 1} of ${order.length}: ${client.name}, about ${minutesOf(client)} min`);
     // Nothing is timed here, so the answers may come without a delay on the network.
@@ -215,9 +224,9 @@ await main(async () => {
       measurements.push(...(await measure(client, shop, counted.measurements)));
     } catch (error) {
       const missing: Missing = client.installError
-        ? { reason: 'not installed', details: client.installError }
+        ? { reason: 'not installed', details: foreignText(client.installError) }
         : missingAfter(error);
-      console.error(`  ${missing.details}`);
+      console.error(`  ${plainTextOf(missing.details)}`);
       measurements.push(
         ...counted.measurements,
         ...measurementsWithoutFigures(client, plan, database.version, missing),
@@ -227,7 +236,7 @@ await main(async () => {
     }
     writeRun(file, { ...about, sqlTexts, measurements });
   }
-  console.log(tablesOf(readRun(file)));
+  console.log(tablesWithMachineOf(readRun(file)));
   console.error(`The results are in ${file}`);
   // A tool that fails at some load is a result. One without any figures points to a mistake of ours.
   const withFigures = new Set(

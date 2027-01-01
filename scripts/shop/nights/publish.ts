@@ -6,11 +6,20 @@
  * then it opens an issue.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Call, tell } from '../../nightly/issues.ts';
 import { main } from '../../tools.ts';
+import { writeRun } from '../results.ts';
 import { hoursSince, isComplete, lastNightProblem, type Night, page } from './page.ts';
 import { isShort, readUntrustedRun } from './untrusted-run.ts';
 
@@ -20,11 +29,25 @@ const BRANCH = 'shop-nights';
 const LABEL = 'shop-nights';
 /** A run that isn't complete may still go on for so long. After that, systemd ends it (see set-up.sh). */
 const STILL_RUNNING_HOURS = 6;
+/** Of all that a command may answer, also the one that reads a file. The results of a short run have 1.6 MB. */
+const MOST_BYTES = 20 * 2 ** 20;
+/** Files that are fetched at a time, the newest first, so that no number of them can keep the publisher busy for good. */
+const MOST_FILES = 10;
+/** GitHub takes a text of 65,536 characters. With a longer one, no issue would open. */
+const LONGEST_ISSUE = 30_000;
+/** The start of the run. */
+const FILE_NAME = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z\.json$/;
+
+/** One line without control characters, because the machine that measures may have written a part of it. */
+const inOneLine = (message: unknown) =>
+  String(message instanceof Error ? message.message : message)
+    .replace(/[^\x20-\x7e]+/g, ' ')
+    .slice(0, 5000);
 
 function runSync(command: string[], cwd?: string, input?: string): string {
   const [program = '', ...args] = command;
   const { status, stdout, stderr, error } = spawnSync(program, args, {
-    ...{ cwd, input, encoding: 'utf8', timeout: 5 * 60_000, maxBuffer: 2 ** 30 },
+    ...{ cwd, input, encoding: 'utf8', timeout: 5 * 60_000, maxBuffer: MOST_BYTES },
   });
   if (status !== 0) throw new Error(`${program} failed: ${error?.message ?? stderr}`);
   return stdout;
@@ -53,10 +76,17 @@ function attempt<T>(problem: string, action: () => T): T | undefined {
   try {
     return action();
   } catch (error) {
-    console.error(error instanceof Error ? error.message : error);
+    console.error(inOneLine(error));
     problems.push(problem);
     return undefined;
   }
+}
+
+/** As many lines as an issue can hold. */
+function shortened(text: string): string {
+  if (text.length <= LONGEST_ISSUE) return text;
+  const start = text.slice(0, LONGEST_ISSUE);
+  return `${start.slice(0, start.lastIndexOf('\n') + 1 || undefined)}\n\nThere are more problems than an issue can hold.`;
 }
 
 /** Whether a text says where we measure. */
@@ -81,15 +111,31 @@ function fetchNewResults(sshArgs: string[], results: string): void {
   );
   const refused: string[] = [];
   const now = new Date().toISOString().replace(/[:.]/g, '-');
-  for (const name of names?.split('\n') ?? []) {
+  const missing = (names?.split('\n') ?? [])
+    .filter((name) => FILE_NAME.test(name) && !existsSync(join(results, name)))
+    .toSorted()
+    .toReversed();
+  // They would take the place of the real ones every day, for good.
+  const fromTheFuture = missing.filter((name) => name > now);
+  if (fromTheFuture.length > 0) {
+    console.error(
+      `Not published, because their names are times in the future (${fromTheFuture.length}): ${fromTheFuture[0]}`,
+    );
+  }
+  const past = missing.slice(fromTheFuture.length);
+  if (past.length > MOST_FILES) {
+    console.error(`Only the newest ${MOST_FILES} of ${past.length} new files are fetched today.`);
+  }
+  for (const name of past.slice(0, MOST_FILES)) {
     const file = join(results, name);
-    if (!/^\d{4}-\d\d-\d\dT[\dZ-]+\.json$/.test(name) || existsSync(file)) continue;
     let isKept = false;
     try {
-      const text = onMachine(`cat ${remote}/${name}`);
-      if (namesMachine(text, sshArgs)) throw new Error('It says where we measure.');
-      writeFileSync(file, text);
+      writeFileSync(file, onMachine(`cat ${remote}/${name}`));
       const run = readUntrustedRun(file);
+      // What is published is what we have read, and not the file that came.
+      writeRun(file, run);
+      if (namesMachine(readFileSync(file, 'utf8'), sshArgs))
+        throw new Error('It says where we measure.');
       // The names give the order of the nights.
       if (name !== `${run.start.replace(/[:.]/g, '-')}.json`) {
         throw new Error(`The run began at ${run.start}, which its name doesn't say.`);
@@ -97,9 +143,7 @@ function fetchNewResults(sshArgs: string[], results: string): void {
       if (isShort(run)) console.log(`Not published, because it was measured with --short: ${name}`);
       else isKept = isComplete(run) || hoursSince(run, new Date()) > STILL_RUNNING_HOURS;
     } catch (error) {
-      // The message may quote the file, which can hold anything.
-      const why = String(error instanceof Error ? error.message : error);
-      console.error(`Not published: ${name}. ${why.replace(/[^\x20-\x7e]/g, ' ').slice(0, 1000)}`);
+      console.error(`Not published: ${name}. ${inOneLine(error)}`);
       refused.push(name);
     }
     if (!isKept) rmSync(file, { force: true });
@@ -107,9 +151,7 @@ function fetchNewResults(sshArgs: string[], results: string): void {
   // One that was refused stays on the machine. Once a later night is published, nobody has to know any more.
   const newest = readdirSync(results).toSorted().at(-1) ?? '';
   for (const name of refused) {
-    // One from the future would be named every day, for good.
-    if (name > newest && name < now)
-      problems.push(`The results ${name} could not be fetched, or were refused.`);
+    if (name > newest) problems.push(`The results ${name} could not be fetched, or were refused.`);
   }
 }
 
@@ -127,6 +169,7 @@ function fetchAndPublish(folder: string, sshArgs: string[]): Night[] {
   fetchNewResults(sshArgs, results);
 
   const nights = readdirSync(results)
+    .filter((file) => FILE_NAME.test(file))
     .toSorted()
     .toReversed()
     .map((file): Night => {
@@ -157,7 +200,7 @@ const withoutDates = (text: string) => text.replace(/\d{4}-\d\d-\d\d[\dTZ-]*/g, 
  * GitHub tells nobody about a change of its text.
  */
 async function tellProblems(sshArgs: string[]): Promise<void> {
-  const all = problems.join('\n\n');
+  const all = shortened(problems.join('\n\n'));
   const text = namesMachine(all, sshArgs)
     ? 'Something is wrong that must not be said in public. The log has it.'
     : all;
@@ -178,7 +221,7 @@ async function tellProblems(sshArgs: string[]): Promise<void> {
   });
 }
 
-await main(async () => {
+async function publish(): Promise<void> {
   const sshArgs = process.env['NIGHTS_SSH_ARGS']?.split(' ').filter(Boolean) ?? [];
   if (sshArgs.length === 0) {
     throw new Error(
@@ -201,4 +244,10 @@ await main(async () => {
   }
   await tellProblems(sshArgs);
   if (problems.length > 0) throw new Error(problems.join('\n\n'));
-});
+}
+
+await main(() =>
+  publish().catch((error) => {
+    throw new Error(inOneLine(error));
+  }),
+);

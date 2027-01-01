@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ordersIn, type Size } from './database.ts';
-import type { Way } from './results.ts';
+import type { Task, Way } from './results.ts';
 
 /** The rows that requests may use. */
 export interface Stock {
@@ -29,7 +29,7 @@ export function pathInWay(path: string, { option }: Way): string {
 export type Random = () => number;
 
 export interface RequestKind {
-  readonly name: string;
+  readonly name: Task;
   /** Counts up when the request comes to mean something else, because results before and after can't be compared. */
   readonly version: number;
   /** Its part of the whole traffic in percent. With 0, it is only measured alone. */

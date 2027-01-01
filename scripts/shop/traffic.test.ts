@@ -5,7 +5,7 @@ import { ordersIn, type Size, YOUNG } from './database.ts';
 import { productInOpenCart, REQUESTS, type RequestKind, randomOf, trafficOf } from './traffic.ts';
 
 const requests: RequestKind[] = [3, 1].map((share, i) => ({
-  name: `request ${i}`,
+  name: i === 0 ? 'product page' : 'category',
   version: 1,
   share,
   answerNames: /./,

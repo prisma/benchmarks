@@ -1,8 +1,8 @@
 import { cpus, release, totalmem, type } from 'node:os';
 import { commitAt, root } from '../builds.ts';
 import type { Client } from './clients.ts';
-import { POSTGRES_SETTINGS } from './database.ts';
-import { type Run, toolNameOf } from './results.ts';
+import { POSTGRES_SETTINGS } from './postgres-settings.ts';
+import { foreignText, type Run, toolNameOf } from './results.ts';
 
 /** The machine, the settings and so on of a run that begins now. The clients are in the order in which they have their turns. */
 export async function aboutRun(
@@ -15,10 +15,10 @@ export async function aboutRun(
     start,
     benchmarkCommit: await commitAt(root),
     machine: {
-      processor: cpus()[0]?.model ?? 'unknown',
+      processor: foreignText(cpus()[0]?.model ?? 'unknown'),
       cores: cpus().length,
       memoryGb: Math.round(totalmem() / 2 ** 30),
-      system: `${type()} ${release()}`,
+      system: foreignText(`${type()} ${release()}`),
     },
     databaseSettings: POSTGRES_SETTINGS,
     databaseContainer,

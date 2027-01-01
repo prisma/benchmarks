@@ -6,6 +6,7 @@ import { startPostgres } from '../container.ts';
 import { connect, connectWhenReady } from '../database.ts';
 import { type Network, prepareNetwork } from './network.ts';
 import type { MeasuredPostgres } from './postgres.ts';
+import { POSTGRES_SETTINGS } from './postgres-settings.ts';
 
 const sql = (file: string) => readFileSync(join(root, 'shop', file), 'utf8');
 
@@ -62,18 +63,6 @@ export const prepareDatabase = (size: Size): Promise<WithFreshDatabase> =>
     }),
     size,
   );
-
-/** How PostgreSQL runs while it is measured. The results name these settings. */
-export const POSTGRES_SETTINGS = {
-  shared_buffers: '1GB',
-  max_wal_size: '2GB',
-  checkpoint_timeout: '1h',
-  // It would run at another moment for each tool. steps.ts vacuums before each step instead.
-  autovacuum: 'off',
-  // Notes the time of each statement, but only in the step that asks for it (see steps.ts).
-  shared_preload_libraries: 'pg_stat_statements',
-  'pg_stat_statements.track_planning': 'on',
-};
 
 /** The command that starts PostgreSQL with `POSTGRES_SETTINGS`. */
 export const postgresWithSettings = [
