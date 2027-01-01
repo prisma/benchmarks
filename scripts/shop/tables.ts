@@ -365,7 +365,7 @@ function queryTablesOf({ measurements }: Run): string[] {
       ? []
       : [
           tableOf(
-            'RecordCounts in the answer of the server, by model, and those that each tool loads for it, also if the database packed them into the row of another one. "The same" means as many as in the answer. The session of the login check is left out',
+            'Records in the answer of the server, by model, and those that each tool loads for it, also if the database packed them into the row of another one. "The same" means as many as in the answer. The session of the login check is left out',
             withRecords,
             labelOf,
             ({ queries }) => queries && shownLoadedRecords(queries),
