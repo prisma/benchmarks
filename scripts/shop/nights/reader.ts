@@ -7,6 +7,7 @@ import {
   FORMAT,
   type ForeignText,
   foreignText,
+  INDEXES,
   type Measurement,
   type Missing,
   type Queries,
@@ -231,13 +232,16 @@ const conditions = object<Conditions>({
     ...{ customersWithLongHistory: count, productsInLargeCategory: count },
     openOrders: optional(count),
   }),
-  indexes: oneOf(['those of the shop']),
+  indexes: oneOf(INDEXES),
   roundTripMs: number,
   connections: count,
   serverCores: optional(count),
   serverMemoryGb: optional(number),
   taskSize: optional(
-    object<NonNullable<Conditions['taskSize']>>({ name: oneOf(TASK_SIZES), share: number }),
+    object<NonNullable<Conditions['taskSize']>>({
+      name: oneOf(TASK_SIZES),
+      share: optional(number),
+    }),
   ),
   requestTimeoutSeconds: number,
 });

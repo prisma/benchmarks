@@ -57,9 +57,11 @@ const MY_ORDERS = `
   ) items
   order by o.id desc`;
 
-const CUSTOMER_LIST = `
+// These three have the limit in their text, because PostgreSQL then knows how few rows it will read, also when it
+// plans a statement with a name for all values.
+const customerListOf = (limit: number) => `
   select c.*, latest.orders
-  from (select * from "Customer" where id > $1 order by id limit 50) c
+  from (select * from "Customer" where id > $1 order by id limit ${limit}) c
   cross join lateral (
     select coalesce(json_agg(o), '[]') orders
     from (select * from "Order" where "customerId" = c.id order by id desc limit 3) o
@@ -106,15 +108,15 @@ const NEXT_TO_PACK = `
   )
   returning *`;
 
-const LATEST_ORDERS = `
+const latestOrdersOf = (limit: number) => `
   select o.*, json_build_object('name', c.name, 'email', c.email) customer
-  from (select * from "Order" order by id desc limit 20) o join "Customer" c on c.id = o."customerId"
+  from (select * from "Order" order by id desc limit ${limit}) o join "Customer" c on c.id = o."customerId"
   order by o.id desc`;
 
-const ORDERS_BEFORE = `
+const ordersBeforeOf = (limit: number) => `
   select o.*, json_build_object('name', c.name, 'email', c.email) customer
   from (
-    select * from "Order" where id < $1 order by id desc limit 20
+    select * from "Order" where id < $1 order by id desc limit ${limit}
   ) o join "Customer" c on c.id = o."customerId"
   order by o.id desc`;
 
@@ -149,8 +151,8 @@ export const callsOf = (pool: Queryable): Calls => ({
     const orders = rows.map(({ total: _, ...order }) => order);
     return { orders, total: rows[0]?.total ?? 0 };
   },
-  async customerList(after) {
-    const { rows } = await pool.query(CUSTOMER_LIST, [after]);
+  async customerList(after, limit) {
+    const { rows } = await pool.query(customerListOf(limit), [after]);
     for (const { orders } of rows) {
       for (const order of orders) order.placedAt = new Date(order.placedAt);
     }
@@ -169,10 +171,10 @@ export const callsOf = (pool: Queryable): Calls => ({
     const { rows } = await pool.query(NEXT_TO_PACK);
     return rows[0] ?? null;
   },
-  async allOrders(before) {
+  async allOrders(before, limit) {
     const { rows } = await (before === undefined
-      ? pool.query(LATEST_ORDERS)
-      : pool.query(ORDERS_BEFORE, [before]));
+      ? pool.query(latestOrdersOf(limit))
+      : pool.query(ordersBeforeOf(limit), [before]));
     return rows;
   },
   async orderWithTrackingNumber(trackingNumber) {

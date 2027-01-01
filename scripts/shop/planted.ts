@@ -14,6 +14,8 @@ import {
   problemsOf,
   requireNoneUnexpected,
   serverInOtherWays,
+  slowAnswersOf,
+  slowProblemsOf,
 } from './answers.ts';
 import { type Client, prepareClients, type ShopServer, startShop, youngShopOf } from './clients.ts';
 import { ordersIn, prepareDatabase } from './database.ts';
@@ -159,6 +161,7 @@ const clientWithWrongWays: Client = {
     checkout: { role: 'faster option', option: 'fewer calls', code: '' },
     'next order to pack': { role: 'faster option', option: 'one statement', code: '' },
   },
+  slowQueries: { slowWaysIn: 'scripts/shop/planted-ways-app.ts' },
   command: [process.execPath, join(root, 'scripts/shop/planted-ways-app.ts')],
 };
 
@@ -183,3 +186,43 @@ for (const [where, shopOf] of [
     }
   });
 }
+
+test('wrong slow ways are refused, each in every size, and the main ways beside them are not', async () => {
+  const withServerOf = <T>(client: Client, use: (shop: ShopServer) => Promise<T>) =>
+    withFreshDatabase(async ({ url }) => {
+      const shop = await startShop(client, url);
+      try {
+        return await use(shop);
+      } finally {
+        shop.stop();
+      }
+    });
+  const right = requireNoneUnexpected(
+    await withServerOf(reference, (shop) => slowAnswersOf(shop, CHECK_SIZE, 'rightAnswer')),
+  );
+  assert.deepEqual(
+    await withServerOf(reference, (shop) => slowProblemsOf(shop, CHECK_SIZE, right)),
+    [],
+  );
+  const problems = await withServerOf(clientWithWrongWays, (shop) =>
+    slowProblemsOf(shop, CHECK_SIZE, right),
+  );
+  const found = new Set(
+    problems.map(({ question: { task, way }, reason }) => `${task}, ${way.option}, ${reason}`),
+  );
+  assert.deepEqual(
+    [...found].sort(),
+    [
+      // It doesn't have these two.
+      ...['all orders, concurrent lookups, the tool failed'],
+      ...['all orders, offset, wrong answers', 'category, no limit, wrong answers'],
+      'customers with their latest orders, no limit, wrong answers',
+      'customers with their latest orders, queries in a loop, wrong answers',
+    ].sort(),
+  );
+  const sizesOfLoop = problems.filter(
+    ({ question }) => question.way.option === 'queries in a loop',
+  );
+  assert(sizesOfLoop.some(({ answerName }) => answerName.includes('limit=10&')));
+  assert(sizesOfLoop.some(({ answerName }) => answerName.includes('limit=50&')));
+});

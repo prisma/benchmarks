@@ -197,18 +197,30 @@ export interface DueRequest {
   readonly request: PlannedRequest;
 }
 
-/** Random requests by their shares: those that are due in the given seconds, or without end if some are always under way. */
+/**
+ * Random requests by their shares: those that are due in the given seconds, or without end if some are always under
+ * way. With `answers`, exactly so many are due, at random moments within the seconds.
+ */
 export function* trafficOf(
   requests: readonly RequestKind[],
   load: Load,
   seconds: number,
   stock: Stock,
   random: Random,
+  answers?: number,
 ): Generator<DueRequest> {
   const total = requests.reduce((sum, { share }) => sum + share, 0);
+  const moments =
+    answers === undefined
+      ? undefined
+      : Array.from({ length: answers }, () => random() * seconds * 1e6).sort((a, b) => a - b);
   let due = 0;
-  for (;;) {
-    if ('perSecond' in load) {
+  for (let sent = 0; ; sent++) {
+    if (moments) {
+      const moment = moments[sent];
+      if (moment === undefined) return;
+      due = moment;
+    } else if ('perSecond' in load) {
       // Arrivals that don't depend on each other have exponentially distributed gaps.
       due += (-Math.log(1 - random()) / load.perSecond) * 1e6;
       if (due >= seconds * 1e6) return;

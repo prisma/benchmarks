@@ -22,14 +22,16 @@ export interface Calls {
   myOrders(customerId: number): Promise<{ orders: object[]; total: number }>;
   /** Turns a customer's cart into an order, and returns the order. Throws `CheckoutRefused`. */
   checkout(customerId: number, cartId: number): PromiseLike<object>;
-  /** 50 customers after an id, each with the latest 3 orders. */
-  customerList(after: number): PromiseLike<object[]>;
+  /** Some customers after an id, 50 if nothing else is asked for, each with the latest 3 orders. */
+  customerList(after: number, limit: number): PromiseLike<object[]>;
   /** 50 customers after an id, each with how many orders they placed, and what they spent. */
   customersWithSpending(after: number): PromiseLike<object[]>;
   /** Marks the oldest open order that nobody else is taking as being packed, and returns it. */
   takeOrderToPack(): PromiseLike<object | null>;
-  /** The latest 20 orders, or those before an order, each with its customer. */
-  allOrders(before?: number): PromiseLike<object[]>;
+  /** The latest orders, or those before an order, 20 if nothing else is asked for, each with its customer. */
+  allOrders(before: number | undefined, limit: number): PromiseLike<object[]>;
+  /** The same by the number of the page. Only a slow way has it. */
+  allOrdersOnPage?(page: number): PromiseLike<object[]>;
   orderWithTrackingNumber(trackingNumber: string): PromiseLike<object | null>;
   /** Other ways to do some of these tasks, with the same results. A request names the one that it wants. */
   readonly otherWays?: Readonly<Record<string, Partial<Calls>>>;
@@ -91,7 +93,7 @@ async function route(shops: Shops, request: ShopRequest): Promise<Answer> {
   const isYoung = pathname.startsWith(`${YOUNG_PATH}/`);
   const [, kind, id = ''] = (isYoung ? pathname.slice(YOUNG_PATH.length) : pathname).split('/');
   const way = searchParams.get('way');
-  const numberOf = (name: string) => Number(searchParams.get(name) ?? undefined);
+  const numberOf = (name: string, usual = Number.NaN) => Number(searchParams.get(name) ?? usual);
   const page = `${request.method} ${kind}`;
   const usual = await (isYoung ? shops.young() : shops.main);
   const other = way === null ? usual : usual.otherWays?.[way];
@@ -120,16 +122,16 @@ async function route(shops: Shops, request: ShopRequest): Promise<Answer> {
     case 'POST checkout':
       return [201, await calls.checkout(customerId, Number(id))];
     case 'GET customers':
-      return [200, await calls.customerList(numberOf('after'))];
+      return [200, await calls.customerList(numberOf('after'), numberOf('limit', 50))];
     case 'GET spending':
       return [200, await calls.customersWithSpending(numberOf('after'))];
     case 'POST packing':
       return foundOr404(await calls.takeOrderToPack(), 'No open order is free to pack');
-    case 'GET all-orders':
-      return [
-        200,
-        await calls.allOrders(searchParams.has('before') ? numberOf('before') : undefined),
-      ];
+    case 'GET all-orders': {
+      if (searchParams.has('page')) return [200, await calls.allOrdersOnPage?.(numberOf('page'))];
+      const before = searchParams.has('before') ? numberOf('before') : undefined;
+      return [200, await calls.allOrders(before, numberOf('limit', 20))];
+    }
     case 'GET tracking':
       return foundOr404(
         await calls.orderWithTrackingNumber(id),
@@ -189,8 +191,8 @@ function serveOnBun(shops: Shops, bun: Bun): void {
  * Serves the shop on a free port, which it prints, with the web server that each runtime has:
  *   GET /products/<id>, GET /categories/<id>?page=<from 1>,
  *   POST /cart/<product id>, GET /orders, POST /checkout/<cart id>,
- *   and for the staff GET /customers?after=<id>, GET /spending?after=<id>, POST /packing,
- *   GET /all-orders?before=<id> and GET /tracking/<tracking number>.
+ *   and for the staff GET /customers?after=<id>&limit=<number>, GET /spending?after=<id>, POST /packing,
+ *   GET /all-orders?before=<id>&limit=<number> and GET /tracking/<tracking number>.
  * All but the first two need a session, as `authorization: Bearer <token>`. Who belongs to the staff isn't checked.
  * With `way=<name>` in the query of its URL, a request is done in another way, if the tool has one with this name.
  * GET /pool isn't part of the shop: it tells the measurement how busy the connections are.

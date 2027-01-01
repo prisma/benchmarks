@@ -43,6 +43,24 @@ await serve((databaseUrl) => {
           return { ...order, status: 'packing' };
         },
       },
+      /** Leaves the last customer out. */
+      'queries-in-a-loop': {
+        customerList: async (after, limit) => calls.customerList(after, limit - 1),
+      },
+      /** Has a limit, and another one than asked for. */
+      'no-limit': { customerList: async (after) => calls.customerList(after, 7) },
+      /** Begins one page too late. */
+      offset: {
+        async allOrdersOnPage(page) {
+          const { rows } = await pool.query(
+            `select o.*, json_build_object('name', c.name, 'email', c.email) customer
+             from "Order" o join "Customer" c on c.id = o."customerId"
+             order by o.id desc limit 20 offset $1`,
+            [page * 20],
+          );
+          return rows;
+        },
+      },
     },
   };
 });

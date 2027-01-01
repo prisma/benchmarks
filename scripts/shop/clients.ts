@@ -45,6 +45,13 @@ export interface Client {
   readonly requestsWithOptionOnlyAlone?: readonly Task[];
   /** For some requests, by their name, another way to do them. The server has it beside the usual one. It is measured alone, and is no part of the whole traffic. */
   readonly otherWays?: Readonly<Record<string, Way>>;
+  /** If its server also does the cases of cases.ts. */
+  readonly slowQueries?: {
+    /** The file with its slow ways. Without it, the server does only the cases of the latest 3 orders, in its own way. */
+    readonly slowWaysIn?: string;
+    /** Its main way for the customers with their latest orders where the index on the customer is missing, if not the usual one. */
+    readonly withoutCustomerIndex?: Way;
+  };
   /** Its name and version. */
   readonly runtime: string;
   readonly command: string[];
@@ -129,6 +136,13 @@ export async function prepareClients(
           code: 'shop/pg/other-ways.ts',
         },
       },
+      slowQueries: {
+        slowWaysIn: 'shop/pg/slow-ways.ts',
+        withoutCustomerIndex: {
+          ...{ role: 'main', option: 'orders in a second statement' },
+          code: 'shop/pg/other-ways.ts',
+        },
+      },
       app: join(root, 'shop/pg/app.ts'),
     },
     {
@@ -143,6 +157,7 @@ export async function prepareClients(
       tool: prisma7,
       way: { role: 'main', code: 'shop/prisma7/calls.ts' },
       otherWays: fasterWaysFrom('shop/prisma7/other-ways.ts'),
+      slowQueries: { slowWaysIn: 'shop/prisma7/slow-ways.ts' },
       app: join(root, 'shop/prisma7/app.ts'),
     },
     {
@@ -154,6 +169,7 @@ export async function prepareClients(
       },
       app: join(root, 'shop/prisma7/relation-joins-app.ts'),
       requestsAlone: RELATION_JOINS_REQUESTS,
+      slowQueries: {},
     },
   ];
   const failed: FailedBuild[] = [];
@@ -192,6 +208,7 @@ export async function prepareClients(
       ...about,
       way: { role: 'main', code: 'shop/prisma8/calls.ts' },
       otherWays: fasterWaysFrom('shop/prisma8/other-ways.ts'),
+      slowQueries: { slowWaysIn: 'shop/prisma8/slow-ways.ts' },
       app: join(folder, 'app.ts'),
     });
     // Not the first that could be installed, or another build would have the option in such a night.

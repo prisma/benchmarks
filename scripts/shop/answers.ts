@@ -2,6 +2,7 @@ import { setTimeout } from 'node:timers/promises';
 import type pg from 'pg';
 import { type Answers, differences, whereTheyDiffer } from '../check.ts';
 import { connect } from '../database.ts';
+import { type SlowQuestion, slowQuestionsOf } from './cases.ts';
 import { type Client, REQUEST_TIMEOUT_SECONDS, type ShopServer, ToolFailed } from './clients.ts';
 import { type FreshDatabase, ordersIn, type Size, YOUNG } from './database.ts';
 import { pathInWay, productInOpenCart, REQUESTS, tokenOf, trackingNumberOf } from './traffic.ts';
@@ -410,6 +411,36 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
   ).body;
   await fresh.database.query('rollback');
   return answers;
+}
+
+/** The answers to the questions about the slow queries, or, for the first client, what is right for them. */
+export async function slowAnswersOf(
+  shop: ShopServer,
+  size: Size,
+  chosen: 'asked' | 'rightAnswer',
+): Promise<Answers> {
+  const ask = askerOf(shop);
+  const answers: Answers = {};
+  // One after the other, because some answers have several megabytes.
+  for (const question of slowQuestionsOf(shop.client, size)) {
+    const { method, path, token, status } = question[chosen];
+    answers[question.name] = (await ask([status], method, path, token)).body;
+  }
+  return answers;
+}
+
+/** Each question about the slow queries that a server answered wrongly. */
+export async function slowProblemsOf(
+  shop: ShopServer,
+  size: Size,
+  expected: Answers,
+): Promise<(Problem & { readonly question: SlowQuestion })[]> {
+  const questions = slowQuestionsOf(shop.client, size);
+  const own = Object.fromEntries(questions.map(({ name }) => [name, expected[name]]));
+  return problemsOf(own, await slowAnswersOf(shop, size, 'asked')).flatMap((problem) => {
+    const question = questions.find(({ name }) => name === problem.answerName);
+    return question ? [{ ...problem, question }] : [];
+  });
 }
 
 export interface Problem {
