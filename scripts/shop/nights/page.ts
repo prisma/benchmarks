@@ -21,8 +21,9 @@ const byClientOf = ({ measurements }: Run) =>
     clientNameOf(tool, way, conditions.runtime),
   );
 
-/** Whether every server had its turn. */
-export const isComplete = (run: Run) => byClientOf(run).size === run.clientOrder.length;
+const hadAllServers = (run: Run) => byClientOf(run).size === run.clientOrder.length;
+/** Whether every server had its turn, and the run went on to its end. */
+export const isComplete = (run: Run) => hadAllServers(run) && !run.isUnfinished;
 
 const WHAT_HAPPENED = {
   'wrong answers': (tasks: string) => `it gave wrong answers, so it has no figures for ${tasks}`,
@@ -50,9 +51,13 @@ const taskOf = ({ task, way, step }: Pick<Measurement, 'task' | 'way' | 'step'>)
 export function nightProblemsOf(run: Run): string[] {
   const byClient = byClientOf(run);
   const problems: string[] = [];
-  if (!isComplete(run)) {
+  if (!hadAllServers(run)) {
     problems.push(
       `it ended early: ${byClient.size} of ${run.clientOrder.length} servers were measured`,
+    );
+  } else if (run.isUnfinished) {
+    problems.push(
+      'it ended early: every server was measured, but not all of what comes last, which is the new servers, the exports and the memory',
     );
   }
   for (const [client, all] of byClient) {

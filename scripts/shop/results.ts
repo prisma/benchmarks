@@ -152,6 +152,8 @@ export interface Run {
    * of the shops of their own, and don't count here.
    */
   readonly suppliesUsed?: SuppliesUsed;
+  /** Until the last measurement is stored. A run that was stopped keeps it. Older files don't say it. */
+  readonly isUnfinished?: boolean;
   readonly measurements: Measurement[];
 }
 

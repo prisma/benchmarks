@@ -342,6 +342,7 @@ const run = object<Run>({
       object<SuppliesUsed[string]>({ young: optional(supplies), grown: optional(supplies) }),
     ),
   ),
+  isUnfinished: optional(oneOf([true, false])),
   measurements: atLeastOne(measurement),
 });
 

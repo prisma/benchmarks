@@ -322,6 +322,8 @@ await main(async () => {
     );
   const measurements: Measurement[] = [];
   const sqlTexts: Record<string, ForeignText> = {};
+  const store = (state: { readonly isUnfinished?: boolean }) =>
+    writeRun(file, { ...about, sqlTexts, suppliesUsed, ...state, measurements });
   for (const [i, client] of order.entries()) {
     console.error(`${i + 1} of ${order.length}: ${client.name}, about ${minutesOf(client)} min`);
     // Nothing is timed here, so the answers may come without a delay on the network.
@@ -353,7 +355,7 @@ await main(async () => {
     if (client.singleCalls) {
       measurements.push(...(await measureCalls(client, countedCalls.measurements)));
     }
-    writeRun(file, { ...about, sqlTexts, suppliesUsed, measurements });
+    store({ isUnfinished: true });
   }
   // After all others, so that a night that is stopped early loses none of their steps.
   const setting = { clients: mainClientsOf(order), database, limits, plan };
@@ -381,8 +383,9 @@ await main(async () => {
         return withoutPart(setting, stepsOf, error);
       })),
     );
-    writeRun(file, { ...about, sqlTexts, suppliesUsed, measurements });
+    store({ isUnfinished: true });
   }
+  store({});
   console.log(tablesWithMachineOf(readRun(file)));
   console.error(`The results are in ${file}`);
   // A tool that fails at some load is a result. One without any figures points to a mistake of ours.
