@@ -101,14 +101,14 @@ The spec compares Prisma's SQL with SQL that a developer would write to return e
 
 | Pattern | Would hand-written SQL do clearly less work for the same calls? | Has Prisma a better call, or is an index missing? | Cause |
 |---|---|---|---|
-| N+1 loop that reads | no, the calls come one after the other | yes, one call that includes the orders | the app |
+| N+1 loop that reads | no, the calls come one after the other | yes, one call that includes the orders. With [long histories in Prisma 7](#the-loop-and-the-one-call-with-long-histories), only with `relationJoins` | the app |
 | N+1 loop that writes | no, the same | yes, a bulk create | the app |
 | List, or all related records, without a limit | no, all rows were asked for | yes, a limit | the app |
 | Filter without an index | no | an index is missing | the database schema |
 | Latest 3 orders with an index on the customer only | no: one statement for all 50 customers took as long in a try | an index with the order id is missing | the database schema |
 | Latest 3 orders without an index on the customer | yes, about a twentieth of the time (see "The indexes") | an index is missing | the database schema, and Prisma 8, which searches the orders once for each customer |
 | Later page by offset | no, an offset was asked for | yes, a cursor | the app |
-| Later page by offset with related records, Prisma 8 | yes, for a single call: it takes the page first, and looks up the customers of its 20 orders, not of all 20,000 | yes, a cursor | Prisma 8 is inefficient. Only the offset itself, a small part of the time on a far page, is the app's choice |
+| Later page by offset with related records, Prisma 8, and Prisma 7 with `relationJoins` | yes, for a single call: it takes the page first, and looks up the customers of its 20 orders, not of all 20,000 | yes, a cursor. In Prisma 7 also `relationLoadStrategy: 'query'` | Prisma is inefficient. Only the offset itself, a small part of the time on a far page, is the app's choice |
 | Concurrent lookups by id | yes, one query for several calls at the same time | | Prisma 8 lacks batching |
 | Bulk upsert | yes if the calls are made together, no if one after the other | no | Prisma lacks a feature in both cases |
 | Latest 3 orders of many customers, Prisma 7 | yes, for a single call, with the index on customer and order id | | Prisma 7 is inefficient |
@@ -129,7 +129,7 @@ The spec compares Prisma's SQL with SQL that a developer would write to return e
 
 **The rule covers only what queries cost.** A transaction that waits costs others the connection, and not work in the database. What stands between its queries is the app's code, so the cause is the app. Whether a tool protects the app from it is a fact beside that, and no part of the cause: Prisma 7 ends a transaction after 5 seconds, Prisma 8 doesn't (see "Transactions" above), and neither does `pg`.
 
-**Nor does the rule cover the CPU time of the app.** If a call asks for thousands of records, the SQL is right, and the cause is the app. But each tool also has to turn them into objects, and that can take longer with one than with another. So the CPU time stands beside the cause, as a figure of its own. How far the tools differ there, a full run has to show.
+**Nor does the rule cover the CPU time of the app.** If a call asks for thousands of records, the SQL is right, and the cause is the app. But each tool also has to turn them into objects, and [Prisma 8 needs much longer for that](#many-records-in-one-answer) than Prisma 7. So the result says this beside the cause. Otherwise, a reader would think that only the app is to blame.
 
 **The better way for a later page, the cursor, is fine in all tools.** In Prisma 7, a cursor was once reported to read almost the whole table. In 7.10.1, it doesn't: for page 1,000, the database looks at 43 rows, and at 41 with Prisma 8 and `pg`, each with the login check.
 
@@ -159,10 +159,44 @@ We tried all ways with Prisma 7.10.1 and 8.0.1, in a database with the shop's ta
 | Prisma 8, orders first and then the customers | 1.0 | 1.2 | 2.7 |
 | Prisma 8 with a cursor | 0.8 | 0.8 | 0.8 |
 
-- **`relationJoins` in Prisma 7 does the same,** because it joins the customers before the offset. So whoever switches it on for the latest orders of many customers can make far pages of other lists slower.
+- **`relationJoins` in Prisma 7 does the same,** because it joins the customers before the offset. So whoever switches it on for the latest orders of many customers can make far pages of other lists slower. A single call gets the usual way back with `relationLoadStrategy: 'query'`. In another try with the same data, page 1,000 then took 2.1 ms instead of 22, with two statements and the same answer.
 - **It costs more with more related records.** Page 50 of one customer's orders, 10 on a page with their items and products, took 6.5 ms with Prisma 8, and 1.8 with the ids first. It took 2.1 with plain Prisma 7, and 10 with `relationJoins`.
 - **In the shop itself, hardly anything follows from it.** "My orders" shows only the latest 10, without an offset. The category page has one, but the traffic asks only for pages 1 to 3, and for page 3 the ids first gained nothing. For page 20, they took 1.9 ms instead of 3.2.
 - **Why the spec shows the ids first,** and not the orders first: the code stays the same whatever belongs to a row, also if that is a list or has related records of its own.
+
+## The loop and the one call with long histories
+
+[The spec](spec.md#customers-with-many-orders-in-prisma-7) says what follows from this for an app on Prisma 7. We tried the slow pattern and its usual cure with histories of different lengths: 50 customers with their latest 3 orders, in the grown shop, with the shop's own code, Node 24.24.0, Prisma 7.10.1 and 8.0.1, and `pg` 8.23.1. For each length, 50 customers got that many orders, spread evenly over all orders. All ways gave the same answers. Each figure is the response time and the CPU time of the app, in ms, as the median and the mean of 25 requests, one at a time, on a shared machine. Most are the mean of two turns. Raw SQL, `Promise.all`, and Prisma 8 with the better index had only one:
+
+| Index on customer and order id, round trip of 1 ms | 50 orders each | 100 | 200 | 400 | 1,000 |
+|---|---:|---:|---:|---:|---:|
+| `pg`, one statement | 4, 1 | 4, 1 | 4, 1 | 4, 1 | 4, 1 |
+| `pg`, loop | 64, 4 | 64, 4 | 64, 4 | 64, 4 | 64, 4 |
+| Prisma 7, one call | 9, 4 | 13, 7 | 19, 12 | 41, 33 | 120, 93 |
+| Prisma 7, loop | 68, 8 | 68, 8 | 69, 9 | 69, 8 | 69, 9 |
+| Prisma 7, loop with `Promise.all` | 11, 4 | 11, 4 | 11, 4 | 11, 4 | 11, 4 |
+| Prisma 7, the orders in raw SQL | 5, 1 | 5, 1 | 5, 1 | 5, 1 | 5, 1 |
+| Prisma 7 with `relationJoins`, one call | 4, 1 | 4, 1 | 4, 1 | 4, 1 | 4, 1 |
+| Prisma 8, one call | 5, 2 | 6, 3 | 5, 2 | 5, 2 | 5, 2 |
+| Prisma 8, loop | 72, 13 | 74, 13 | 75, 15 | 72, 15 | 72, 13 |
+
+- **With only the index on the customer,** Prisma 7 is nearly the same in both ways. The one call of `relationJoins` then takes 9 ms with 50 orders each, 24 with 200 and 107 with 1,000, nearly all of it in the database, and that of Prisma 8 takes 6, 9 and 19.
+- **At a round trip of 5 ms,** the loop takes 274 to 292 ms with every tool. Prisma 7's one call takes 22 ms with 50 orders each, 33 with 200 and 112 to 140 with 1,000. So it stays ahead in the response time, and its CPU time is about the same as at 1 ms.
+- **Where the two meet in Prisma 7:** at about 600 orders for each customer in the response time at 1 ms, and at about 130 in the CPU time. Both are read off between the measured lengths.
+- **`relationJoins` changes nothing in the loop,** because its calls load no related records.
+
+## Many records in one answer
+
+The same try also read all orders of 50 customers, without a limit, with the index on the customer and a round trip of 1 ms:
+
+| All orders of 50 customers, response time and CPU time in ms | 50 orders each on average | 1,000 each |
+|---|---:|---:|
+| `pg`, packed as JSON by the database | 12, 5 | 158, 97 |
+| Prisma 7 | 17, 12 | 255, 233 |
+| Prisma 7 with `relationJoins` | 21, 8 | 326, 147 |
+| Prisma 8 | 31, 23 | 475, 370 |
+
+**Prisma 8 took almost twice as long as Prisma 7 in both, mostly because of its CPU time.** So an app that reads many records at once gets slower when it moves from Prisma 7. An earlier short run of the shop with five answers for each figure gave the same order, on Node and on Bun. A full run has to confirm how far apart they are.
 
 ## The total of the category page
 
@@ -488,8 +522,8 @@ One process per client and runtime makes the calls through the same functions as
 
 ## Cases and new servers
 
-- **Cases** are those in section 2 of the spec. Each belongs to a task, and runs both ways, on small and on large data, in the grown shop if the table says nothing else, in a random order, those that only read before those that write, because the new rows would lengthen the lists. We take the median of 50 answers. Each client runs its cases at the end of the app's test, on the same server, because that is warm. But they run on fresh copies of both shops: in the copies of the steps before, a fast tool has placed more orders than a slow one, and so would read longer lists. The code of most cases isn't warm yet, as they aren't in the mix. So each way first runs for 5 seconds with as many requests as possible, which don't count: 32 at a time, or 4 where the case runs at fewer than 10 requests per second. With 32, those would wait for over 10 seconds and count as failed. The long-running transaction comes last.
-- **The rate** is 10 requests per second, and lower for all tools and both ways if one of them can't carry that: 1 for the customers with 1,000 orders each, and a lower one than 10, too, for the customers without an index on the customer. In both, Prisma 8 needs about half a second for the slowest answer. So that the index can be compared at the same rate, the 50 customers with the usual index are measured at that rate, too.
+- **Cases** are those in section 2 of the spec. Each belongs to a task, and runs both ways, on small and on large data, in the grown shop if the table says nothing else, in a random order, those that only read before those that write, because the new rows would lengthen the lists. We take the median of 50 answers. The time is divided into as many equal parts, and each request comes at a random moment in the first half of its part. So two requests hardly ever meet. Each client runs its cases at the end of the app's test, on the same server, because that is warm. But they run on fresh copies of both shops: in the copies of the steps before, a fast tool has placed more orders than a slow one, and so would read longer lists. The code of most cases isn't warm yet, as they aren't in the mix. So each way first runs for 5 seconds with as many requests as possible, which don't count: 32 at a time, or 4 where the case runs at fewer than 10 requests per second. With 32, those would wait for over 10 seconds and count as failed. The long-running transaction comes last.
+- **The rate** is 10 requests per second, and lower for all tools and both ways if one of them can't carry that: 1 for the customers with 1,000 orders each, and for the customers without an index on the customer. In both, Prisma 8 needs about half a second for the slowest answer, and without the index so does `relationJoins`. So that the index can be compared at the same rate, the 50 customers with the usual index are measured at 1 per second, too.
 - **Five tasks exist only here:** checking out with a payment, adding 100 new products, loading a supplier's price list, importing a customer, and sales by day. For the last four, what a tool's users would write first gets 250 answers instead of 50, so that they have a p95 like every other task. They have no figures under load, because nobody does them many times a second.
 
 | Task | Case | Small and large | Note |
@@ -512,7 +546,7 @@ One process per client and runtime makes the calls through the same functions as
 - **The cases with many queries** (loops, lookups by id, upserts, nested create) also run with 5 ms distance, both ways, on the large data only.
 - **We record** the response times, the CPU time of the process, and the time in the database that PostgreSQL reports, because each way runs alone. The time of a case isn't divided any further.
 - **New servers:** 20 starts of each client, with the app bundled into one file, from starting Node to the first answer that needed the database. How long a server takes to reach its normal speed follows from the warm-up in the app's test. Lambda and Vercel add a start-up time of their own, which we don't measure.
-- **Time:** about 1 h 15 min on one runtime (calculated). Of this, the eight patterns of the everyday tasks take about 40 minutes: about 9 for each of the four servers with plain calls, and 3 to 4 for `relationJoins`. That includes about a second between two cases, but not the fresh copies. So about 35 minutes are left for the patterns of the five other tasks and for the new servers.
+- **Time:** about 1 h 15 min on one runtime (calculated). Of this, the eight patterns of the everyday tasks take 42 minutes: 9.5 for each of the four servers with plain calls, and 4.1 for `relationJoins`. That includes about a second between two cases, but not the fresh copies. So 33 minutes are left for the patterns of the five other tasks and for the new servers, which may not be enough. The night has room for more: it is stopped only after 12 hours.
 
 ## Queries, and where the time goes
 
@@ -564,7 +598,7 @@ An empty cell means that we don't measure this way. In all but the product page 
 **What a reader may rely on:**
 
 - **The SQL, the number of statements, the longest chain, and the records, rows and bytes returned** follow from the code, the data and the versions, and not from how fast a machine is. They were the same each time that we counted, on one machine, with two exceptions: statements that are sent at the same moment can swap places, and the bytes of a checkout differ by one or two, because the time of the new order isn't always equally long. A short run has other data, so its bytes differ by up to about 5%. Only the chain can come out too long, if the app stands still at the wrong moment in both counts.
-- **The rows looked at** hold only for these data and for the plan that PostgreSQL chose. It chooses by statistics from a random sample, so it can take another plan in another run. They also depend on how many open orders the shop was filled with, which differs between a full and a short run: the next order to pack, prepared, looks at 400,015 rows with the data of a full run, and at 500,015 with those of a short one. That is about the number of orders that are no longer open, which it passes over. So each record has the number of open orders. More rows don't always mean a slower query: for 50 orders with their customers, `pg` looks at 10,101 rows and Prisma 8 at 101, because PostgreSQL chose to read all customers for the join of `pg`. That costs well under a millisecond. Rows that a filter removes count, too, and what a foreign key checks inside PostgreSQL doesn't. Each request is sent 12 times before it is counted, because PostgreSQL may change the plan of a prepared statement from the sixth time on.
+- **The rows looked at** hold only for these data and for the plan that PostgreSQL chose. It chooses by statistics from a random sample, so it can take another plan in another run. They also depend on how many open orders the shop was filled with, which differs between a full and a short run: the next order to pack, prepared, looks at 400,015 rows with the data of a full run, and at 500,015 with those of a short one. That is about the number of orders that are no longer open, which it passes over. So each record has the number of open orders. Rows that a filter removes count, too, and what a foreign key checks inside PostgreSQL doesn't. Each request is sent 12 times before it is counted, because PostgreSQL may change the plan of a prepared statement from the sixth time on.
 - **The division of the time,** described next, is rough if it comes from a short run with about 15 answers for each request.
 
 **At 10 requests per second, we divide the response time of each request** into three parts and a rest. This comes from the step in which each request runs alone:

@@ -43,7 +43,7 @@ These are the thirteen slow patterns, and how each is stored:
 
 | Task | Pattern | What is slow | What stands beside it |
 | --- | --- | --- | --- |
-| List customers with their latest orders | N+1 queries in a loop | a slow way | the main way: one call that includes the orders, with a limit |
+| List customers with their latest orders | N+1 queries in a loop | a slow way | the main way: one call that includes the orders, with a limit. It isn't always the better one [in Prisma 7](spec.md#customers-with-many-orders-in-prisma-7) |
 | The same, and list the products of a category | no limit | a slow way | the main way, with a limit |
 | List customers with their latest orders | the latest 3 orders in one call | the main way of Prisma 7 | its faster option, `relationJoins` |
 | List all orders | offset pagination | a slow way. In Prisma 8, it is slow mostly because Prisma also looks up the customers of the skipped orders | the main way: cursor pagination |
