@@ -454,7 +454,11 @@ async function storedByPayment(
   );
   const pieces = before.lines.reduce((sum, { quantity }) => sum + quantity, 0);
   return rows.length === 0
-    ? { orders: 0, stockTaken: before.stock - after.stock }
+    ? {
+        orders: 0,
+        stockTaken: before.stock - after.stock,
+        keepsTheCart: differences({ lines: before.lines }, { lines: after.lines }).length === 0,
+      }
     : rows.map(({ lines, ...order }) => ({
         status: order.status,
         hasLinesOfCart: differences({ lines: before.lines }, { lines }).length === 0,

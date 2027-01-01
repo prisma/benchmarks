@@ -53,11 +53,11 @@ const HIGHEST_SHARE_OF_FAILED = 0.01;
 const COURSE_EVERY_MS = 5000;
 const POOL_EVERY_MS = 100;
 
+const PAYMENTS = 'payments beside product pages';
 /**
  * Raise the version when the results before and after can't be compared, also when a request gets a new
  * version. Other requests or shares alone don't need it, because those are stored.
  */
-const PAYMENTS = 'payments beside product pages';
 const WHOLE_TRAFFIC = { name: 'whole traffic', version: 2 } as const;
 
 export function missingAfter(error: unknown): Missing {
@@ -143,6 +143,8 @@ export interface Plan {
   readonly aloneSeconds: number;
   /** For each case of a slow query: its warm-up, and how many answers it gets after that. */
   readonly caseWarmUpSeconds: number;
+  /** Of the requests that warm up a case that writes. */
+  readonly shareOfWarmUpRequests: number;
   readonly caseAnswers: number;
   /** The same for the cases that get enough answers for a p95. */
   readonly manyCaseAnswers: number;
@@ -174,6 +176,7 @@ export interface PlannedStep {
 /** So few at once in the warm-up of a case that takes long that none waits 10 seconds for its turn, and has then failed. */
 const FEW_AT_ONCE = { atOnce: 4 };
 const RATE_OF_SHORT_CASES = 5;
+const LONGEST_WARM_UP_SECONDS = 60;
 
 /**
  * The cases of the slow queries, each directly after its own warm-up: in a random order those that only read, then those
@@ -187,15 +190,7 @@ export const slowStepsOf = (plan: Plan, client: Client): PlannedStep[] => {
     all.filter(({ beside }) => beside),
   ].flatMap(shuffled);
   return inOrder.flatMap(
-    ({
-      request,
-      perSecond,
-      beside,
-      hasManyAnswers,
-      sameAs: _,
-      writes: __,
-      ...one
-    }): PlannedStep[] => {
+    ({ request, perSecond, beside, hasManyAnswers, sameAs: _, writes, ...one }): PlannedStep[] => {
       const planned = { ...one, requests: [request] };
       const answers = hasManyAnswers ? plan.manyCaseAnswers : plan.caseAnswers;
       return [
@@ -203,6 +198,9 @@ export const slowStepsOf = (plan: Plan, client: Client): PlannedStep[] => {
           ...{ ...planned, step: 'warm-up', seconds: plan.caseWarmUpSeconds },
           onlyPrepares: 'the next step',
           load: perSecond < RATE_OF_SHORT_CASES ? FEW_AT_ONCE : AS_MANY_AS_POSSIBLE,
+          ...(writes && {
+            answers: Math.ceil(writes.warmUpRequests * plan.shareOfWarmUpRequests),
+          }),
         },
         beside
           ? {
@@ -354,6 +352,11 @@ export function describe(
   const single = requests.map((each) => ({
     task: { name: each.name, version: each.version },
     ...rest,
+    // Only the payments are done in this way, and the product pages beside them as always.
+    ...(step === PAYMENTS &&
+      REQUESTS.some(({ name }) => name === each.name) && {
+        way: { ...rest.way, code: client.way.code },
+      }),
   }));
   const [only] = single;
   if (only !== undefined && isAlone) return [only];
@@ -501,7 +504,9 @@ async function measuringOf(setting: MeasuringOptions) {
       clearInterval(timer);
       states?.stop();
     };
-    const sent = await send(generator, [loadCore], server.url, traffic, load, seconds).finally(() =>
+    // A warm-up with a number of requests takes as long as the tool needs for them.
+    const longest = 'atOnce' in load && planned.answers ? LONGEST_WARM_UP_SECONDS : seconds;
+    const sent = await send(generator, [loadCore], server.url, traffic, load, longest).finally(() =>
       stopWatching(),
     );
     if (!isRunning(shop.pid)) throw new ToolFailed(await shop.howItEnded());

@@ -82,6 +82,7 @@ export function moreCallsOf(db: Database): MoreCalls {
           ),
       }),
 
+    /** The column has to be a `timestamptz`. With a `timestamp`, the days would depend on the time zone of the session. */
     salesByDay: (from, until) =>
       db.query(
         db.sql.public.Order.select('day', (o, fns) =>
@@ -96,9 +97,12 @@ export function moreCallsOf(db: Database): MoreCalls {
       ),
 
     /**
-     * Reserves the products, then asks for the payment, and then confirms or cancels the order. So no connection
-     * waits for the payment service, and nobody pays for what is sold out. A real app also has to cancel the orders
-     * that stay unpaid because it stopped in between.
+     * Reserves the products, then asks for the payment, and then confirms the order, or cancels it and puts its lines back
+     * into the cart. So no connection waits for the payment service, and nobody pays for what is sold out.
+     *
+     * An order stays unpaid if the app stops in between, or if the call of the payment service fails or never answers. The
+     * payment may have gone through then. So a real app first asks the service about such orders. It confirms those that
+     * are paid, and cancels only those of which the service says that they aren't.
      */
     async checkoutWithPayment(customerId, cartId, pay) {
       const { order, items } = await db.transaction((tx) =>
@@ -115,6 +119,11 @@ export function moreCallsOf(db: Database): MoreCalls {
             await tx.orm.public.Product.where({ id: productId }).updateAndCount((p, { fns }) => ({
               stock: fns.add(p.stock, quantity),
             }));
+            // Without a change, so that what the customer has put into the cart meanwhile stays.
+            await tx.orm.public.CartItem.upsert({
+              create: { cartId, productId, quantity },
+              update: {},
+            });
           }
         });
         throw new PaymentRefused();

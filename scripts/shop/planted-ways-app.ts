@@ -124,13 +124,16 @@ await serve((databaseUrl) => {
           return addUpByDay(rows.slice(0, -1));
         },
       },
-      /** Keeps the order when the payment is refused. */
+      /** Empties the cart also when the payment is refused. */
       'payment-in-the-transaction': {
-        checkoutWithPayment: (customerId, cartId, pay) =>
-          paying.checkoutWithPayment(customerId, cartId, async (totalCents) => {
-            await pay(totalCents);
-            return true;
-          }),
+        async checkoutWithPayment(customerId, cartId, pay) {
+          try {
+            return await paying.checkoutWithPayment(customerId, cartId, pay);
+          } catch (error) {
+            await pool.query('delete from "CartItem" where "cartId" = $1', [cartId]);
+            throw error;
+          }
+        },
       },
       /** Begins one page too late. */
       offset: {

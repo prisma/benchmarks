@@ -41,8 +41,8 @@ export interface SlowCase {
   readonly perSecond: number;
   /** Enough answers for a p95. */
   readonly hasManyAnswers?: true;
-  /** It adds or changes rows, so it comes after those that only read. */
-  readonly writes?: true;
+  /** It adds or changes rows, so it comes after those that only read, and every tool warms up with as many requests. */
+  readonly writes?: { readonly warmUpRequests: number };
   /** Requests that other customers send meanwhile. What the case does to these is its result. */
   readonly beside?: { readonly request: RequestKind; readonly perSecond: number };
 }
@@ -53,8 +53,16 @@ const USUAL_RATE = 10;
  * needs half a second for the slowest of them, and two at once would make each other slower.
  */
 const LOW_RATE = 1;
-/** For 100 products, both ways and with every tool: a loop takes longer than the tenth of a second between two requests. */
-const RATE_OF_LONG_WRITES = 5;
+/**
+ * For 100 products and for the sales of 30 days, both ways and with every tool. A loop takes longer than the tenth of a
+ * second between two requests, and Prisma 8 needs about that much CPU time to add up 30 days in the app.
+ */
+const RATE_OF_LONG_CASES = 5;
+/**
+ * How many requests warm up a case that writes. With as many as possible, a fast tool would store many times more rows than
+ * a slow one, and then work in larger tables. The slowest needs about 5 seconds for them.
+ */
+const WARM_UP_REQUESTS = { small: 500, large: 100, payments: 150 };
 
 const ORDERS_PER_PAGE = 20;
 /** Each has 500 products. */
@@ -186,11 +194,15 @@ export function slowCasesOf({ way: ownWay, slowQueries }: Client): SlowCase[] {
     other: Way | undefined,
     { hasManyQueries = false, rateOfLarge = USUAL_RATE } = {},
   ): SlowCase[] => {
-    const conditions = small.post ? { writes: true as const } : {};
-    const inBothWays = (asked: Asked, more: Partial<SlowCase>) => [
-      caseOf(asked, { ...conditions, ...more, way: usual }),
-      ...(other ? [caseOf(asked, { ...conditions, ...more, way: other })] : []),
-    ];
+    const inBothWays = (asked: Asked, more: Partial<SlowCase>) => {
+      const conditions = {
+        ...more,
+        ...(asked.post && {
+          writes: { warmUpRequests: WARM_UP_REQUESTS[asked === small ? 'small' : 'large'] },
+        }),
+      };
+      return [usual, other].flatMap((way) => (way ? [caseOf(asked, { ...conditions, way })] : []));
+    };
     const withP95 = (each: SlowCase): SlowCase =>
       each.way === usual ? { ...each, hasManyAnswers: true } : each;
     return [
@@ -224,7 +236,12 @@ export function slowCasesOf({ way: ownWay, slowQueries }: Client): SlowCase[] {
           ...{ task: 'check out with a payment', size: `${perSecond} checkouts per second` },
           ...{ path: (stock) => `/paid-checkout/${stock.nextCart()}`, post: { status: 201 } },
         },
-        { way, perSecond, writes: true, beside: { request: productPage, perSecond: 10 } },
+        {
+          way,
+          perSecond,
+          writes: { warmUpRequests: WARM_UP_REQUESTS.payments },
+          beside: { request: productPage, perSecond: 10 },
+        },
       );
       const ofOwner =
         (next: RequestKind['next']): RequestKind['next'] =>
@@ -265,14 +282,16 @@ export function slowCasesOf({ way: ownWay, slowQueries }: Client): SlowCase[] {
     caseOf(allOrders(50), { ...lookups, ...far }),
     ...withTrackingNumber('young'),
     ...withTrackingNumber('grown'),
-    ...bothWays([sales('7 days'), sales('30 days')], slowWay('adding up in the app')),
+    ...bothWays([sales('7 days'), sales('30 days')], slowWay('adding up in the app'), {
+      rateOfLarge: RATE_OF_LONG_CASES,
+    }),
     ...bothWays(
       [
         withRows('add new products', '10 products', 'products'),
         withRows('add new products', '100 products', 'products'),
       ],
       slowWay('creates in a loop'),
-      { hasManyQueries: true, rateOfLarge: RATE_OF_LONG_WRITES },
+      { hasManyQueries: true, rateOfLarge: RATE_OF_LONG_CASES },
     ),
     ...bothWays(
       [
@@ -280,7 +299,7 @@ export function slowCasesOf({ way: ownWay, slowQueries }: Client): SlowCase[] {
         withRows('load a price list', '100 products', 'price-list', 200),
       ],
       fasterWrite('one SQL statement'),
-      { hasManyQueries: true, rateOfLarge: RATE_OF_LONG_WRITES },
+      { hasManyQueries: true, rateOfLarge: RATE_OF_LONG_CASES },
     ),
     ...bothWays(
       [
@@ -367,7 +386,7 @@ export function slowQuestionsOf(client: Client, size: Size): SlowQuestion[] {
   };
   // What is stored by one that writes would be in the answers of those that read.
   const readingFirst = slowCasesOf(client).sort(
-    (a, b) => Number(a.writes ?? false) - Number(b.writes ?? false),
+    (a, b) => Number(a.writes !== undefined) - Number(b.writes !== undefined),
   );
   const all = readingFirst.flatMap(({ request, taskSize, way = client.way, sameAs, beside }) =>
     Array.from({ length: TIMES_ASKED }, (_, turn): SlowQuestion => {

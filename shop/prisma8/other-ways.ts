@@ -110,7 +110,10 @@ export function otherWaysOf(db: ReturnType<typeof openDatabase>) {
       },
     },
 
-    /** The whole price list in one SQL statement. */
+    /**
+     * The whole price list in one SQL statement. It fails if a SKU stands in the list twice. And it skips what Prisma
+     * fills in by itself, such as a value that it generates, so such a column has to stand in the SQL, too.
+     */
     'one-SQL-statement': {
       async loadPriceList(lines) {
         const { affectedRows } = await db.execute(
@@ -133,13 +136,16 @@ export function otherWaysOf(db: ReturnType<typeof openDatabase>) {
         db.transaction(async (tx) => {
           const { Customer, Order, OrderItem } = tx.orm.public;
           const stored = await Customer.create(customer);
-          // It returns the orders in the order in which they were given.
-          const created = await Order.select('id').createAll(
+          // Nothing promises that the orders come back in the order given. So each is found by a value that only one
+          // order of this customer has: here, its time. An import often has a number for that.
+          const created = await Order.select('id', 'placedAt').createAll(
             orders.map(({ items: _, ...order }) => ({ ...order, customerId: stored.id })),
           );
           await OrderItem.createAndCount(
-            created.flatMap(({ id }, i) =>
-              (orders[i]?.items ?? []).map((item) => ({ ...item, orderId: id })),
+            created.flatMap(({ id, placedAt }) =>
+              (
+                orders.find((order) => order.placedAt.getTime() === placedAt.getTime())?.items ?? []
+              ).map((item) => ({ ...item, orderId: id })),
             ),
           );
           return stored;

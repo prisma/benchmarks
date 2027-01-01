@@ -113,7 +113,10 @@ export const otherWaysOf = (prisma: PrismaClient) =>
       },
     },
 
-    /** The whole price list in one SQL statement. */
+    /**
+     * The whole price list in one SQL statement. It fails if a SKU stands in the list twice. And it skips what Prisma
+     * fills in by itself, such as `@updatedAt`, so such a column has to stand in the SQL, too.
+     */
     'one-SQL-statement': {
       async loadPriceList(lines) {
         return prisma.$executeRaw`
@@ -130,14 +133,17 @@ export const otherWaysOf = (prisma: PrismaClient) =>
       importCustomer: ({ orders, ...customer }) =>
         prisma.$transaction(async (tx) => {
           const stored = await tx.customer.create({ data: customer });
-          // It returns the orders in the order in which they were given.
+          // Nothing promises that the orders come back in the order given. So each is found by a value that only one
+          // order of this customer has: here, its time. An import often has a number for that.
           const created = await tx.order.createManyAndReturn({
             data: orders.map(({ items: _, ...order }) => ({ ...order, customerId: stored.id })),
-            select: { id: true },
+            select: { id: true, placedAt: true },
           });
           await tx.orderItem.createMany({
-            data: created.flatMap(({ id }, i) =>
-              (orders[i]?.items ?? []).map((item) => ({ ...item, orderId: id })),
+            data: created.flatMap(({ id, placedAt }) =>
+              (
+                orders.find((order) => order.placedAt.getTime() === placedAt.getTime())?.items ?? []
+              ).map((item) => ({ ...item, orderId: id })),
             ),
           });
           return stored;

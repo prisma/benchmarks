@@ -141,6 +141,27 @@ test('the payments come last, each beside product pages', () => {
   assert(reads < writes && writes < first);
 });
 
+test('a case that writes warms up with as many requests in both ways, and all others for as long as planned', () => {
+  const steps = slowStepsOf(plan, client);
+  const warmUps = steps.filter(({ step }) => step === 'warm-up');
+  for (const { requests, answers, taskSize } of warmUps) {
+    const name = requests[0]?.name ?? '';
+    const isLarge = /^(100 products|20 orders)$/.test(taskSize?.name ?? '');
+    const expected = isPayment(requests) ? 150 : isLarge ? 100 : 500;
+    assert.equal(answers, READS.test(name) ? undefined : expected, name);
+  }
+  assert(warmUps.some(({ answers }) => answers === 500));
+});
+
+test('the product pages beside payments name the code that they come from', () => {
+  const step = slowStepsOf(plan, client).findLast(({ requests }) => isPayment(requests));
+  assert(step);
+  const all = describe(step, step.load as Load, client, plan, 'PostgreSQL 1');
+  const codeOf = (task: string) => all.find((each) => each.task.name === task)?.way.code;
+  assert.equal(codeOf('product page'), 'shop/pg/calls.ts');
+  assert.match(codeOf('check out with a payment') ?? '', /(more-calls|slow-ways)\.ts$/);
+});
+
 test('both ways of a case get the same requests at the same moments', () => {
   const steps = slowStepsOf(plan, client).filter(({ step }) => step === 'slow queries');
   const inSlowWay = steps.filter(({ way }) => way?.role === 'slow way');
