@@ -54,6 +54,18 @@
     "cdbf3d04d5ee": "\n            update \"Product\" p set stock = p.stock - line.quantity\n            from (\n              select i.\"productId\", i.quantity\n              from \"OrderItem\" i join \"Product\" p on p.id = i.\"productId\"\n              where i.\"orderId\" = $1\n              order by p.id for no key update of p\n            ) line\n            where p.id = line.\"productId\"",
     "c49f99a0147c": "\n          update \"Order\" set status = 'packing'\n          where id = (\n            select id from \"Order\" where status = 'open' order by id limit 1 for update skip locked\n          )\n          returning *"
   },
+  "suppliesUsed": {
+    "Prisma 7 7.10.1 on Node 24.24.0": {
+      "grown": {
+        "carts": { "used": 20123, "of": 50000 },
+        "openOrders": { "used": 27010, "of": 50000 }
+      },
+      "young": {
+        "carts": { "used": 61, "of": 10000 },
+        "openOrders": { "used": 58, "of": 10000 }
+      }
+    }
+  },
   "measurements": [
     {
       "task": { "name": "checkout", "version": 2 },
@@ -635,7 +647,31 @@
       "missing": {
         "reason": "the tool failed",
         "details": "2 of 40 requests failed. The first: status 500",
-        "failedRequests": { "failed": 2, "sent": 40, "firstFailure": "status 500" }
+        "failedRequests": { "failed": 2, "sent": 40, "firstFailure": "status 500" },
+        "observed": {
+          "responseTimes": [[963, 1], [967, 1]],
+          "sendDelays": [[391, 1], [428, 1]],
+          "pauses": {
+            "delayThresholdMs": 30,
+            "each": [{ "startMs": 120.5, "lengthMs": 2100.25, "delayedAnswers": 2 }]
+          },
+          "machine": {
+            "busyCores": {
+              "server": 0.06,
+              "database": 0.02,
+              "loadGenerator": 0.01,
+              "onLoadCore": 0.007
+            },
+            "stolenCores": 0.014,
+            "connections": {
+              "timesAsked": 9,
+              "averageInUse": 1.5,
+              "timesAllInUse": 1,
+              "timesWaitedFor": 0
+            },
+            "measuredRoundTripMs": [1.1, 1.09]
+          }
+        }
       }
     },
     {

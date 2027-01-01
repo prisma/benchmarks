@@ -2,7 +2,15 @@
 import type pg from 'pg';
 import type { Client } from './clients.ts';
 import { ordersIn, type Size } from './database.ts';
-import { foreignText, type Measurement, type Missing, type Task, type Way } from './results.ts';
+import {
+  foreignText,
+  isSlowCase,
+  type Measurement,
+  type Missing,
+  type Task,
+  type Way,
+  withoutFigures,
+} from './results.ts';
 import {
   type PlannedRequest,
   pathInWay,
@@ -255,9 +263,6 @@ export function slowQuestionsOf(client: Client, size: Size): SlowQuestion[] {
   return [...new Map(all.map((each) => [each.name, each])).values()];
 }
 
-export const isSlowCase = ({ step, conditions: { taskSize } }: Measurement): boolean =>
-  step === 'slow queries' || (taskSize !== undefined && taskSize.share === undefined);
-
 interface SlowProblem {
   readonly question: SlowQuestion;
   readonly reason: Missing['reason'];
@@ -275,7 +280,6 @@ export const withoutWrongCases = (
         isSlowCase(each) && each.task.name === task && each.way.option === way.option,
     );
     if (found === undefined) return each;
-    const { figures: _figures, missing: _missing, ...about } = each;
     const { reason, details } = found;
-    return { ...about, missing: { reason, details: foreignText(details) } };
+    return withoutFigures(each, { reason, details: foreignText(details) });
   });

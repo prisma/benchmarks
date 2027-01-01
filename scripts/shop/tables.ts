@@ -1,11 +1,11 @@
 import { quantile } from '../report.ts';
-import { isSlowCase } from './cases.ts';
 import { type Counts, meanOf, quantileOf, sizeOf } from './counts.ts';
 import { DELAY_THRESHOLD_MS } from './pauses.ts';
 import type { RecordCounts } from './records.ts';
 import {
   DATABASE_CORES,
   type Figures,
+  isSlowCase,
   isWayOfOneRequest,
   type Measurement,
   type Missing,

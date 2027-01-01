@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import {
   appendFileSync,
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -80,6 +81,21 @@ function standIns(t: TestContext) {
     hasIssue: () => existsSync(join(folder, 'issue')),
   };
 }
+
+test('it starts without the packages of the repository, which are not installed where it runs', (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'without-packages-'));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const repository = join(import.meta.dirname, '../../..');
+  for (const name of ['package.json', 'scripts', 'shop'])
+    cpSync(join(repository, name), join(folder, name), {
+      recursive: true,
+      filter: (path) => !path.endsWith('node_modules'),
+    });
+  const { NIGHTS_SSH_ARGS: _, ...env } = process.env;
+  const script = join(folder, 'scripts/shop/nights/publish.ts');
+  const { stderr } = spawnSync(process.execPath, [script], { env, encoding: 'utf8' });
+  assert.match(stderr, /^Set NIGHTS_SSH_ARGS/);
+});
 
 test('a good night is published once, and closes the issue', (t) => {
   const { add, publish, page, hasIssue } = standIns(t);
