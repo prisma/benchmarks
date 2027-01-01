@@ -4,7 +4,7 @@
  * them from here, so that no page claims more than the nights show. It needs no packages.
  */
 
-import type { Measurement, Missing, Run } from './results.ts';
+import { isSlowCase, type Measurement, type Missing, type Run, TOOLS } from './results.ts';
 import { bottleneckOf } from './tables.ts';
 
 /** One night, named by the UTC day on which it began. */
@@ -30,6 +30,8 @@ export type Kind =
   | 'responseTime'
   | 'responseTimeUnderLoad'
   | 'cpuTime'
+  /** At the maximum of the whole traffic, it varies less than anywhere else. */
+  | 'cpuTimeWholeTrafficMaximum'
   | 'maximumWholeTraffic'
   | 'maximumAlone';
 
@@ -54,7 +56,8 @@ export const LIMITS: readonly {
     nightsInARow: 1,
     of: {
       responseTime: { percent: 15, atLeastMs: 0.3 },
-      cpuTime: { percent: 30, atLeastMs: 0.3 },
+      cpuTime: { percent: 30 },
+      cpuTimeWholeTrafficMaximum: { percent: 20 },
       maximumWholeTraffic: { percent: 15 },
       maximumAlone: { percent: 30 },
     },
@@ -84,24 +87,50 @@ const speedOf = (version: string) => {
 const surroundingsOf = ({ databaseContainer: { engine, network } }: Run) =>
   `${engine.split(' ')[0]}, ${network}`;
 
+/** A request within the whole traffic doesn't have the shares in its own record. */
+const sharesIn = ({ measurements }: Run) =>
+  measurements.find(({ task }) => task.name === 'whole traffic' && task.shares)?.task.shares;
+
 /** Nights belong into one median only if this is the same. An unreleased build can be another one every night. */
 function seriesOf(run: Run, { task, tool, conditions, step }: Measurement): string {
   const { runtime, database, ...rest } = conditions;
   return JSON.stringify([
     ...[surroundingsOf(run), speedOf(runtime), speedOf(database), rest, step],
     ...[task, isReleased(tool) ? tool.version : 'not released'],
+    step.startsWith('whole traffic') ? sharesIn(run) : undefined,
   ]);
 }
+
+/** The second one follows from the warm-up, and no record has it as its own reason. */
+export type Reason = Missing['reason'] | 'its server did not run';
 
 /** What a night says: figures, that the tool couldn't carry the load, or nothing about the tool. */
 export interface Seen {
   readonly night: Night;
   readonly measurement?: Measurement;
   readonly countsAs: 'measured' | 'worst' | 'skipped';
-  readonly reason?: Missing['reason'];
+  readonly reason?: Reason;
 }
 
-const WORST: readonly Missing['reason'][] = ['the tool failed', 'above 80% of the maximum'];
+const WORST: readonly Reason[] = [
+  'the tool failed',
+  'its server did not run',
+  'above 80% of the maximum',
+];
+const FAILED: readonly Reason[] = ['the tool failed', 'its server did not run'];
+
+const serverOf = ({ tool, conditions }: Measurement, option: string | undefined) =>
+  JSON.stringify([tool, conditions.runtime, option]);
+
+/** What follows from all records of a night, worked out once, because each of them is asked for often. */
+interface Findings {
+  /** Servers that never started or ended in their warm-up. With failed requests, a server was still there. */
+  readonly didNotRun: ReadonlySet<string>;
+  /** Those that had a warm-up. All other ways are sent to the server of the main way. */
+  readonly servers: ReadonlySet<string>;
+  readonly failedTests: ReadonlySet<string>;
+}
+const findings = new WeakMap<Run, Findings>();
 
 /** What all tools do under the same conditions. At 80% of its maximum, each has another number of requests. */
 const placeOf = ({ task, conditions, step, load }: Measurement) =>
@@ -110,51 +139,73 @@ const placeOf = ({ task, conditions, step, load }: Measurement) =>
     'shareOfMaximum' in load ? { shareOfMaximum: load.shareOfMaximum } : load,
   ]);
 
-const failedTests = new WeakMap<Run, ReadonlySet<string>>();
+/** The slow queries have a server of their own. */
+const isOfMainServer = (each: Measurement) =>
+  !isSlowCase(each) && each.step !== 'counting queries' && each.step !== 'warm-up';
 
-/**
- * Where the test itself failed, and not a tool: every tool failed, such as when no server started, or `pg` answered
- * wrongly. Where only one tool has a result, nobody can tell.
- */
-function failedTestsIn(run: Run): ReadonlySet<string> {
-  const known = failedTests.get(run);
+function reasonOf(
+  each: Measurement,
+  { servers, didNotRun }: Pick<Findings, 'servers' | 'didNotRun'>,
+): Reason | undefined {
+  const reason = each.missing?.reason;
+  if (!isOfMainServer(each) || (reason !== 'the tool failed' && reason !== 'not measured')) {
+    return reason;
+  }
+  const own = serverOf(each, each.way.option);
+  const server = servers.has(own) ? own : serverOf(each, undefined);
+  return didNotRun.has(server) ? 'its server did not run' : reason;
+}
+
+function findingsIn(run: Run): Findings {
+  const known = findings.get(run);
   if (known) return known;
+  const warmUps = run.measurements.filter(({ step }) => step === 'warm-up');
+  const nameOf = (each: Measurement) => serverOf(each, each.way.option);
+  const ofServers = {
+    servers: new Set(warmUps.map(nameOf)),
+    didNotRun: new Set(
+      warmUps
+        .filter(({ missing }) => missing?.reason === 'the tool failed' && !missing.failedRequests)
+        .map(nameOf),
+    ),
+  };
   const places = Map.groupBy(run.measurements, placeOf);
-  const found = new Set(
-    [...places].flatMap(([place, all]) => {
-      const failed = all.filter(({ missing }) => missing?.reason === 'the tool failed');
-      const worked = all.some(
-        ({ figures, missing }) =>
-          figures ||
-          missing?.reason === 'above 80% of the maximum' ||
-          missing?.reason === 'wrong answers',
-      );
-      const isOfAll = !worked && new Set(failed.map(({ tool }) => tool.name)).size > 1;
-      const isPgWrong = all.some(
-        ({ tool, way, missing }) =>
-          tool.name === 'pg' && way.role === 'main' && missing?.reason === 'wrong answers',
-      );
-      return isOfAll || isPgWrong ? [place] : [];
-    }),
-  );
-  failedTests.set(run, found);
+  const failedTests = [...places].flatMap(([place, all]) => {
+    const reasons = all.map((each) => ({ each, reason: reasonOf(each, ofServers) }));
+    const didItsTask = ({ each, reason }: (typeof reasons)[number]) =>
+      each.figures || reason === 'above 80% of the maximum' || reason === 'wrong answers';
+    const failed = new Set(
+      reasons.flatMap(({ each: { tool }, reason }) =>
+        reason && FAILED.includes(reason) && isReleased(tool) ? [tool.name] : [],
+      ),
+    );
+    const isPgWrong = reasons.some(
+      ({ each: { tool, way }, reason }) =>
+        tool.name === 'pg' && way.role === 'main' && reason === 'wrong answers',
+    );
+    const isOfAll = TOOLS.every((tool) => failed.has(tool)) && !reasons.some(didItsTask);
+    return isOfAll || isPgWrong ? [place] : [];
+  });
+  const found = { ...ofServers, failedTests: new Set(failedTests) };
+  findings.set(run, found);
   return found;
 }
 
+/**
+ * The test itself failed, and not a tool, where all three released tools failed, such as when no server started, or where
+ * `pg` answered wrongly. If `pg` has no result there, a failure of both versions of Prisma is theirs.
+ */
 function seenIn(night: Night, measurement: Measurement | undefined): Seen {
-  if (measurement && failedTestsIn(night.run).has(placeOf(measurement))) {
-    const reason = measurement.figures ? 'the test failed' : measurement.missing?.reason;
-    return {
-      ...{ night, measurement, countsAs: 'skipped' },
-      reason: reason === 'the tool failed' || reason === undefined ? 'the test failed' : reason,
-    };
+  if (measurement === undefined) return { night, reason: 'not measured', countsAs: 'skipped' };
+  const found = findingsIn(night.run);
+  const reason = reasonOf(measurement, found);
+  const isWorst = reason !== undefined && WORST.includes(reason);
+  if (found.failedTests.has(placeOf(measurement)) && (measurement.figures || isWorst)) {
+    return { night, measurement, reason: 'the test failed', countsAs: 'skipped' };
   }
-  if (measurement?.figures) return { night, measurement, countsAs: 'measured' };
-  const reason = measurement?.missing?.reason ?? 'not measured';
-  return {
-    ...{ night, reason, countsAs: WORST.includes(reason) ? 'worst' : 'skipped' },
-    ...(measurement && { measurement }),
-  };
+  if (measurement.figures) return { night, measurement, countsAs: 'measured' };
+  const shown = reason ?? 'not measured';
+  return { night, measurement, reason: shown, countsAs: isWorst ? 'worst' : 'skipped' };
 }
 
 const isValid = ({ countsAs }: Seen) => countsAs !== 'skipped';
@@ -195,6 +246,24 @@ function untilEnough<T>(all: readonly T[], counts: (each: T) => boolean): T[] {
 /** The last seven valid nights of a tool, with those between them that say nothing. */
 export const lastNightsOf = (nights: readonly Night[], date: string, find: Finder): Seen[] =>
   untilEnough(seriesUpTo(nights, date, find), isValid);
+
+/**
+ * The same for the highest memory. If the server ended in this step, it may have needed more than it had. If only requests
+ * failed, that says nothing about the memory.
+ */
+export const lastNightsOfMemory = (nights: readonly Night[], date: string, find: Finder): Seen[] =>
+  untilEnough(
+    seriesUpTo(nights, date, find).map((each) =>
+      each.reason === 'the tool failed' && each.measurement?.missing?.failedRequests
+        ? { ...each, countsAs: 'skipped' as const }
+        : each,
+    ),
+    isValid,
+  );
+
+/** The newest night that counts, if it is an older one than that of the answer. */
+export const newestValidOf = (seen: readonly Seen[]): string | undefined =>
+  seen.find(isValid)?.night.date;
 
 /** Takes a figure out of a measurement. */
 export interface Figure {
@@ -242,6 +311,7 @@ export function spreadOf(seen: readonly Seen[], figure: Figure): Spread | undefi
 
 export type State =
   | 'measured'
+  | 'its server does not run'
   | 'fails at this load'
   | 'above 80% of its maximum'
   /** Some nights were too much for it, and too few for one of the two above. */
@@ -249,8 +319,8 @@ export type State =
   /** No night says anything about it. */
   | 'no result';
 
-const countOf = (seen: readonly Seen[], reason: Missing['reason']) =>
-  seen.filter((each) => each.reason === reason).length;
+const countOf = (seen: readonly Seen[], ...reasons: Reason[]) =>
+  seen.filter(({ reason }) => reason && reasons.includes(reason)).length;
 
 /** A tool has a median if fewer than half of its valid nights were too much for it. */
 export function stateOf(seen: readonly Seen[]): State {
@@ -258,7 +328,8 @@ export function stateOf(seen: readonly Seen[]): State {
   const worst = valid.filter(({ countsAs }) => countsAs === 'worst');
   if (valid.length === 0) return 'no result';
   if (worst.length * 2 < valid.length) return 'measured';
-  if (countOf(seen, 'the tool failed') >= NIGHTS_TO_FAIL) return 'fails at this load';
+  if (countOf(seen, 'its server did not run') >= NIGHTS_TO_FAIL) return 'its server does not run';
+  if (countOf(seen, ...FAILED) >= NIGHTS_TO_FAIL) return 'fails at this load';
   if (countOf(seen, 'above 80% of the maximum') >= NIGHTS_TO_FAIL) {
     return 'above 80% of its maximum';
   }
@@ -269,7 +340,7 @@ export interface NightCounts {
   readonly valid: number;
   readonly of: number;
   readonly withoutFigure: readonly {
-    readonly reason: Missing['reason'];
+    readonly reason: Reason;
     readonly nights: number;
     readonly countsAs: 'worst' | 'skipped';
   }[];
@@ -382,6 +453,10 @@ function verdictOfNight(
   if (medians.of === undefined || medians.with === undefined) {
     if (pairs.length === 0 || without === undefined) return { ...about, result: 'too few nights' };
     const worst = seen[without].filter(({ countsAs }) => countsAs === 'worst').length;
+    // Such as after a release that failed on its first night. That says nothing about the nights to come.
+    if (pairs.length < NIGHTS_NEEDED && worst < NIGHTS_TO_FAIL) {
+      return { ...about, result: 'too few nights' };
+    }
     const because = { side: without, state: stateOf(seen[without]), nights: worst };
     return { ...about, result: 'no figure', because };
   }

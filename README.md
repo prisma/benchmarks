@@ -353,11 +353,11 @@ git fetch origin shop-nights && git worktree add .builds/nights origin/shop-nigh
 pnpm shop:answer .builds/nights/results /orm/checkout/postgresql/newest/node/alone
 ```
 
-It writes the answer as JSON and as Markdown, below `.builds/shop-answers`. An address names a page, the database, a night or `newest`, the runtime, and a view such as `alone`, `traffic-400` or `way-fewer-calls`. `/` is all requests at a glance, and `/orm/under-load` the whole traffic. An address that doesn't exist is refused, with those that do. Until the nights count, every answer says that it isn't to be cited.
+It writes the answer as JSON and as Markdown, below `.builds/shop-answers`. An address names a page, the database, a night or `newest`, the runtime, and a view such as `alone`, `traffic-400` or `way-fewer-calls`, which shows one way beside the main one. `/` is all requests at a glance, and `/orm/under-load` the whole traffic. An address that doesn't exist is refused, with those that do. Until the nights count, every answer says that it isn't to be cited.
 
 - **`scripts/shop/verdicts.ts` has the rules for a median and a verdict:** which seven nights count, when a tool fails at a load, and from which difference on one counts as faster. Those for a change over time and for withdrawn results are still missing. Whatever shows results takes them from there. To change a limit, add one with its first night to `LIMITS`, and leave the old one, because answers for earlier nights still name it. [results.md](projects/benchmarks-page/results.md#when-a-tool-counts-as-faster-or-slower) explains them.
 - **`scripts/shop/site/written.ts` has what a person wrote:** the description of each task, and for three of them the cause of a difference and what to write instead.
 - **The code in an answer is that of the newest night,** cut out of its commit. A commit that isn't in the history of your checkout isn't used, so fetch all of it.
-- **No text by others is in an answer.** To show the SQL of a release, read each text and put a copy into `scripts/shop/site/read-sql/<id>.sql`, exactly as it was sent. Only then does a cause count as confirmed, and only as long as the tool sends the same SQL.
+- **No text by others is in an answer.** To show the SQL of a release, read each text and put a copy into `scripts/shop/site/read-sql/<id>.sql`, exactly as it was sent. Only then does a cause count as confirmed, and only as long as the main ways of both versions of Prisma send exactly the SQL by which it was judged.
 - **Only the date of an unreleased build comes from the network,** from GitHub. Without it, the answer leaves it out.
 - **The tests make their nights** from a part of the one of 1 January 2027, `scripts/shop/site/real-night.json.gz`.

@@ -20,10 +20,12 @@ import {
   type Kind,
   LIMITS,
   lastNightsOf,
+  lastNightsOfMemory,
   lastVerdictBefore,
   limitedByOf,
   medianOf,
   type Night,
+  newestValidOf,
   nightCountsOf,
   spreadOf,
   stateOf,
@@ -184,14 +186,26 @@ test('if every tool fails, such as when no server starts, the test failed, and t
           ? without({ figures, ...each }, 'the tool failed')
           : undefined,
     ]);
+  const pgWithout = (reason: 'not measured' | 'not installed') =>
+    nightOf(8, [
+      ...[checkoutOf('Prisma 8', 'the tool failed'), checkoutOf('Prisma 7', 'the tool failed')],
+      checkoutOf('pg', reason),
+    ]);
   const before = nightsWith(checkoutOf, sevenOf(20), sevenOf(16));
   const lastOf = (last: Night) => lastNightsOf([...before, last], dayOf(8), checkouts.of)[0];
   assert.deepEqual(
-    [failed(['Prisma 8', 'Prisma 7', 'pg']), failed(['Prisma 8', 'Prisma 7'])]
+    [
+      failed(['Prisma 8', 'Prisma 7', 'pg']),
+      failed(['Prisma 8', 'Prisma 7']),
+      pgWithout('not measured'),
+      pgWithout('not installed'),
+    ]
       .map(lastOf)
       .map((each) => [each?.reason, each?.countsAs]),
     [
       ['the test failed', 'skipped'],
+      ['the tool failed', 'worst'],
+      ['the tool failed', 'worst'],
       ['the tool failed', 'worst'],
     ],
   );
@@ -363,12 +377,13 @@ test('what limited a maximum is what most nights say', () => {
 });
 
 test('each kind of figure has its own limit, and response times under load have none', () => {
-  const resultsWith = (ofPrisma7: number) => {
-    const nights = nightsWith(checkoutOf, sevenOf(10), sevenOf(ofPrisma7));
+  const resultsWith = (ofPrisma7: number, ofPrisma8 = 10) => {
+    const nights = nightsWith(checkoutOf, sevenOf(ofPrisma8), sevenOf(ofPrisma7));
     const resultOf = (kind: Kind) => verdictOn(nights, dayOf(7), checkouts, kind, time).result;
     return {
       responseTime: resultOf('responseTime'),
       cpuTime: resultOf('cpuTime'),
+      cpuTimeWholeTrafficMaximum: resultOf('cpuTimeWholeTrafficMaximum'),
       maximumWholeTraffic: resultOf('maximumWholeTraffic'),
       maximumAlone: resultOf('maximumAlone'),
       responseTimeUnderLoad: resultOf('responseTimeUnderLoad'),
@@ -378,15 +393,119 @@ test('each kind of figure has its own limit, and response times under load have 
   assert.deepEqual(resultsWith(12), {
     responseTime: 'clear difference',
     cpuTime: 'no clear difference',
+    cpuTimeWholeTrafficMaximum: 'no clear difference',
     maximumWholeTraffic: 'clear difference',
     maximumAlone: 'no clear difference',
     ...underLoad,
   });
+  assert.equal(resultsWith(12.5).cpuTimeWholeTrafficMaximum, 'clear difference');
+  assert.equal(resultsWith(12.5).cpuTime, 'no clear difference');
+  // A short time has to differ by 0.3 ms, too, and CPU time doesn't.
+  const short = resultsWith(0.6, 0.4);
+  assert.deepEqual(
+    [short.responseTime, short.cpuTime],
+    ['no clear difference', 'clear difference'],
+  );
   assert.deepEqual(resultsWith(13.5), {
     responseTime: 'clear difference',
     cpuTime: 'clear difference',
+    cpuTimeWholeTrafficMaximum: 'clear difference',
     maximumWholeTraffic: 'clear difference',
     maximumAlone: 'clear difference',
     ...underLoad,
   });
+});
+
+test('where pg answered wrongly, a load above 80% of the maximum counts as little as any figure', () => {
+  const nights = Array.from({ length: 7 }, (_, i) =>
+    nightOf(i + 1, [
+      checkoutOf('Prisma 8', i < 5 ? 'above 80% of the maximum' : 20),
+      ...(i < 3 ? [checkoutOf('pg', 'wrong answers')] : []),
+    ]),
+  );
+  const seen = lastNightsOf(nights, dayOf(7), checkouts.of);
+  assert.equal(stateOf(seen), 'no median');
+  assert.deepEqual(nightCountsOf(seen), {
+    ...{ valid: 4, of: 7 },
+    withoutFigure: [
+      { reason: 'above 80% of the maximum', nights: 2, countsAs: 'worst' },
+      { reason: 'the test failed', nights: 3, countsAs: 'skipped' },
+    ],
+  });
+});
+
+test('if a server ended in its warm-up, all steps of the night count as worst, and later ones are skipped', () => {
+  const endedIn =
+    (isInWarmUp: boolean): Change =>
+    (each) => {
+      if (each.tool.name !== 'Prisma 8' || each.tool.build === 'dev') return undefined;
+      if (each.step === 'counting queries') return undefined;
+      if (each.step !== 'warm-up') return without(each, 'not measured');
+      const { missing, ...rest } = without(each, 'the tool failed');
+      const { failedRequests: _, ...ended } = missing;
+      return { ...rest, missing: isInWarmUp ? ended : missing };
+    };
+  const on = (isInWarmUp: boolean) =>
+    lastNightsOf([nightOf(1, [endedIn(isInWarmUp)])], dayOf(1), checkouts.of)[0];
+  assert.deepEqual([on(true)?.reason, on(true)?.countsAs], ['its server did not run', 'worst']);
+  assert.deepEqual([on(false)?.reason, on(false)?.countsAs], ['not measured', 'skipped']);
+  const four = Array.from({ length: 7 }, (_, i) => nightOf(i + 1, i < 4 ? [endedIn(true)] : []));
+  assert.equal(stateOf(lastNightsOf(four, dayOf(7), checkouts.of)), 'its server does not run');
+});
+
+test('for the highest memory, a night counts if the server ended, and not if only requests failed', () => {
+  const ended: Change = (each) => {
+    const failed = maximumOf('Prisma 8', 'the tool failed')(each);
+    if (!failed?.missing) return undefined;
+    const { failedRequests: _, ...missing } = failed.missing;
+    return { ...failed, missing };
+  };
+  const countsWith = (change: Change) =>
+    lastNightsOfMemory([nightOf(1, [change])], dayOf(1), maxima.of)[0]?.countsAs;
+  assert.equal(countsWith(ended), 'worst');
+  assert.equal(countsWith(maximumOf('Prisma 8', 'the tool failed')), 'skipped');
+});
+
+test('other shares of the traffic begin a new median, also for a request within it', () => {
+  const inTraffic = finder(
+    ({ tool, way, step, task }) =>
+      tool.name === 'pg' &&
+      way.option === undefined &&
+      step === 'whole traffic' &&
+      task.name === 'checkout',
+  );
+  const otherShares: Change = (each) =>
+    each.task.shares
+      ? { ...each, task: { ...each.task, shares: { ...each.task.shares, checkout: 3 } } }
+      : undefined;
+  const nights = [nightOf(1), nightOf(2), nightOf(3, [otherShares])];
+  assert.equal(lastNightsOf(nights, dayOf(2), inTraffic).length, 2);
+  assert.equal(lastNightsOf(nights, dayOf(3), inTraffic).length, 1);
+  assert.equal(lastNightsOf(nights, dayOf(3), checkouts.of).length, 3);
+});
+
+test('after a release that fails on its first night, the last verdict still stands', () => {
+  const before = nightsWith(checkoutOf, sevenOf(20), sevenOf(16));
+  const failed = nightOf(8, [
+    checkoutOf('Prisma 8', 'the tool failed'),
+    releaseOf('Prisma 8', '8.1.0'),
+  ]);
+  const nights = [...before, failed];
+  assert.deepEqual(
+    [onCheckouts(nights, 8).result, onCheckouts(nights, 8).nights],
+    ['too few nights', 1],
+  );
+  const last = lastVerdictBefore(nights, dayOf(8), checkouts, 'responseTime', time);
+  assert.deepEqual([last?.date, last?.verdict.result], [dayOf(7), 'clear difference']);
+});
+
+test('after seven nights with a failed test, the median is that of the nights before, and their date is known', () => {
+  const nights = nightsWith(
+    checkoutOf,
+    [...sevenOf(20), ...sevenOf<Got>('the test failed')],
+    [...sevenOf(16), ...sevenOf<Got>('the test failed')],
+  );
+  const seen = lastNightsOf(nights, dayOf(14), checkouts.of);
+  assert.equal(spreadOf(seen, time)?.median.toFixed(0), '20');
+  assert.equal(newestValidOf(seen), dayOf(7));
 });

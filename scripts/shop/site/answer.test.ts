@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { countsOf } from '../counts.ts';
 import { foreignText, type Measurement, sqlIdOf, TASKS } from '../results.ts';
 import type { Night } from '../verdicts.ts';
 import { Answers } from './answer.ts';
@@ -304,8 +305,11 @@ test('beside the whole traffic with prepared queries stands the request that it 
   const { keptInMainWay } = viewOf([nightOf(1)], MAXIMUM);
   assert.deepEqual(
     keptInMainWay?.map(({ task, comparison }) => [task, comparison.ofWay, comparison.withWay]),
-    [['next order to pack', 'prepared queries', 'main way']],
+    [['next order to pack', 'prepared statements', 'main way']],
   );
+  const front = answer([nightOf(1)], '/') as FrontPage;
+  assert.equal(front.keptInMainWay?.length, 1);
+  assert.doesNotMatch(markdownOf(front), /makes it slower/);
 });
 
 test('a cause is confirmed only once its SQL has been read, and no longer when the SQL changes', () => {
@@ -324,7 +328,150 @@ test('a cause is confirmed only once its SQL has been read, and no longer when t
     },
   ]);
   const [cause] = viewOf([changed], CHECKOUT, { ...SOURCES, sql }).causes;
-  assert.deepEqual([cause?.confirmed, cause?.because], [false, 'its SQL has changed since']);
+  assert.deepEqual(
+    [cause?.confirmed, cause?.because],
+    [false, 'the SQL that Prisma sends has changed since'],
+  );
+  assert.ok(cause?.notSentAnyMore?.length);
+
+  // If Prisma stops sending a query, the cause may be gone, too.
+  const fewer = nightOf(1, [
+    (each) => {
+      const queries = each.figures?.queries;
+      if (!queries || each.tool.name === 'pg') return undefined;
+      const statements = queries.statements.slice(0, 1);
+      return { ...each, figures: { queries: { ...queries, statements } } };
+    },
+  ]);
+  assert.equal(viewOf([fewer], CHECKOUT, { ...SOURCES, sql }).causes[0]?.confirmed, false);
+});
+
+test('an answer that shows one version of Prisma judges its cause by the SQL of both', () => {
+  const made = viewOf([nightOf(1)], CHECKOUT.replace('alone', 'way-fewer-calls'));
+  assert.deepEqual(made.causes, viewOf([nightOf(1)], CHECKOUT).causes);
+  assert.equal(made.causes[0]?.notSentAnyMore, undefined);
+});
+
+test('a false id in a file does not show SQL that somebody has read', () => {
+  const shownIn = (night: Night) =>
+    viewOf([night], CHECKOUT).queries.flatMap(({ bySize }) =>
+      bySize.flatMap(({ statements }) => statements),
+    );
+  const [id = ''] = shownIn(nightOf(1));
+  const { sqlTexts: texts = {} } = nightOf(1).run;
+  const other = Object.entries(texts).find(([each]) => each !== id)?.[1] ?? foreignText('');
+  const swapped = nightOf(1, [], { sqlTexts: { ...texts, [id]: other } });
+  assert.ok(texts[id]);
+  assert.ok(!shownIn(swapped).includes(id));
+});
+
+test('at another load for each tool, the first sentence says so, with each load', () => {
+  const made = viewOf([nightOf(1)], CHECKOUT.replace('alone', 'traffic-80-percent'));
+  const text = markdownOf(made);
+  assert.match(text, /\*\*Each tool had another load, so these times are not for comparing tools/);
+  assert.match(
+    text,
+    /474.4 ms at 943 requests per second of the whole traffic, held on 0 of 1 night/,
+  );
+});
+
+test('the sentence on two maxima says which way the ratio errs', () => {
+  const sentenceWith = (
+    ofPrisma8: number,
+    limits: readonly ['app' | 'database', 'app' | 'database'],
+  ) => {
+    const nights = Array.from({ length: 7 }, (_, i) =>
+      nightOf(i + 1, [
+        ...[maximumOf('Prisma 8', ofPrisma8), maximumOf('Prisma 7', 1300)],
+        ...[limitedBy('Prisma 8', limits[0]), limitedBy('Prisma 7', limits[1])],
+      ]),
+    );
+    return (
+      markdownOf(viewOf(nights, MAXIMUM))
+        .split('\n')
+        .find((line) => line.startsWith('**The most')) ?? ''
+    );
+  };
+  const better = sentenceWith(1700, ['app', 'database']);
+  assert.match(
+    better,
+    /Prisma 8.0.1 clearly answers more: 1.31 times as many requests per second as Prisma 7.10.1/,
+  );
+  assert.match(better, /This ratio flatters Prisma 8/);
+  assert.match(sentenceWith(1700, ['database', 'app']), /The real ratio may be larger/);
+  assert.match(sentenceWith(1000, ['database', 'app']), /This ratio flatters Prisma 7/);
+  assert.doesNotMatch(sentenceWith(1700, ['app', 'app']), /ratio/);
+});
+
+test('the other runtime, and every other view that an answer names, has an address that is known', () => {
+  const nights = Array.from({ length: 9 }, (_, i) =>
+    nightOf(i + 1, i > 6 ? [releaseOf('Prisma 8', '8.1.0')] : []),
+  );
+  const addressesIn = (value: unknown): string[] =>
+    typeof value !== 'object' || value === null
+      ? []
+      : Object.entries(value).flatMap(([name, each]) =>
+          name === 'address' && typeof each === 'string' ? [each] : addressesIn(each),
+        );
+  const ofWay = viewOf(nights, CHECKOUT.replace('alone', 'way-fewer-calls'));
+  assert.ok(ofWay.maximum?.comparisons.some(({ lastVerdict }) => lastVerdict));
+  const all = allAnswers(nights).filter(({ kind }) => kind !== 'front page');
+  const addresses = new Set(all.flatMap(addressesIn));
+  assert.ok(addresses.size > 5);
+  for (const each of addresses) assert.doesNotThrow(() => addressFrom(each), each);
+
+  const onBun = nightOf(1);
+  const both = {
+    ...onBun,
+    run: {
+      ...onBun.run,
+      measurements: onBun.run.measurements.flatMap((each) => [
+        each,
+        { ...each, conditions: { ...each.conditions, runtime: 'Bun 1.5.0' } },
+      ]),
+    },
+  };
+  const [first] = viewOf([both], CHECKOUT).atOtherConditions;
+  assert.deepEqual(
+    [first?.what, first?.address, first?.figures.length],
+    ['the same on Bun', '/orm/checkout/postgresql/2027-01-01/bun/alone', 3],
+  );
+});
+
+test('an answer whose newest nights gave no figures says so, and from which nights they are', () => {
+  const nights = Array.from({ length: 10 }, (_, i) =>
+    nightOf(
+      i + 1,
+      i < 7
+        ? []
+        : (['Prisma 8', 'Prisma 7', 'pg'] as const).map((name) =>
+            checkoutOf(name, 'the test failed'),
+          ),
+    ),
+  );
+  const made = viewOf(nights, CHECKOUT);
+  assert.equal(made.figures[0]?.nights.newest, dayOf(7));
+  assert.ok(made.notices.some(({ kind }) => kind === 'older figures'));
+  assert.equal(
+    viewOf(nights.slice(0, 7), CHECKOUT).notices.some(({ kind }) => kind === 'older figures'),
+    false,
+  );
+});
+
+test('a 95th percentile from fewer nights than the median says from how many', () => {
+  const few: Change = (each) =>
+    each.figures?.responseTimes && each.tool.name === 'Prisma 8' && each.task.name === 'checkout'
+      ? {
+          ...each,
+          figures: {
+            ...each.figures,
+            responseTimes: countsOf(Array.from({ length: 50 }, () => 20_000)),
+          },
+        }
+      : undefined;
+  const made = viewOf([nightOf(1), nightOf(2, [few])], CHECKOUT);
+  assert.equal(made.figures[0]?.responseTimeMs?.p95?.nights, 1);
+  assert.match(markdownOf(made), /, from 1 night \|/);
 });
 
 test('SQL is shown once all of it has been read, as the copy of the repository', () => {

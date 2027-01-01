@@ -5,7 +5,16 @@
  */
 import { quantile } from '../../report.ts';
 import { quantileOf, sizeOf } from '../counts.ts';
-import { type Measurement, type Run, type Task, TOOLS, WAYS, type Way } from '../results.ts';
+import {
+  type Measurement,
+  plainTextOf,
+  type Run,
+  sqlIdOf,
+  type Task,
+  TOOLS,
+  WAYS,
+  type Way,
+} from '../results.ts';
 import { countedFor, loadedRecordsOf, partsOf } from '../tables.ts';
 import {
   ANSWERS_FOR_P95,
@@ -16,12 +25,14 @@ import {
   isReleased,
   type Kind,
   lastNightsOf,
+  lastNightsOfMemory,
   lastTwoWeeks,
   lastVerdictBefore,
   limitedByOf,
   medianOf,
   NIGHTS_NEEDED,
   type Night,
+  newestValidOf,
   nightCountsOf,
   nightsHeld,
   type Seen,
@@ -55,6 +66,7 @@ import {
   addressOfPage,
   isMaximum,
   isOfView,
+  nameOfWay,
   newestAddressOf,
   RUNTIMES,
   type Runtime,
@@ -91,6 +103,8 @@ interface Place {
   readonly task: Task;
   readonly view: View;
   readonly runtime: Runtime;
+  /** The view whose address shows this, if this one has none. */
+  readonly shownIn?: View;
 }
 
 const ORDER = [...TOOLS].reverse();
@@ -150,6 +164,7 @@ const COMPARED: Record<
   responseTime: { figure: medianTime, digits: toMs },
   responseTimeUnderLoad: { figure: medianTime, digits: toMs },
   cpuTime: { figure: cpuTime, digits: toCpuMs },
+  cpuTimeWholeTrafficMaximum: { figure: cpuTime, digits: toCpuMs },
   maximumWholeTraffic: { figure: throughput, digits: toWhole },
   maximumAlone: { figure: throughput, digits: toWhole },
 };
@@ -178,7 +193,7 @@ const viewText = (
         : "at each tool's maximum",
     `${roundTripMs} ms from the database`,
     ...(shop === 'young' ? ['in the young shop'] : []),
-    ...(option === undefined ? [] : [`"${option}" beside the main way`]),
+    ...(option === undefined ? [] : [`"${nameOfWay(option)}" beside the main way`]),
   ].join(', ');
 
 /** Works out answers for one night. `nights` can have later ones, which don't count. */
@@ -188,6 +203,7 @@ export class Answers {
   readonly #sources: Sources;
   /** Each tool is looked for many times in the same night. */
   readonly #finders = new Map<string, Finder>();
+  readonly #ids = new Map<Run, Map<string, string>>();
 
   constructor(nights: readonly Night[], date: string, sources: Sources) {
     this.#nights = nights.filter((night) => night.date <= date);
@@ -301,7 +317,7 @@ export class Answers {
     const way = seen.find(({ measurement }) => measurement)?.measurement?.way;
     if (way === undefined) throw new Error('A way without any measurement has no place here.');
     return {
-      ...{ name: way.option ?? 'main way', role: way.role },
+      ...{ name: nameOfWay(way.option), role: way.role },
       ...(way.mainWayFor?.length && { mainWayFor: way.mainWayFor }),
     };
   }
@@ -371,9 +387,15 @@ export class Answers {
     const newest = this.#newestOf(seen);
     const isAtShare = view.shareOfMaximum !== undefined;
     const isWhole = place.task === WHOLE_TRAFFIC;
+    const ofTraffic = isWhole ? seen : this.#seen({ ...place, task: WHOLE_TRAFFIC }, subject);
+    const newestValid = newestValidOf(seen);
     const about = {
       ...{ tool: this.#toolOf(seen), way: this.#wayOf(seen), state },
-      nights: { ...nightCountsOf(seen), ...(isAtShare && isWhole && { held: nightsHeld(seen) }) },
+      nights: {
+        ...nightCountsOf(seen),
+        ...(isAtShare && { held: nightsHeld(ofTraffic) }),
+        ...(newestValid !== undefined && newestValid < this.#date && { newest: newestValid }),
+      },
     };
     const source = newest && { source: this.#sourceOf(newest.night, newest.measurement) };
     if (state !== 'measured') return { ...about, ...source };
@@ -381,6 +403,12 @@ export class Answers {
     const time = this.#spread(seen, medianTime, toMs);
     // At this load, a disturbance of the machine is enough for a high one.
     const high = isAtShare ? undefined : this.#spread(seen, p95, toMs);
+    const nightsWith = (figure: Figure) =>
+      seen.filter(
+        ({ countsAs, measurement }) =>
+          countsAs === 'measured' && measurement && figure.of(measurement) !== undefined,
+      ).length;
+    const nightsOfP95 = nightsWith(p95);
     const cpu = this.#spread(seen, cpuTime, toCpuMs);
     const perSecond =
       isMaximum(view) && (isWhole || !waysOfWholeTraffic(view))
@@ -389,15 +417,19 @@ export class Answers {
     const limitedBy = limitedByOf(seen);
     const perMinute = this.#spread(seen, pausesPerMinute, toMs);
     const length = this.#spread(seen, pauseLength, toWhole);
-    const isMemoryOfThisStep = view.name === TRAFFIC_MAXIMUM.name;
-    const highestMemoryMb = isMemoryOfThisStep
-      ? this.#spread(
-          seen.filter(({ countsAs }) => countsAs === 'measured'),
-          memory,
-          toWhole,
-        )
+    const isMemoryOfThisStep = isWhole && view.name === TRAFFIC_MAXIMUM.name;
+    const ofMemory = isMemoryOfThisStep
+      ? lastNightsOfMemory(this.#nights, this.#date, this.#finder(place, subject))
+      : [];
+    const highestMemoryMb = this.#spread(ofMemory, memory, toWhole);
+    const nightsOfMemory = nightCountsOf(ofMemory);
+    const hasOtherNights =
+      JSON.stringify(nightsOfMemory) !== JSON.stringify(nightCountsOf(seen)) && nightsOfMemory;
+    const sentPerSecond = isAtShare ? this.#spread(seen, sent, toWhole) : undefined;
+    const isWithinMaximum = !isWhole && isMaximum(view) && waysOfWholeTraffic(view);
+    const trafficPerSecond = isWithinMaximum
+      ? this.#spread(ofTraffic, throughput, toWhole)
       : undefined;
-    const sentPerSecond = isAtShare && isWhole ? this.#spread(seen, sent, toWhole) : undefined;
     const failed = seen.flatMap(({ measurement, countsAs }) => {
       const some = countsAs === 'measured' ? measurement?.figures?.failedRequests : undefined;
       return some ? [(100 * some.failed) / some.sent] : [];
@@ -406,15 +438,28 @@ export class Answers {
     return {
       ...about,
       ...(sentPerSecond && { sentPerSecond }),
+      ...(trafficPerSecond && { trafficPerSecond }),
       ...(perSecond && {
         ...{ requestsPerSecond: perSecond, limitedBy, atLeast: isAtLeast(limitedBy) },
       }),
-      ...(time && { responseTimeMs: { ...time, ...(high && { p95: high }) } }),
+      ...(time && {
+        responseTimeMs: {
+          ...time,
+          ...(high && {
+            p95: {
+              ...high,
+              ...(nightsOfP95 < nightsWith(medianTime) && { nights: nightsOfP95 }),
+            },
+          }),
+        },
+      }),
       ...(cpu && { cpuMs: cpu }),
       ...(perMinute && {
         pauses: { perMinute, ...(length && { medianLengthMs: length }) },
       }),
-      ...(highestMemoryMb && { highestMemoryMb }),
+      ...(highestMemoryMb && {
+        highestMemoryMb: { ...highestMemoryMb, ...(hasOtherNights && { nights: hasOtherNights }) },
+      }),
       ...(failed.length > 0 && {
         failedRequestsPercent: {
           ...{ highestNight: toRatio(Math.max(...failed)), nights: failed.length },
@@ -430,7 +475,9 @@ export class Answers {
     const sides = { of: this.#finder(place, of), with: this.#finder(place, other) };
     const verdict = verdictOn(this.#nights, this.#date, sides, kind, figure);
     const last =
-      verdict.result === 'too few nights'
+      verdict.result !== 'no verdict on this kind of figure' &&
+      // It stands until there is a new one, also if the new version has failed on most of its first nights.
+      (verdict.nights < NIGHTS_NEEDED || verdict.result === 'too few nights')
         ? lastVerdictBefore(this.#nights, this.#date, sides, kind, figure)
         : undefined;
     const shown = (value: number | undefined) => (value === undefined ? null : digits(value));
@@ -444,7 +491,7 @@ export class Answers {
       result !== 'clear difference' ? null : better === 'of' ? 'better' : 'worse';
     const tools = { of: this.#toolOf(own.of), with: this.#toolOf(own.with) };
     const isSameTool = of.name === other.name;
-    const wayNames = { of: of.option ?? 'main way', with: other.option ?? 'main way' };
+    const wayNames = { of: nameOfWay(of.option), with: nameOfWay(other.option) };
     const isOfMaxima = kind === 'maximumWholeTraffic' || kind === 'maximumAlone';
     const limitedBy = {
       of: limitedByOf(verdict.seen.of),
@@ -493,7 +540,10 @@ export class Answers {
               ratio: toRatio(last.verdict.ratio),
               versions: versionsIn(last.verdict),
               night: last.date,
-              address: textOfAddress({ page: 'view', ...place, night: last.date }),
+              address: textOfAddress({
+                ...{ page: 'view', task: place.task, runtime: place.runtime },
+                ...{ view: place.shownIn ?? place.view, night: last.date },
+              }),
             },
     };
   }
@@ -525,7 +575,9 @@ export class Answers {
     } else if (view.shareOfMaximum === undefined) {
       kinds.push(inTraffic ? 'responseTimeUnderLoad' : 'responseTime');
     }
-    if ((isWhole || !inTraffic) && view.shareOfMaximum === undefined) kinds.push('cpuTime');
+    if ((isWhole || !inTraffic) && view.shareOfMaximum === undefined) {
+      kinds.push(isWhole && isMaximum(view) ? 'cpuTimeWholeTrafficMaximum' : 'cpuTime');
+    }
     const dev = figures.filter(({ tool }) => !tool.released);
     const none = 'no verdict on this kind of figure';
     const has = (wanted: (each: ShownFigure) => unknown) => figures.some((each) => wanted(each));
@@ -565,6 +617,7 @@ export class Answers {
     const from = [...used].sort()[0] ?? this.#date;
     const days = (Date.parse(this.#date) - Date.parse(from)) / DAY_MS;
     const there = new Set(this.#nights.map(({ date }) => date));
+    const older = this.#olderFigures(places);
     const absent = Array.from({ length: days }, (_, i) => dayAfter(from, i)).filter(
       (day) => !there.has(day),
     );
@@ -578,6 +631,7 @@ export class Answers {
       },
       notices: [
         ...(TRIAL === undefined ? [] : [{ kind: 'trial' as const, text: TRIAL }]),
+        ...(older === undefined ? [] : [{ kind: 'older figures' as const, text: older }]),
         ...(absent.length === 0
           ? []
           : [
@@ -589,6 +643,25 @@ export class Answers {
             ]),
       ],
     };
+  }
+
+  /** So that nobody takes figures of older nights for those of this one. */
+  #olderFigures(places: readonly Place[]): string | undefined {
+    const validOf = places.flatMap((place) =>
+      this.#subjects(place).shown.map((subject) =>
+        this.#seen(place, subject).flatMap(({ countsAs, night }) =>
+          countsAs === 'skipped' ? [] : [night.date],
+        ),
+      ),
+    );
+    const some = validOf.filter(([newest]) => newest !== undefined);
+    const old = some.filter(([newest = '']) => newest < this.#date);
+    if (old.length === 0) return undefined;
+    if (old.length < some.length) {
+      return 'The newest nights say nothing about some tools, so their figures come from older nights only. Where the valid nights stand, the newest of them is named.';
+    }
+    const dates = old.flat().sort();
+    return `The newest nights gave no figures. All figures here come from older ones, from ${dates[0]} to ${dates.at(-1)}.`;
   }
 
   #newestFile(): string {
@@ -671,6 +744,17 @@ export class Answers {
     });
   }
 
+  /** Worked out from the text. Otherwise, a false id in a file could show SQL that somebody has read, and that nobody sent. */
+  #idIn(run: Run, id: string): string {
+    const known = this.#ids.get(run) ?? new Map<string, string>();
+    this.#ids.set(run, known);
+    const text = run.sqlTexts?.[id];
+    const found =
+      known.get(id) ?? (text === undefined ? 'its text is missing' : sqlIdOf(plainTextOf(text)));
+    known.set(id, found);
+    return found;
+  }
+
   #queries(place: Place): ViewAnswer['queries'] {
     return this.#subjects(place).shown.flatMap((subject) => {
       const seen = this.#seen(place, subject);
@@ -692,7 +776,7 @@ export class Answers {
                 ...{ recordsLoaded: loadedRecordsOf(statements), recordsInAnswer },
               }),
               bytes: sum(statements.map(({ bytesReturned }) => bytesReturned)),
-              statements: statements.map(({ id }) => id),
+              statements: statements.map(({ id }) => this.#idIn(night.run, id)),
               source: this.#sourceOf(night, each),
             },
           ];
@@ -756,50 +840,72 @@ export class Answers {
 
   #atOtherConditions({ task, view, runtime }: Place): ViewAnswer['atOtherConditions'] {
     const neighbours = [ALONE, ALONE_YOUNG, ALONE_MAXIMUM, ...TRAFFIC.slice(-2, -1)];
-    return [...neighbours, TRAFFIC_MAXIMUM, TRAFFIC_MAXIMUM_5MS]
+    const onOther = runtime === 'node' ? 'bun' : 'node';
+    const others = [...neighbours, TRAFFIC_MAXIMUM, TRAFFIC_MAXIMUM_5MS]
       .filter((each) => each.name !== view.name && viewsOf(task).includes(each))
-      .flatMap((other) => {
-        const place = { task, view: other, runtime };
-        const mains = this.#subjects(place).shown.filter(
-          (each) => each.released && each.option === undefined,
-        );
-        if (mains.length === 0) return [];
-        const figures = mains.map((subject) => this.#figure(place, subject));
-        const isOfMaximum = figures.some((each) => each.requestsPerSecond);
-        return [
-          {
-            address: textOfAddress({ page: 'view', ...place, night: this.#date }),
-            what: viewText(other),
-            figure: isOfMaximum ? ('requestsPerSecond' as const) : ('medianMs' as const),
-            figures: figures.map((each) => {
-              const spread = isOfMaximum ? each.requestsPerSecond : each.responseTimeMs;
-              return {
-                ...{ tool: each.tool, state: each.state },
-                ...(spread && { median: spread.median }),
-                ...(isOfMaximum && each.atLeast && { atLeast: true as const }),
-                ...(each.source !== undefined && { source: each.source }),
-              };
-            }),
-          },
-        ];
-      });
+      .map((other) => ({ place: { task, view: other, runtime }, what: viewText(other) }));
+    return [
+      {
+        place: { task, view, runtime: onOther },
+        what: `the same on ${RUNTIMES[onOther]}`,
+      } as const,
+      ...others,
+    ].flatMap(({ place, what }) => {
+      const ways = this.#subjects(place).shown.filter(
+        (each) => each.released && (each.option === undefined || each.option === view.option),
+      );
+      if (ways.length === 0) return [];
+      const figures = ways.map((subject) => this.#figure(place, subject));
+      const isOfMaximum = figures.some((each) => each.requestsPerSecond);
+      const hasOtherLoads = isMaximum(place.view) || place.view.shareOfMaximum !== undefined;
+      return [
+        {
+          address: textOfAddress({ page: 'view', ...place, night: this.#date }),
+          what,
+          figure: isOfMaximum ? ('requestsPerSecond' as const) : ('medianMs' as const),
+          ...(hasOtherLoads && !isOfMaximum && { otherLoads: true as const }),
+          figures: figures.map((each) => {
+            const spread = isOfMaximum ? each.requestsPerSecond : each.responseTimeMs;
+            return {
+              ...{ tool: each.tool, state: each.state },
+              ...(each.way.role !== 'main' && { way: each.way.name }),
+              ...(spread && { median: spread.median }),
+              ...(isOfMaximum && each.atLeast && { atLeast: true as const }),
+              ...(each.source !== undefined && { source: each.source }),
+            };
+          }),
+        },
+      ];
+    });
   }
 
-  #causes(task: Task, queries: ViewAnswer['queries']): ViewAnswer['causes'] {
-    const sentNow = new Set(
-      queries
-        .filter(({ tool, way }) => tool.released && tool.name !== 'pg' && way.role === 'main')
-        .flatMap(({ bySize }) => bySize.flatMap(({ statements }) => statements)),
+  /** By the SQL that the main ways of both versions of Prisma send for the task, whatever the answer shows. */
+  #causes({ task, runtime }: Place): ViewAnswer['causes'] {
+    const causes = CAUSES[task] ?? [];
+    if (causes.length === 0) return [];
+    const ofPrisma = this.#queries({ task, runtime, view: ALONE }).filter(
+      ({ tool, way }) => tool.released && tool.name !== 'pg' && way.role === 'main',
     );
-    return (CAUSES[task] ?? []).map((cause) => {
-      const isChanged = [...sentNow].some((id) => !cause.judgedQueries.includes(id));
+    const sentNow = new Set(
+      ofPrisma.flatMap(({ bySize }) => bySize.flatMap(({ statements }) => statements)),
+    );
+    return causes.map((cause) => {
+      const gone = cause.judgedQueries.filter((id) => !sentNow.has(id));
+      const isSame = gone.length === 0 && sentNow.size === new Set(cause.judgedQueries).size;
       const isRead = cause.judgedQueries.every((id) => this.#sources.sql.has(id));
-      const because = isChanged
-        ? 'its SQL has changed since'
-        : isRead
-          ? undefined
-          : 'its SQL has not been read yet';
-      return { ...cause, confirmed: because === undefined, ...(because && { because }) };
+      const because =
+        ofPrisma.length < 2
+          ? 'the SQL of both versions of Prisma is not known for these nights'
+          : !isSame
+            ? 'the SQL that Prisma sends has changed since'
+            : isRead
+              ? undefined
+              : 'its SQL has not been read yet';
+      return {
+        ...{ ...cause, confirmed: because === undefined },
+        ...(because !== undefined && { because }),
+        ...(ofPrisma.length >= 2 && gone.length > 0 && { notSentAnyMore: gone }),
+      };
     });
   }
 
@@ -844,12 +950,20 @@ export class Answers {
   #foot(task: Task | undefined, view: View | undefined, leftOut: readonly Subject[]): Foot {
     const isOfMaximum = view === undefined || isMaximum(view) || task === WHOLE_TRAFFIC;
     const isAlone = view !== undefined && !waysOfWholeTraffic(view);
+    // Without a task, it is the front page.
+    const hasLittleTraffic = view?.step === 'alone, little traffic' || task === undefined;
     const hasMemory = view === undefined || view.name === TRAFFIC_MAXIMUM_5MS.name;
     return {
       meaning: {
-        carriesOver: [MEANING.queries, MEANING.distance],
+        carriesOver: [
+          MEANING.queries,
+          MEANING.distance,
+          ...(hasLittleTraffic ? [MEANING.littleTraffic] : []),
+          MEANING.cpuTime,
+        ],
         doesNotCarryOver: [
           ...[MEANING.machine, MEANING.ownCode],
+          ...(hasLittleTraffic && view !== undefined ? [] : [MEANING.underLoad]),
           ...(isOfMaximum ? [MEANING.upperBound] : []),
         ],
       },
@@ -860,7 +974,7 @@ export class Answers {
           ? [NOT_MEASURED.memoryOverTime, NOT_MEASURED.coldStart, NOT_MEASURED.singleCalls]
           : []),
         ...leftOut.map(({ name, option }) => ({
-          what: `${name} with ${option} here`,
+          what: `${name} with ${nameOfWay(option)} here`,
           reason: 'left out on purpose',
         })),
         ...[NOT_MEASURED.databases, NOT_MEASURED.orms],
@@ -914,11 +1028,11 @@ export class Answers {
       queries,
       code: this.#code(place, isWhole ? (Object.keys(shares) as Task[]) : [task]),
       sql: this.#sql(queries),
-      causes: this.#causes(task, queries),
+      causes: this.#causes(place),
       whatToWrite:
         better && betterView
           ? {
-              ...better,
+              ...{ ...better, way: nameOfWay(better.way) },
               page: textOfAddress({
                 ...{ page: 'view', task, runtime, view: betterView, night: this.#date },
               }),
@@ -946,6 +1060,7 @@ export class Answers {
       task,
       runtime,
       view: { ...ALONE_MAXIMUM, name: `maximum of ${option}`, option },
+      shownIn: ALONE_MAXIMUM,
     };
     const { figures, comparisons, withoutComparison } = this.#part(atMaximum);
     if (figures.length === 0) return undefined;
@@ -1000,6 +1115,7 @@ export class Answers {
       ...{ task, percent, ...this.#onBoth(task, ALONE) },
     }));
     const places = [...ofTasks, ...whole].flatMap((each) => each.places);
+    const kept = this.#keptInMainWay(whole[0]?.places ?? []);
     /** The front page answers whether to take Prisma 8 or 7. The rest stands on the page of each task. */
     const isOfVersions = (kind: Kind) => (each: Comparison) =>
       each.figure === kind &&
@@ -1025,6 +1141,7 @@ export class Answers {
           .filter(isOfVersions('maximumWholeTraffic'))
           .map((each) => ({ roundTripMs, ...each })),
       ),
+      ...(kept?.length && { keptInMainWay: kept }),
       ...this.#foot(undefined, undefined, []),
     };
   }

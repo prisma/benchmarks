@@ -4,13 +4,14 @@
  */
 import type { Task, Way } from '../results.ts';
 
-/** Shown on every answer until the limits come from seven real nights, and results may be cited. */
+/**
+ * Shown on every answer until the limits come from seven real nights, and results may be cited. Before it goes, it needs a
+ * last night: otherwise, whoever makes the answers for the trial nights again makes them citable.
+ */
 export const TRIAL: string | undefined = 'From a trial night. Not to be cited.';
 
 interface TaskText {
   readonly name: string;
-  /** How a sentence names it, as in "takes 18.5 ms for a checkout". */
-  readonly once: string;
   /** What developers call this kind of query. */
   readonly term: string;
   readonly description: string;
@@ -24,17 +25,16 @@ const reading = { text: 'Reading data', href: `${DOCS}/fundamentals/reading-data
 const transactions = { text: 'Transactions', href: `${DOCS}/fundamentals/transactions` };
 const SESSION = 'It also checks who is logged in.';
 
+/** The names and descriptions of the tasks, for pages and answers. The key is the name in the results and never changes. */
 export const TASK_TEXTS: Partial<Record<Task, TaskText>> = {
   'product page': {
-    name: 'Open a product page',
-    once: 'a product page',
+    name: 'Product page',
     term: 'One record with several relations',
     description: 'Reads a product with its stored rating, its pictures and its latest 5 reviews.',
     documentation: [relations],
   },
   category: {
-    name: 'List the products of a category',
-    once: 'a page of a category',
+    name: 'Category page',
     term: 'Pagination with total count',
     description:
       'Reads 20 products of a category, each with its main picture, and how many there are in the category. A product can be in several categories. The pages are the first three.',
@@ -42,63 +42,54 @@ export const TASK_TEXTS: Partial<Record<Task, TaskText>> = {
   },
   'add to cart': {
     name: 'Add to cart',
-    once: 'adding a product to the cart',
     term: 'Shopping cart update',
     description: `Reads the product, adds it to the cart or raises its quantity there, and reads the cart. ${SESSION}`,
     documentation: [{ text: 'Writing data', href: `${DOCS}/fundamentals/writing-data` }],
   },
   'my orders': {
-    name: 'List my orders',
-    once: 'a list of my orders',
+    name: 'Order history',
     term: 'Nested relations',
     description: `Reads a customer's latest 10 orders with their items and products, and how many orders the customer has. ${SESSION}`,
     documentation: [relations],
   },
   checkout: {
-    name: 'Check out',
-    once: 'a checkout',
+    name: 'Checkout',
     term: 'Transaction with several writes',
     description: `In one transaction: creates an order with 1 to 5 items, reduces the stock of each product, and empties the cart. ${SESSION}`,
     documentation: [transactions],
   },
   'customers with their latest orders': {
-    name: 'List customers with their latest orders',
-    once: 'a list of customers with their latest orders',
+    name: 'Customers with their latest orders',
     term: 'Latest related records of each row',
     description: `Reads 50 customers, each with the latest 3 orders. ${SESSION}`,
     documentation: [relations],
   },
   'customers with what they spent': {
-    name: 'List customers with what they spent',
-    once: 'a list of customers with what they spent',
+    name: 'Customers with their total spend',
     term: 'Counts and sums of related records',
     description: `Reads 50 customers, each with the number and the sum of their orders. ${SESSION}`,
     documentation: [relations],
   },
   'next order to pack': {
-    name: 'Take the next order to pack',
-    once: 'taking the next order to pack',
+    name: 'Next order to pack',
     term: 'Job queue with SKIP LOCKED',
     description: `Locks the oldest open order that nobody else has locked, and marks it as being packed. ${SESSION}`,
     documentation: [transactions],
   },
   'all orders': {
-    name: 'List all orders',
-    once: 'a page of all orders',
+    name: 'All orders',
     term: 'List with a to-one relation',
     description: `Reads 20 orders, the latest or those before a given one, each with its customer. ${SESSION}`,
     documentation: [relations, reading],
   },
   'order by tracking number': {
-    name: 'Find an order by its tracking number',
-    once: 'finding an order by its tracking number',
+    name: 'Order by tracking number',
     term: 'Lookup by an indexed column',
     description: `Finds one order by a column that has an index. ${SESSION}`,
     documentation: [reading],
   },
   'whole traffic': {
     name: 'The whole traffic of the shop',
-    once: 'a request',
     term: 'App under load',
     description:
       'Eight everyday tasks of an online shop, mixed as its customers and staff send them.',
@@ -184,14 +175,21 @@ export const WHAT_TO_WRITE: Partial<Record<Task, BetterWay>> = {
 
 export const MACHINE = 'an ordinary virtual machine that shares its processor with other programs';
 
-/** What a result says about an app of the reader. */
+/** What a result says about an app of the reader. From projects/benchmarks-page/spec.md, "What carries over". */
 export const MEANING = {
-  queries: 'The number of queries is usually the same in your app.',
+  queries: 'The number of queries is usually the same in a similar app.',
   distance:
     'Each query that waits for another adds one round trip to the database. So a tool with more of them loses more if your database is further away.',
-  machine: 'The milliseconds, because they depend on the machine.',
+  littleTraffic:
+    'With little traffic, the response time is roughly the same in a similar app under similar conditions, plus the time of your own code.',
+  underLoad:
+    'Under load, the response time of a similar app is longer, because its requests also wait for your own code on the same CPU core.',
+  cpuTime:
+    'The CPU time that a tool adds to a request is roughly the same in a similar app on a similar machine.',
+  machine:
+    'On another machine, the milliseconds and the maximum are others. The difference between the tools in percent stays roughly the same.',
   ownCode:
-    'The time of your own code, which comes on top with each tool and brings them closer together.',
+    'In your app, this difference is smaller than here, because your own code takes the same time with each tool.',
   upperBound: 'The maximum is an upper bound: a real app does more work for each request.',
 } as const;
 

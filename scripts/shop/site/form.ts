@@ -20,7 +20,8 @@ export interface ShownWay {
 }
 
 export interface ResponseTime extends Spread {
-  readonly p95?: Spread;
+  /** Nights with under 200 answers have none, so it may come from fewer. */
+  readonly p95?: Spread & { readonly nights?: number };
 }
 
 export interface ShownFigure {
@@ -28,16 +29,23 @@ export interface ShownFigure {
   readonly tool: Tool;
   readonly way: ShownWay;
   readonly state: State;
-  readonly nights: NightCounts & { readonly held?: number };
+  readonly nights: NightCounts & {
+    readonly held?: number;
+    /** The newest night that counts here, if the newer ones say nothing about the tool. */
+    readonly newest?: string;
+  };
   /** With 80% of its maximum, each tool has another load, so this says which. */
   readonly sentPerSecond?: Spread;
+  /** For a task within the traffic, at the maximum: how much of the whole traffic the server answered. */
+  readonly trafficPerSecond?: Spread;
   readonly requestsPerSecond?: Spread;
   readonly limitedBy?: LimitedBy;
   readonly atLeast?: boolean;
   readonly responseTimeMs?: ResponseTime;
   readonly cpuMs?: Spread;
   readonly pauses?: { readonly perMinute: Spread; readonly medianLengthMs?: Spread };
-  readonly highestMemoryMb?: Spread;
+  /** A night on which the server ended counts here, and one on which only requests failed doesn't. */
+  readonly highestMemoryMb?: Spread & { readonly nights?: NightCounts };
   /** If some failed, but too few to count as a failure of the tool. */
   readonly failedRequestsPercent?: { readonly highestNight: number; readonly nights: number };
   readonly averageQueries?: number;
@@ -112,7 +120,7 @@ export interface ShownCode {
 
 export interface Notice {
   /** `withdrawn` and `corrected` will also say when, why, and where to look instead. */
-  readonly kind: 'trial' | 'nights missing' | 'withdrawn' | 'corrected';
+  readonly kind: 'trial' | 'nights missing' | 'older figures' | 'withdrawn' | 'corrected';
   readonly text: string;
   readonly nights?: readonly string[];
 }
@@ -207,7 +215,12 @@ export interface ViewAnswer extends Head, Part, Foot {
     readonly reason?: string;
     readonly source: string;
   } | null;
-  readonly causes: readonly (Cause & { readonly confirmed: boolean; readonly because?: string })[];
+  readonly causes: readonly (Cause & {
+    readonly confirmed: boolean;
+    readonly because?: string;
+    /** What the cause was judged by, and the main ways of Prisma don't send any more. */
+    readonly notSentAnyMore?: readonly string[];
+  })[];
   readonly whatToWrite: {
     readonly way: string;
     readonly text: string;
@@ -228,8 +241,11 @@ export interface ViewAnswer extends Head, Part, Foot {
     readonly address: string;
     readonly what: string;
     readonly figure: 'medianMs' | 'requestsPerSecond';
+    /** Each tool had another load, so these times are not for comparing tools. */
+    readonly otherLoads?: true;
     readonly figures: readonly {
       readonly tool: Tool;
+      readonly way?: string;
       readonly state: State;
       readonly median?: number;
       readonly atLeast?: true;
@@ -253,6 +269,7 @@ export interface FrontPage extends Head, Foot {
   }[];
   readonly maximum: readonly (ShownFigure & { readonly roundTripMs: number })[];
   readonly maximumComparisons: readonly (Comparison & { readonly roundTripMs: number })[];
+  readonly keptInMainWay?: ViewAnswer['keptInMainWay'];
 }
 
 export interface UnderLoad extends Head, Foot {

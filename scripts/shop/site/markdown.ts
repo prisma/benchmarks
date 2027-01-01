@@ -21,7 +21,9 @@ import type {
 export const WORDS: Readonly<Record<string, string>> = {
   'fails at this load': 'fails at this load',
   'above 80% of its maximum': "this load is above 80% of the tool's maximum",
-  'no median': 'no median, because some nights were too much for the tool',
+  'no median': 'no median, because half of the nights or more were too much for the tool',
+  'its server does not run': 'its server never starts, or ends in its warm-up',
+  'its server did not run': 'its server never started, or ended in its warm-up',
   'no result': 'no result',
   'the tool failed': 'failed',
   'above 80% of the maximum': "the load was above 80% of the tool's maximum",
@@ -39,6 +41,7 @@ export const WORDS: Readonly<Record<string, string>> = {
   responseTime: 'Median response time',
   responseTimeUnderLoad: 'Median response time',
   cpuTime: 'CPU time of a request',
+  cpuTimeWholeTrafficMaximum: 'CPU time of a request',
   maximumWholeTraffic: 'Maximum throughput',
   maximumAlone: 'Maximum throughput',
   p95: '95th percentile',
@@ -122,6 +125,7 @@ function figuresTable(
     { title: 'Way', cell: ({ way }) => way.name },
     { title: 'Role', cell: ({ way }) => way.role },
     { title: 'Sent per second', cell: of((each) => each.sentPerSecond) },
+    { title: 'The whole traffic, answers per second', cell: of((each) => each.trafficPerSecond) },
     {
       title: 'Answers per second',
       cell: (each) =>
@@ -130,7 +134,12 @@ function figuresTable(
     },
     { title: 'Limited by', cell: ({ limitedBy }) => limitedBy && wordsFor(limitedBy) },
     { title: 'Median response time', cell: of((each) => each.responseTimeMs, ' ms') },
-    { title: '95th percentile', cell: of((each) => each.responseTimeMs?.p95, ' ms') },
+    {
+      title: '95th percentile',
+      cell: ({ responseTimeMs: time }) =>
+        time?.p95 &&
+        `${spreadText(time.p95, ' ms')}${time.p95.nights === undefined ? '' : `, from ${nightsOf(time.p95.nights)}`}`,
+    },
     { title: 'CPU time', cell: of((each) => each.cpuMs, ' ms') },
     {
       title: 'Pauses per minute, and their median length',
@@ -141,7 +150,12 @@ function figuresTable(
           ...(pauses.medianLengthMs ? [spreadText(pauses.medianLengthMs, ' ms')] : []),
         ].join(', '),
     },
-    { title: 'Highest memory', cell: of((each) => each.highestMemoryMb, ' MB') },
+    {
+      title: 'Highest memory',
+      cell: ({ highestMemoryMb: most }) =>
+        most &&
+        `${spreadText(most, ' MB')}${most.nights ? ` (valid nights here: ${nightsText(most.nights)})` : ''}`,
+    },
     {
       title: 'Queries, average',
       cell: ({ averageQueries }) =>
@@ -157,7 +171,11 @@ function figuresTable(
       cell: ({ nights }) =>
         nights.held === undefined ? undefined : `on ${nights.held} of ${nightsOf(nights.valid)}`,
     },
-    { title: 'Valid nights', cell: ({ nights }) => nightsText(nights) },
+    {
+      title: 'Valid nights',
+      cell: ({ nights }) =>
+        `${nightsText(nights)}${nights.newest === undefined ? '' : `; the newest is that of ${dateText(nights.newest)}`}`,
+    },
     { title: 'Record', cell: ({ source }) => recordText(source, resultsFile) },
   ];
   const isEmpty = ({ cell }: Column) => figures.every((each) => cell(each) === undefined);
@@ -232,7 +250,7 @@ function notesOnFigures(figures: readonly ShownFigure[]): string {
       : []),
     ...(figures.some(({ highestMemoryMb }) => highestMemoryMb)
       ? [
-          'The highest memory is the most that the server had in use since it started, with the same traffic.',
+          'The highest memory is the most that the server had in use since it started, with the same traffic. A night on which the server ended in this step counts as worse than every measured one, and one on which only requests failed is skipped.',
         ]
       : []),
     ...(figures.some(({ pauses }) => pauses)
@@ -242,7 +260,7 @@ function notesOnFigures(figures: readonly ShownFigure[]): string {
       : []),
     ...plain.map(
       ({ tool, way }) =>
-        `${toolText(tool)} with ${way.name} sends ${listed((way.mainWayFor ?? []).map((each) => `"${each}"`))} as in the main way, because the option makes it slower.`,
+        `${toolText(tool)} with ${way.name} sends ${listed((way.mainWayFor ?? []).map((each) => `"${each}"`))} as in the main way. We chose this setting. What the option does to this request alone stands below.`,
     ),
     ...builds.map(({ name, version, builtOn, commit, versions }) =>
       [
@@ -261,6 +279,7 @@ const UNITS: Record<Kind, string> = {
   responseTime: ' ms',
   responseTimeUnderLoad: ' ms',
   cpuTime: ' ms',
+  cpuTimeWholeTrafficMaximum: ' ms',
   maximumWholeTraffic: ' per second',
   maximumAlone: ' per second',
 };
@@ -268,6 +287,7 @@ const BETTER: Record<Kind, readonly [better: string, worse: string]> = {
   responseTime: ['faster', 'slower'],
   responseTimeUnderLoad: ['faster', 'slower'],
   cpuTime: ['less CPU time', 'more CPU time'],
+  cpuTimeWholeTrafficMaximum: ['less CPU time', 'more CPU time'],
   maximumWholeTraffic: ['more throughput', 'less throughput'],
   maximumAlone: ['more throughput', 'less throughput'],
 };
@@ -293,7 +313,7 @@ function resultText(each: Comparison): string {
   const ratios =
     ratio === null
       ? ''
-      : `, ${number(ratio)} times (single nights ${number(lowestRatio ?? ratio)} to ${number(highestRatio ?? ratio)}), ${nights.valid} of ${nights.needed} nights`;
+      : `, a ratio of ${number(ratio)} (single nights ${number(lowestRatio ?? ratio)} to ${number(highestRatio ?? ratio)}), ${nights.valid} of ${nights.needed} nights`;
   const main =
     result === 'too few nights'
       ? `too few nights: ${nights.valid} of ${nights.needed}`
@@ -304,7 +324,7 @@ function resultText(each: Comparison): string {
           : `${result}${ratios}`;
   const before =
     lastVerdict &&
-    `The last verdict, of ${lastVerdict.night} for ${lastVerdict.versions.join(' and ')}, was ${lastVerdict.result}${lastVerdict.direction ? `: ${directionText(figure, lastVerdict.direction)}` : ''}, ${number(lastVerdict.ratio)} times ([answer](${lastVerdict.address}))`;
+    `The last verdict, of ${lastVerdict.night} for ${lastVerdict.versions.join(' and ')}, was ${lastVerdict.result}${lastVerdict.direction ? `: ${directionText(figure, lastVerdict.direction)}` : ''}, a ratio of ${number(lastVerdict.ratio)} ([answer](${lastVerdict.address}))`;
   return [main, ...(before ? [before] : [])].join('. ');
 }
 
@@ -345,7 +365,7 @@ function comparisonsText(
     ),
     ...(comparisons.some(({ ratio }) => ratio !== null)
       ? [
-          '"No clear difference" does not say that the two are equal. A ratio is the larger median divided by the smaller one, and below 1 on a night on which the two were the other way round',
+          'Ratios and verdicts are worked out from the medians before they are rounded. "No clear difference" does not say that the two are equal. A ratio is the larger median divided by the smaller one, and below 1 on a night on which the two were the other way round',
         ]
       : []),
     ...(comparisons.some(({ ownMedians }) => ownMedians)
@@ -391,7 +411,7 @@ function verdictSentence({ comparisons }: Pick<Part, 'comparisons'>): string {
   );
   if (!found) return '';
   const [one, other] = [toolText(found.of), toolText(found.with)];
-  const { result, direction, figure, ratio } = found;
+  const { result, direction, ratio } = found;
   if (result === 'too few nights') {
     return `There are too few nights to call one of them ${isMaximum(found) ? 'better' : 'faster'}.`;
   }
@@ -402,9 +422,20 @@ function verdictSentence({ comparisons }: Pick<Part, 'comparisons'>): string {
   if (direction === null || ratio === null) {
     return 'There is no verdict on this kind of figure, so none of them counts as faster.';
   }
-  return isMaximum(found)
-    ? `${one} has clearly ${directionText(figure, direction)} than ${other}, by ${number(ratio)} times.`
-    : `${one} is clearly ${directionText(figure, direction)} than ${other}, by ${number(ratio)} times.`;
+  const times = ratio.toLocaleString('en', { maximumFractionDigits: 2 });
+  const [better, worse] = direction === 'better' ? [one, other] : [other, one];
+  if (!isMaximum(found))
+    return `${worse} clearly takes longer: ${times} times as long as ${better}.`;
+  const winner = direction === 'better' ? found.of.name : found.with.name;
+  const errs =
+    found.errs === undefined
+      ? ''
+      : found.errs === 'either way'
+        ? ' This ratio can err either way, because the app limited neither of the two.'
+        : found.errs === `for ${winner}`
+          ? ` This ratio flatters ${winner}, because the app did not limit ${worse}, which could answer more with another database.`
+          : ` The real ratio may be larger, because the app did not limit ${better}, which could answer more with another database.`;
+  return `${better} clearly answers more: ${times} times as many requests per second as ${worse}.${errs}`;
 }
 
 /** What the main way of each released tool takes, or why there is no figure. */
@@ -416,18 +447,25 @@ function headline(
 ): string {
   const mains = figures.filter(({ tool, way }) => tool.released && way.role === 'main');
   const texts = mains.map((each) => {
-    const { requestsPerSecond: most, responseTimeMs: time, atLeast } = each;
+    const { requestsPerSecond: most, responseTimeMs: time, atLeast, nights } = each;
+    const load = each.sentPerSecond ?? each.trafficPerSecond;
+    const at = load
+      ? ` at ${number(load.median)} requests per second of the whole traffic${nights.held === undefined ? '' : `, held on ${nights.held} of ${nightsOf(nights.valid)}`}`
+      : '';
     const shown = most
       ? `${atLeast ? 'at least ' : ''}${number(most.median)} requests per second`
       : time
-        ? `${number(time.median)} ms`
+        ? `${number(time.median)} ms${at}`
         : wordsFor(each.state);
     return `${toolText(each.tool)}: ${shown}`;
   });
   const what = mains.some((each) => each.requestsPerSecond)
     ? 'The most that one server answers'
     : `The median response time of ${isOnlyRequest ? task : `${task} among all others`}`;
-  return `**${what}, on ${runtime}: ${texts.join('; ')}.**`;
+  const hasLoads = mains.some((each) => each.sentPerSecond ?? each.trafficPerSecond);
+  return hasLoads
+    ? `**Each tool had another load, so these times are not for comparing tools. ${what}, on ${runtime}: ${texts.join('; ')}.**`
+    : `**${what}, on ${runtime}: ${texts.join('; ')}.**`;
 }
 
 const shareText = (shares: Readonly<Partial<Record<string, number>>>) =>
@@ -525,9 +563,9 @@ ${blocks.join('\n\n')}`;
 
 function keptText(kept: ViewAnswer['keptInMainWay']): string {
   if (!kept?.length) return '';
-  return `## What preparing would cost where it is left out
+  return `## The requests that are left as in the main way
 
-Alone, these requests were measured both ways. In the whole traffic they are sent in the main way.
+In the whole traffic with the option, these requests are sent without it. Alone, they were measured both ways, so this is what the option does to them.
 
 ${comparisonsText(
   kept.map(({ comparison }) => comparison),
@@ -586,14 +624,13 @@ ${sqlText}${sql?.shown ? ` The results have them at \`${sql.source}\`.` : ''}
 ${ids.join('\n')}`;
 }
 
-function causesText({ causes, whatToWrite, queries }: ViewAnswer): string {
-  const sent = new Set(queries.flatMap((each) => each.bySize.flatMap((one) => one.statements)));
+function causesText({ causes, whatToWrite }: ViewAnswer): string {
   const better =
     whatToWrite &&
     `**What to write instead in Prisma:** ${whatToWrite.text} In the tables, this is "${whatToWrite.way}". ${whatToWrite.only} [Its own answer](${whatToWrite.page})`;
   const texts = causes.map((each) => {
-    const gone = each.judgedQueries.filter((id) => !sent.has(id));
-    const judged = `Judged on ${each.judgedOn} for ${each.judgedFor}${gone.length > 0 ? `, also by queries that are not sent any more: ${gone.join(', ')}` : ''}`;
+    const gone = each.notSentAnyMore ?? [];
+    const judged = `Judged on ${each.judgedOn} for ${each.judgedFor}, by the SQL of their main ways: ${each.judgedQueries.join(', ')}${gone.length > 0 ? `. Of it, Prisma does not send any more: ${gone.join(', ')}` : ''}`;
     return `**${each.difference}.** ${each.text} **Cause:** ${each.whose}. ${judged}. ${each.confirmed ? 'Confirmed: somebody has read the SQL.' : `**Not confirmed:** ${each.because}.`}`;
   });
   return `## Why the tools differ
@@ -617,6 +654,8 @@ These are means, because only they add up, so the whole differs from the median.
 ${parts}${timeParts.some(({ notExplainedMs }) => notExplainedMs < 0) ? '\n\nBelow zero means that the parts overlap by so much.' : ''}`;
 }
 
+const OTHER_LOADS = 'Each tool had another load here, so these times are not for comparing tools.';
+
 function elsewhereText({ calculated, atOtherConditions, resultsFile }: ViewAnswer): string {
   const worked =
     calculated.length === 0
@@ -629,17 +668,18 @@ function elsewhereText({ calculated, atOtherConditions, resultsFile }: ViewAnswe
             )
             .join('. ')}.`,
         ];
-  const others = atOtherConditions.map(({ address, what, figure, figures }) => {
+  const others = atOtherConditions.map(({ address, what, figure, figures, otherLoads }) => {
     const unit = figure === 'medianMs' ? ' ms' : ' per second';
-    const all = figures.map(({ tool, state, median, atLeast, source }) => {
+    const all = figures.map(({ tool, way, state, median, atLeast, source }) => {
       const shown =
         median === undefined
           ? wordsFor(state)
           : `${atLeast ? 'at least ' : ''}${number(median)}${unit}`;
       const record = source === undefined ? '' : ` (record ${recordText(source, resultsFile)})`;
-      return `${toolText(tool)} ${shown}${record}`;
+      return `${sideText(tool, way)} ${shown}${record}`;
     });
-    return `- **${capital(what)}:** ${wordsFor(figure)} ${all.join(', ')}. [This answer](${address})`;
+    const loads = otherLoads ? ` ${OTHER_LOADS}` : '';
+    return `- **${capital(what)}:** ${wordsFor(figure)} ${all.join(', ')}.${loads} [This answer](${address})`;
   });
   const all = [...worked, ...others];
   return all.length === 0 ? '' : `## Under other conditions\n\n${all.join('\n')}`;
@@ -655,7 +695,7 @@ function viewText(answer: ViewAnswer): string {
     : '';
   return [
     headText(`${task.name} (${task.term}), ${view}, on ${runtime}`, answer),
-    `${headline(answer, isWhole ? 'a request' : `"${task.name}"`, runtime, isOnlyRequest || isWhole)} ${verdictSentence(answer)}`,
+    `${headline(answer, isWhole ? 'a request' : `"${task.name}"`, runtime, isOnlyRequest || isWhole)} ${verdictSentence(answer)}`.trimEnd(),
     figuresTable(figures, resultsFile),
     notesOnFigures(figures),
     `**The task** (version ${task.version} of its definition)**:** ${task.description}${shares}`,
@@ -712,8 +752,11 @@ function frontText(answer: FrontPage): string {
     '### Prisma 8 beside Prisma 7, whole traffic',
     `${MAIN_WAYS} With the faster options in the table above, the order can be another one.`,
     comparisonsText(maximumComparisons, [], distanceOf),
+    keptText(answer.keptInMainWay),
     footText(answer),
-  ].join('\n\n');
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 function underLoadText(answer: UnderLoad): string {

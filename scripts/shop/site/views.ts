@@ -59,6 +59,13 @@ export const TRAFFIC_MAXIMUM_5MS: View = {
   ...{ ...TRAFFIC_MAXIMUM, name: 'traffic-maximum-5ms', roundTripMs: 5 },
 };
 
+/** As Prisma's documentation names it. The results keep the name that they had first. */
+const NAMES: Partial<Record<NonNullable<Way['option']>, string>> = {
+  'prepared queries': 'prepared statements',
+};
+export const nameOfWay = (option: Way['option']): string =>
+  option === undefined ? 'main way' : (NAMES[option] ?? option);
+
 /** Such as `relation-joins` for `relationJoins`. */
 const slugOf = (option: string) =>
   option
@@ -66,7 +73,7 @@ const slugOf = (option: string) =>
     .replaceAll(' ', '-')
     .toLowerCase();
 const WAY_VIEWS: readonly View[] = WAYS.map((option) => ({
-  ...{ ...ALONE, name: `way-${slugOf(option)}`, option },
+  ...{ ...ALONE, name: `way-${slugOf(nameOfWay(option))}`, option },
 }));
 export const wayViewOf = (option: NonNullable<Way['option']>): View | undefined =>
   WAY_VIEWS.find((each) => each.option === option);
