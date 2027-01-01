@@ -81,7 +81,7 @@ We measure each pattern beside the better way, most of them on small and on larg
 
 | Task | Pattern, and what happens in Prisma 7.10.1 and 8.0.1 | How to recognise it | Cause | Better way |
 |---|---|---|---|---|
-| List customers with their latest orders | **N+1 queries in a loop:** one for the orders of each of 50 customers, 51 in both versions | the query log repeats a statement for each record | the app | one call that includes the orders, with a limit. In Prisma 7, this can cost the server more than the loop, from about 130 orders for each customer on ([more](#customers-with-many-orders-in-prisma-7)) |
+| List customers with their latest orders | **N+1 queries in a loop:** one for the orders of each of 50 customers, 51 in both versions | the query log repeats a statement for each record | the app. With long histories, Prisma 7's one call is no cure for a busy server, which is Prisma's fault | one call that includes the orders, with a limit. In Prisma 7, this can cost the server more than the loop, from about 130 orders for each customer on ([more](#customers-with-many-orders-in-prisma-7)) |
 | | **No limit:** all orders of each customer are read, or all products of a category | the answer has far more records than the page shows, and grows with the data. The log shows a statement without `LIMIT`. For related records in Prisma 7, that proves nothing, because a call with a limit sends none for them either | the app. Beside that, Prisma 8 takes almost twice as long as Prisma 7 for many records, mostly for its own work ([figures](architecture.md#many-records-in-one-answer)) | a limit. For customers with 1,000 orders each, Prisma 7 still loads all 50,000, as the next row says. There, the limit saves only the work on the answer |
 | | **The latest 3 orders in one call,** of customers who have 1,000 each: the database sends all 50,000 orders to Prisma 7, and only 150 to Prisma 8, as JSON within the rows of the 50 customers | the statement for the orders has no limit, although the call has | Prisma 7 is inefficient | in Prisma 7, the orders in raw SQL, or the preview feature `relationJoins`, which changes other calls, too. Both only with an index on customer and order id ([more](#customers-with-many-orders-in-prisma-7)) |
 | List all orders | **Offset pagination:** for a later page, the database reads all rows before that page, too. Prisma 8 also looks up the related records of all these rows, here the customer of each order: for page 1,000, the database looks at 40,001 rows, and at 20,021 with Prisma 7 and `pg` | a large `OFFSET`; later pages take longer. In Prisma 8, `EXPLAIN` shows a part that ran once for each skipped row (`loops`) | with related records, Prisma 8 is inefficient, which is nearly all of the cost on a far page. For the offset itself, the app | cursor pagination: the page after the last row seen. If the app needs page numbers, in Prisma 8 [first only the ids of the page](#a-later-page-by-its-number-in-prisma-8) |
@@ -106,7 +106,7 @@ We measure each pattern beside the better way, most of them on small and on larg
 **Who causes it?** Developers may expect an ORM to choose an efficient query for their call. So we compare the SQL that Prisma sends with SQL that an experienced developer would write to return exactly what the call asks for. For the nested create, that is 5 queries instead of 43, so the cause is Prisma.
 
 1. **If the developer's SQL does clearly less work,** the cause is Prisma. For a single call, it does something inefficient. Concurrent calls are judged together, because Prisma could batch them. If it sends one query for each, it lacks a feature. Sequential calls, as in a loop, are judged one by one, because Prisma can't know what comes next.
-2. **If it doesn't, but Prisma has a better call, or an index is missing,** the cause is the app or its schema.
+2. **If it doesn't, but Prisma has a better call, or an index is missing,** the cause is the app or its schema. If that call is itself inefficient by rule 1, so that it can cost more than the slow way, we name Prisma, too. That is so for the loop in Prisma 7, if the customers have long histories.
 3. **If it doesn't, and Prisma has no better call,** Prisma lacks a feature.
 
 **This rule judges only the SQL,** and not the work of the app, such as turning rows into objects. Where a tool needs much more CPU time for that than another, the result says so beside the cause, because the SQL alone would put all the blame on the app.
@@ -138,11 +138,10 @@ The rule doesn't fit the long-running transaction, because its SQL is fine. What
 // Prisma 7. Needs @@index([customerId, id]) on Order.
 const customers = await prisma.customer.findMany({ where: { id: { gt: after } }, orderBy: { id: 'asc' }, take: 50 });
 const orders = await prisma.$queryRaw<Order[]>`
-  select o.* from unnest(${customers.map(({ id }) => id)}::int[]) as c(id)
+  select o.* from unnest(${customers.map(({ id }) => id)}::int[]) as c(id) -- the type of your ids
   cross join lateral (select * from "Order" where "customerId" = c.id order by id desc limit 3) o
   order by o.id desc`;
-const ordersOf = Map.groupBy(orders, ({ customerId }) => customerId);
-const list = customers.map((customer) => ({ ...customer, orders: ordersOf.get(customer.id) ?? [] }));
+const list = customers.map((customer) => ({ ...customer, orders: orders.filter(({ customerId }) => customerId === customer.id) }));
 ```
 
 **Or switch on the preview feature `relationJoins`,** and keep the one call. With the same index, it took 4 ms and 1 ms of CPU time. But it changes every call that loads related records. A far page by offset gets about ten times slower with it, 22 ms instead of 2.3, for [the same reason as in Prisma 8](#a-later-page-by-its-number-in-prisma-8). For such a list, set `relationLoadStrategy: 'query'` in the call, which brings back the usual way.
@@ -150,7 +149,7 @@ const list = customers.map((customer) => ({ ...customer, orders: ordersOf.get(cu
 - **What raw SQL costs:** TypeScript doesn't check the names in it, and it needs a change when the table gets another name.
 - **Without that index,** both are still much cheaper for the app, but the database sorts all orders of each customer. With 1,000 orders each, raw SQL then took 13 to 18 ms, and `relationJoins` over 100.
 - **The loop with all its queries at once,** with `Promise.all`, took 11 ms, but 4 ms of CPU time, and one such answer takes all 10 connections.
-- **What the figures are:** medians of two turns with 25 requests each, and of one turn for raw SQL and `Promise.all`, one at a time, with the web server, on Node, at a round trip of 1 ms and with the index on customer and order id, on a shared machine ([in full](architecture.md#the-loop-and-the-one-call-with-long-histories)).
+- **What the figures are:** they are from a try, and not from a night. The nights will also measure the loop with 1,000 orders each, and in Prisma 7 the orders in raw SQL, with [the shop's usual index](architecture.md#cases-and-new-servers). The figures are medians of two turns with 25 requests each, and of one turn for raw SQL and `Promise.all`, one at a time, with the web server, on Node, at a round trip of 1 ms and with the index on customer and order id, on a shared machine ([in full](architecture.md#the-loop-and-the-one-call-with-long-histories)).
 
 ### A later page by its number, in Prisma 8
 

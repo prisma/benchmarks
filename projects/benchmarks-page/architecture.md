@@ -101,7 +101,7 @@ The spec compares Prisma's SQL with SQL that a developer would write to return e
 
 | Pattern | Would hand-written SQL do clearly less work for the same calls? | Has Prisma a better call, or is an index missing? | Cause |
 |---|---|---|---|
-| N+1 loop that reads | no, the calls come one after the other | yes, one call that includes the orders. With [long histories in Prisma 7](#the-loop-and-the-one-call-with-long-histories), only with `relationJoins` | the app |
+| N+1 loop that reads | no, the calls come one after the other | yes, one call that includes the orders. With [long histories in Prisma 7](#the-loop-and-the-one-call-with-long-histories), only with `relationJoins` | the app. With long histories, Prisma 7's one call is no cure for a busy server, which is Prisma's fault (see "Latest 3 orders of many customers") |
 | N+1 loop that writes | no, the same | yes, a bulk create | the app |
 | List, or all related records, without a limit | no, all rows were asked for | yes, a limit | the app |
 | Filter without an index | no | an index is missing | the database schema |
@@ -180,8 +180,8 @@ We tried all ways with Prisma 7.10.1 and 8.0.1, in a database with the shop's ta
 | Prisma 8, one call | 5, 2 | 6, 3 | 5, 2 | 5, 2 | 5, 2 |
 | Prisma 8, loop | 72, 13 | 74, 13 | 75, 15 | 72, 15 | 72, 13 |
 
-- **With only the index on the customer,** Prisma 7 is nearly the same in both ways. The one call of `relationJoins` then takes 9 ms with 50 orders each, 24 with 200 and 107 with 1,000, nearly all of it in the database, and that of Prisma 8 takes 6, 9 and 19.
-- **At a round trip of 5 ms,** the loop takes 274 to 292 ms with every tool. Prisma 7's one call takes 22 ms with 50 orders each, 33 with 200 and 112 to 140 with 1,000. So it stays ahead in the response time, and its CPU time is about the same as at 1 ms.
+- **With only the index on the customer,** Prisma 7 is nearly the same in both ways. The one call of `relationJoins` then takes 9 ms with 50 orders each, 24 with 200 and 107 with 1,000, nearly all of it in the database, and that of Prisma 8 takes 6, 9 and 19. The orders in raw SQL take 6 ms with 50, 8 with 200 and 13 to 18 with 1,000.
+- **At a round trip of 5 ms,** the loop takes 274 to 292 ms with every tool. Prisma 7's one call takes 22 ms with 50 orders each, 33 with 200 and 112 to 140 with 1,000. So it stays ahead in the response time, and its CPU time is about the same as at 1 ms. The orders in raw SQL take 17 to 19 ms, with the index on customer and order id.
 - **Where the two meet in Prisma 7:** at about 600 orders for each customer in the response time at 1 ms, and at about 130 in the CPU time. Both are read off between the measured lengths.
 - **`relationJoins` changes nothing in the loop,** because its calls load no related records.
 
@@ -196,7 +196,7 @@ The same try also read all orders of 50 customers, without a limit, with the ind
 | Prisma 7 with `relationJoins` | 21, 8 | 326, 147 |
 | Prisma 8 | 31, 23 | 475, 370 |
 
-**Prisma 8 took almost twice as long as Prisma 7 in both, mostly because of its CPU time.** So an app that reads many records at once gets slower when it moves from Prisma 7. An earlier short run of the shop with five answers for each figure gave the same order, on Node and on Bun. A full run has to confirm how far apart they are.
+**Prisma 8 took almost twice as long as Prisma 7 in both, mostly because of its CPU time.** So an app that reads many records at once gets slower when it moves from Prisma 7. An earlier short run of the shop with five answers for each figure gave the same order for `pg`, Prisma 7 and Prisma 8, on Node and on Bun. A full run has to confirm how far apart they are.
 
 ## The total of the category page
 
@@ -529,6 +529,7 @@ One process per client and runtime makes the calls through the same functions as
 | Task | Case | Small and large | Note |
 |---|---|---|---|
 | Customers with their latest orders | N+1 loop | 10 and 50 customers | |
+| | N+1 loop with long histories, and in Prisma 7 also the orders in raw SQL | 50 customers with 1,000 orders each | with every tool, the index on the customer, and only at a round trip of 1 ms. Both stand beside the one call in the same condition, which is a case below. The [figures that we have today](#the-loop-and-the-one-call-with-long-histories) are from a try |
 | | no limit | 50 customers with 50 orders each on average, and with 1,000 | this is also the usual cure for the loop. So one sees from how many records on the cure gets slow itself |
 | | latest 3 orders in one call, with the index on the customer, and with that on customer and order id | 50 customers with 50 orders each on average, and with 1,000 | with 50 and the first index, it is the task itself. It is measured again here, so that all figures of a pattern come from the same step, with the same requests. The runner creates the second index before the case and drops it afterwards |
 | | latest 3 orders in one call, without an index on the customer | 50 customers with 50 orders each on average | as after moving from Prisma 7. `pg` reads the customers and then the orders of all of them here, in two statements, because that is much faster. The runner drops the index and creates it again |
@@ -546,7 +547,7 @@ One process per client and runtime makes the calls through the same functions as
 - **The cases with many queries** (loops, lookups by id, upserts, nested create) also run with 5 ms distance, both ways, on the large data only.
 - **We record** the response times, the CPU time of the process, and the time in the database that PostgreSQL reports, because each way runs alone. The time of a case isn't divided any further.
 - **New servers:** 20 starts of each client, with the app bundled into one file, from starting Node to the first answer that needed the database. How long a server takes to reach its normal speed follows from the warm-up in the app's test. Lambda and Vercel add a start-up time of their own, which we don't measure.
-- **Time:** about 1 h 15 min on one runtime (calculated). Of this, the eight patterns of the everyday tasks take 42 minutes: 9.5 for each of the four servers with plain calls, and 4.1 for `relationJoins`. That includes about a second between two cases, but not the fresh copies. So 33 minutes are left for the patterns of the five other tasks and for the new servers, which may not be enough. The night has room for more: it is stopped only after 12 hours.
+- **Time:** about 1 h 15 min on one runtime (calculated). Of this, the eight patterns of the everyday tasks take 42 minutes: 9.5 for each of the four servers with plain calls, and 4.1 for `relationJoins`. The loop with long histories and the raw SQL take 5 more. That includes about a second between two cases, but not the fresh copies. So 28 minutes are left for the patterns of the five other tasks and for the new servers, which may not be enough. The night has room for more: it is stopped only after 12 hours.
 
 ## Queries, and where the time goes
 
