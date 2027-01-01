@@ -125,7 +125,7 @@ These are the thirteen slow patterns, and how each is stored:
 | **No clear difference** | The figures are within the limit, or not beyond it for long enough. This doesn't say that the two are equal: one can still be faster by less than the limit, even on every night |
 | **Too few nights** | The nights don't suffice for a verdict yet, such as after a release. This says nothing about the difference |
 
-The data keep the three apart. A figure without a limit and an unreleased build have none of them. Which words a page uses is decided with the page, but it claims a difference only for the first, and never that two tools are equal. The two figures always stand there.
+The data keep the three apart. None of them is given to a figure without a limit, to an unreleased build, to a change over time of `pg` itself, or to a change between nights with different versions of `pg`. Which words a page uses is decided with the page, but it claims a difference only for the first, and never that two tools are equal. The two figures always stand there.
 
 The limits are:
 
@@ -144,7 +144,7 @@ A verdict is reached in this way:
 3. For a time, the difference must also be over 0.3 ms. For a task of 2 ms or more, the 15% say that already. For a shorter one, chance alone can move the difference by nearly as much.
 4. There is a clear difference only once the figures have been beyond the limit, in the same direction, for several nights in a row, each night with its own last seven. It ends on the first night on which they aren't. So no difference below the limit ever counts as one, and the verdict on a pair near the limit changes less often. A night without a valid figure for both is skipped: it neither counts nor breaks the row. How many nights it takes is one setting beside the limits. It is settled from the first weeks of real nights, and until then it is one night, so the verdict follows the limit at once.
 
-**After a release, the last verdict stands until the new version has one of its own.** It is shown with the versions that it is about and its date, beside the first figures of the new version. Until its seventh night, the new version has too few nights. If its difference is then within the limit, there is no clear difference. If it is beyond, the nights are still too few until step 4 is met, or until the difference falls within the limit. If there is no verdict from before, the page shows only the figures. If a version is replaced before it has a verdict, it never gets one. This holds for a new release of each of the two tools.
+**After a release, the last verdict stands until the new version has one of its own.** The last verdict is always one of the first two, a clear difference or no clear difference, and never "too few nights". It is shown with the versions that it is about and its date, beside the first figures of the new version. Until its seventh night, the new version has too few nights. If its difference is then within the limit, there is no clear difference. If it is beyond, the nights are still too few until step 4 is met, or until the difference falls within the limit. If there is no verdict from before, the page shows only the figures. If a version is replaced before it has a verdict, it never gets one. This holds for a new release of each of the two tools.
 
 **The same limits hold for a change over time or between two releases.** There, the two medians come from different nights, each from seven of its own, and a busier week of the machine looks like a slower tool. So the ratio to `pg` in the same nights must have changed by more than the limit in percent, too. That needs the same version of `pg` on both sides. Without it, there is no verdict on the change. `pg` itself gets no such verdict, because there is nothing to hold it against. A new release is compared with the last one before it that had seven nights.
 
@@ -219,7 +219,7 @@ For example, a test was wrong, and nobody noticed for a week. Its records are ne
 3. The main ways of all tasks for two tools, as medians of the last seven nights.
 4. A comparison as it was on a given date: the medians of the seven nights up to then, with the number of valid nights among them, and the versions of that time. Somebody who has cited a result links to this, and it must not say something else later.
 5. One record with everything that belongs to it, at an address that can be sent to somebody.
-6. The last verdict on two tools, with its versions and date, also when a newer version has been released since.
+6. [The last verdict](#when-a-tool-counts-as-faster-or-slower) on two tools, with its versions and date, also when a newer version has been released since.
 
 **Addresses begin with the product,** such as `/orm/customers-with-latest-orders`. The address adds it, and a record doesn't store it, because all of them are about Prisma ORM. If the Prisma platform is measured later, its records name their product, and those without one are about the ORM.
 

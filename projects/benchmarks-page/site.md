@@ -243,7 +243,7 @@ A call to action follows from what the page has shown. After an unfavourable res
 
 ## 8. Who writes the findings
 
-Results change every night. So a sentence with figures comes from the data by a rule, which also has words for "about the same", and says from which difference on it isn't. An explanation is written by a person, together with the facts that it rests on, such as the number of queries. If one of these changes, the explanation is marked as unconfirmed until the person has looked at it again.
+Results change every night. So a sentence with figures comes from the data by [a rule](results.md#when-a-tool-counts-as-faster-or-slower), which also covers the case of no clear difference, and never says that two tools are equal. An explanation is written by a person, together with the facts that it rests on, such as the number of queries. If one of these changes, the explanation is marked as unconfirmed until the person has looked at it again.
 
 ## 9. Where the site goes later: the Prisma platform
 
