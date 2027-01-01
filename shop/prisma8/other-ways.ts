@@ -15,6 +15,8 @@ export function otherWaysOf(db: ReturnType<typeof openDatabase>) {
     /** Doesn't ask first whether the product exists, because the foreign key refuses one that doesn't. */
     'no-lookup': {
       async addToCart(cartId, productId) {
+        // Needs a foreign key in the database. Without it, a product that doesn't exist lands in the cart. Keep the
+        // lookup if it asks more than whether the product exists.
         try {
           // `upsert()` can't add to the quantity that a line has. A checkout may delete the line between these two
           // calls, so they are repeated until one of them has counted the product. Without `conflictOn`, a line that

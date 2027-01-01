@@ -10,6 +10,7 @@ import { root } from '../builds.ts';
 import { requireNode, requireOnlyRun } from '../tools.ts';
 import {
   answersOf,
+  CART_WITH_ADDED_PRODUCT,
   CHECK_SIZE,
   problemsOf,
   requireNoneUnexpected,
@@ -276,6 +277,20 @@ test('a product that is lost because its cart is bought at the same moment is no
     ),
     names.join(', '),
   );
+});
+
+test('a check that fails during a checkout leaves no connection behind, so the next tool can be checked', async () => {
+  const planted = new Error('planted');
+  const failing = (server: ShopServer): ShopServer => ({
+    ...server,
+    // That customer's cart is checked out only while a product is added to it.
+    ask: (method, path, token) =>
+      path === `/checkout/${CART_WITH_ADDED_PRODUCT}`
+        ? Promise.reject(planted)
+        : server.ask(method, path, token),
+  });
+  await assert.rejects(answersWith(reference, '', failing), planted);
+  assert.deepEqual(problemsOf(expected, await answersWith(reference, '')), []);
 });
 
 test('wrong slow ways are refused, each in every size, and the main ways beside them are not', async () => {

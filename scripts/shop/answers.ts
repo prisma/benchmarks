@@ -24,7 +24,7 @@ const CARTS = [0, 1000].flatMap((from) => Array.from({ length: 20 }, (_, i) => f
 const CART_SENT_TWICE = 24;
 const CART_OF_ANOTHER_CUSTOMER = 25;
 /** The customer changes these two while they are checked out. */
-const CART_WITH_ADDED_PRODUCT = 28;
+export const CART_WITH_ADDED_PRODUCT = 28;
 const CART_WITH_CHANGED_QUANTITY = 29;
 
 /** Customers who add products to their open carts, which have 1 to 5 lines. */
@@ -404,31 +404,30 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
 
   // After `storedRows`, which may rightly differ from here on: when a quantity changes during a
   // checkout, one tool orders the old quantity, and another refuses the checkout.
-  const customerOfCarts = await connect(fresh.url);
-  const inCart = (cart: number, sql: string) => async () =>
-    (await customerOfCarts.query(sql, [cart])).rowCount === 1;
-  const added = await changeDuringCheckout(
-    ask,
-    fresh,
-    { cart: CART_WITH_ADDED_PRODUCT, customer: CART_WITH_ADDED_PRODUCT },
-    inCart(CART_WITH_ADDED_PRODUCT, 'insert into "CartItem" values ($1, 1, 9)'),
+  const changeInSql = async (cart: number, sql: string, statuses: number[]) => {
+    const customer = await connect(fresh.url);
+    try {
+      const change = async () => (await customer.query(sql, [cart])).rowCount === 1;
+      return await changeDuringCheckout(ask, fresh, { cart, customer: cart }, change, statuses);
+    } finally {
+      // Otherwise, the end of this copy of the shop would cut the connection, and that ends the whole run.
+      await customer.end();
+    }
+  };
+  const added = await changeInSql(
+    CART_WITH_ADDED_PRODUCT,
+    'insert into "CartItem" values ($1, 1, 9)',
     [201],
   );
   answers[
     'a product added to a cart during its checkout: all lines then in the order or the cart'
   ] = isUnexpected(added) ? added : added.lines;
-  const changed = await changeDuringCheckout(
-    ask,
-    fresh,
-    { cart: CART_WITH_CHANGED_QUANTITY, customer: CART_WITH_CHANGED_QUANTITY },
-    inCart(
-      CART_WITH_CHANGED_QUANTITY,
-      `update "CartItem" set quantity = 9 where "cartId" = $1
-       and "productId" = (select min("productId") from "CartItem" where "cartId" = $1)`,
-    ),
+  const changed = await changeInSql(
+    CART_WITH_CHANGED_QUANTITY,
+    `update "CartItem" set quantity = 9 where "cartId" = $1
+     and "productId" = (select min("productId") from "CartItem" where "cartId" = $1)`,
     [201, 409],
   );
-  await customerOfCarts.end();
   const lost = (lines: { quantity: number }[]): Unexpected => ({
     unexpected: true,
     reason: 'wrong answers',
