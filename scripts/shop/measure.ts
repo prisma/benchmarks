@@ -1,9 +1,9 @@
-import { cpus, release, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { commitAt, output, root } from '../builds.ts';
+import { output, root } from '../builds.ts';
 import { run as runProgram } from '../processes.ts';
 import { allowedCores, main, onCores, requireNode, requireOnlyRun, shuffled } from '../tools.ts';
+import { aboutRun } from './about.ts';
 import { answersOf, type Problem, problemsOf, requireNoneUnexpected } from './answers.ts';
 import {
   type Client,
@@ -15,18 +15,12 @@ import {
   writePreparedClients,
   youngShopOf,
 } from './clients.ts';
-import { GROWN, ordersIn, POSTGRES_SETTINGS, prepareMeasuredDatabase, YOUNG } from './database.ts';
+import { ordersIn, prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
+import { PLANS } from './plans.ts';
 import { postgresFromParent, rerunInNetworkOf, startMeasuredPostgres } from './postgres.ts';
-import {
-  clientNameOf,
-  FULL_WARM_UP_SECONDS,
-  type Measurement,
-  type Missing,
-  readRun,
-  toolNameOf,
-  writeRun,
-} from './results.ts';
+import { measureQueries } from './queries.ts';
+import { clientNameOf, type Measurement, type Missing, readRun, writeRun } from './results.ts';
 import {
   measurementsWithoutFigures,
   measureSteps,
@@ -37,30 +31,6 @@ import {
 } from './steps.ts';
 import { tablesOf } from './tables.ts';
 import { isRunning } from './usage.ts';
-
-// The young shop has only a short warm-up and 10 requests per second, so it needs few carts and open orders.
-const YOUNG_SIZE = { ...YOUNG, openCarts: 50_000, cartsToCheckOut: 10_000, openOrders: 10_000 };
-
-/** Seconds for each step, and the sizes of the shops. */
-const PLANS = {
-  full: {
-    ...{ warmUpSeconds: FULL_WARM_UP_SECONDS, youngWarmUpSeconds: 10 },
-    ...{ maximumSeconds: 12, trafficSeconds: 60, aloneSeconds: 30 },
-    // `pg` would use up about 52,000 carts and 68,000 open orders in a full run, calculated from a short one.
-    sizes: {
-      grown: { ...GROWN, openCarts: 200_000, cartsToCheckOut: 150_000, openOrders: 150_000 },
-      young: YOUNG_SIZE,
-    },
-  },
-  short: {
-    ...{ warmUpSeconds: 5, youngWarmUpSeconds: 2 },
-    ...{ maximumSeconds: 1, trafficSeconds: 2, aloneSeconds: 1.5 },
-    sizes: {
-      grown: { ...GROWN, openCarts: 50_000, cartsToCheckOut: 25_000, openOrders: 25_000 },
-      young: YOUNG_SIZE,
-    },
-  },
-};
 
 async function requireMemoryLimit(): Promise<void> {
   await runProgram([...withMemoryLimit(SERVER_MEMORY_GB), 'true'], root).catch((error: Error) => {
@@ -139,25 +109,9 @@ await main(async () => {
   const { shops, network } = database;
   network.setRoundTrip(1);
 
-  const start = new Date().toISOString();
-  const id = start.replace(/[:.]/g, '-');
-  const file = join(output, 'shop-results', `${id}.json`);
   const order = shuffled(clients);
-  const about = {
-    id,
-    start,
-    benchmarkCommit: await commitAt(root),
-    machine: {
-      processor: cpus()[0]?.model ?? 'unknown',
-      cores: cpus().length,
-      memoryGb: Math.round(totalmem() / 2 ** 30),
-      system: `Linux ${release()}`,
-    },
-    databaseSettings: POSTGRES_SETTINGS,
-    databaseContainer: postgres.databaseContainer,
-    clientOrder: order.map(({ name }) => name),
-    packages: Object.fromEntries(clients.map(({ tool }) => [toolNameOf(tool), tool.packages])),
-  };
+  const about = await aboutRun(order, postgres.databaseContainer);
+  const file = join(output, 'shop-results', `${about.id}.json`);
 
   const serve = (client: Client) =>
     shops
@@ -186,7 +140,11 @@ await main(async () => {
   }))().finally(model.stop);
 
   /** A client that starts to answer wrongly may look fast, so the same server is asked before and after. */
-  async function measure(client: Client, shop: ShopServer): Promise<Measurement[]> {
+  async function measure(
+    client: Client,
+    shop: ShopServer,
+    counted: readonly Measurement[],
+  ): Promise<Measurement[]> {
     const problems: Record<'grown' | 'young', Problem[]> = { grown: [], young: [] };
     // A server that has ended can't be asked, and its measurements say so.
     const ask = async (name: 'grown' | 'young') => {
@@ -197,7 +155,7 @@ await main(async () => {
     await ask('grown');
     const measured = await shops.grown((grown) =>
       measureSteps({
-        ...{ client, shop, grown, database, generator, loadCore, plan, id },
+        ...{ client, shop, grown, database, generator, loadCore, plan, id: about.id },
         async withYoung(use) {
           await ask('young');
           return shops.young(use);
@@ -208,7 +166,7 @@ await main(async () => {
     await ask('young');
     for (const { details } of problems.grown) console.error(`  ${details}`);
     for (const { details } of problems.young) console.error(`  In the young shop: ${details}`);
-    const withoutGrown = withoutWrongFigures(measured, 'grown', problems.grown);
+    const withoutGrown = withoutWrongFigures([...counted, ...measured], 'grown', problems.grown);
     return withoutWrongFigures(withoutGrown, 'young', problems.young);
   }
 
@@ -220,30 +178,39 @@ await main(async () => {
       ) / 60,
     );
   const measurements: Measurement[] = [];
+  const sqlTexts: Record<string, string> = {};
   for (const [i, client] of order.entries()) {
     console.error(`${i + 1} of ${order.length}: ${client.name}, about ${minutesOf(client)} min`);
+    // Nothing is timed here, so the answers may come without a delay on the network.
+    network.setRoundTrip(0);
+    const counted = await measureQueries(client, plan, database);
+    Object.assign(sqlTexts, counted.sqlTexts);
+    network.setRoundTrip(1);
     let shop: ShopServer | undefined;
     try {
       if (client.installError) throw new Error('It is not installed.');
       shop = await serve(client);
-      measurements.push(...(await measure(client, shop)));
+      measurements.push(...(await measure(client, shop, counted.measurements)));
     } catch (error) {
       const missing: Missing = client.installError
         ? { reason: 'not installed', details: client.installError }
         : missingAfter(error);
       console.error(`  ${missing.details}`);
-      measurements.push(...measurementsWithoutFigures(client, plan, database.version, missing));
+      measurements.push(
+        ...counted.measurements,
+        ...measurementsWithoutFigures(client, plan, database.version, missing),
+      );
     } finally {
       shop?.stop();
     }
-    writeRun(file, { ...about, measurements });
+    writeRun(file, { ...about, sqlTexts, measurements });
   }
   console.log(tablesOf(readRun(file)));
   console.error(`The results are in ${file}`);
   // A tool that fails at some load is a result. One without any figures points to a mistake of ours.
   const withFigures = new Set(
     measurements
-      .filter(({ figures }) => figures)
+      .filter(({ figures, step }) => figures && step !== 'counting queries')
       .map(({ tool, way, conditions }) => clientNameOf(tool, way, conditions.runtime)),
   );
   const refused = measurements.filter(

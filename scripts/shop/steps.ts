@@ -112,7 +112,7 @@ export interface Plan {
   readonly aloneSeconds: number;
 }
 
-interface PlannedStep {
+export interface PlannedStep {
   readonly step: Step;
   readonly shopName: ShopName;
   /** This step only prepares the next ones, and has no record. */
@@ -184,7 +184,7 @@ const leftOutBecause = (details: string): Missing => ({ reason: 'left out on pur
 type Description = Omit<Measurement, 'start' | 'figures' | 'missing'>;
 
 /** What each measurement of a step is about: a request alone, or the whole traffic and each request within it. */
-function describe(
+export function describe(
   { step, shopName, requests, seconds, roundTripMs }: PlannedStep,
   load: Measurement['load'],
   { tool, way, runtime, pathsAlone }: Client,
@@ -193,7 +193,7 @@ function describe(
 ): [Description, ...Description[]] {
   const { name, version, build, commit } = tool;
   const { customers, ordersPerCustomer, products, reviewsPerProduct } = sizes[shopName];
-  const isAlone = step.startsWith('alone');
+  const isAlone = step.startsWith('alone') || step === 'counting queries';
   const rest = {
     way: { ...way, ...(pathsAlone && !isAlone && { mainWayFor: Object.keys(pathsAlone) }) },
     tool: { name, version, ...(build && { build }), ...(commit && { commit }) },
@@ -203,6 +203,7 @@ function describe(
         ...{ name: shopName, customers, ordersPerCustomer, products, reviewsPerProduct },
         customersWithLongHistory: sizes[shopName].longHistories,
         productsInLargeCategory: sizes[shopName].largeCategory,
+        openOrders: sizes[shopName].openOrders,
       },
       ...{ connections: CONNECTIONS, serverCores: 1, serverMemoryGb: SERVER_MEMORY_GB },
       requestTimeoutSeconds: REQUEST_TIMEOUT_SECONDS,
@@ -234,7 +235,7 @@ async function statementTime(database: pg.Client): Promise<number> {
   return rows[0].ms;
 }
 
-async function trackStatements(database: pg.Client, track: 'top' | 'none'): Promise<void> {
+export async function trackStatements(database: pg.Client, track: 'top' | 'none'): Promise<void> {
   await database.query(`alter system set pg_stat_statements.track = '${track}'`);
   await database.query('select pg_reload_conf()');
   // The other connections hear of it a moment later.
@@ -243,7 +244,7 @@ async function trackStatements(database: pg.Client, track: 'top' | 'none'): Prom
 
 const usedUpError = (what: string, all: number) =>
   new Error(
-    `The benchmark ran out of ${what}: all ${all} have been used. Raise their number in scripts/shop/measure.ts.`,
+    `The benchmark ran out of ${what}: all ${all} have been used. Raise their number in scripts/shop/plans.ts.`,
   );
 
 /** Hands out each cart and each open order once. */
@@ -277,6 +278,8 @@ interface MeasureStepsOptions {
   readonly id: string;
 }
 
+type TimedFigures = Figures & { readonly perSecond: number };
+
 export async function measureSteps(setting: MeasureStepsOptions): Promise<Measurement[]> {
   const { client, shop, grown, withYoung, database, generator, loadCore, plan, id } = setting;
   if (!isRunning(shop.pid)) throw new ToolFailed(await shop.howItEnded());
@@ -294,7 +297,7 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
   };
 
   /** Sends the traffic of a step, and returns the figures of its first measurement, and all answers. */
-  async function measure(planned: PlannedStep, load: Load): Promise<[Figures, LoadResult]> {
+  async function measure(planned: PlannedStep, load: Load): Promise<[TimedFigures, LoadResult]> {
     const { step, requests, seconds, roundTripMs } = planned;
     const { server, stock, rows } = shops[planned.shopName] ?? {};
     if (!server || !stock || !rows)
@@ -354,7 +357,7 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
     // The time between the readings would include the start of the load generator.
     const passed = msUnderWay(sent);
     const own = process.cpuUsage(first.own);
-    const figures: Figures = {
+    const figures: TimedFigures = {
       perSecond: (answers * 1000) / passed,
       ...(failedRequests && { failedRequests }),
       cpuMsPerRequest: (last.server - first.server) / answers,

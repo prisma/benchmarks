@@ -7,7 +7,7 @@ import type { Problem } from './answers.ts';
 import { type Client, ToolFailed } from './clients.ts';
 import { countsOf } from './counts.ts';
 import { GROWN, YOUNG } from './database.ts';
-import { type Run, readRun, writeRun } from './results.ts';
+import { type Measurement, type Run, readRun, writeRun } from './results.ts';
 import {
   cpuOverTimeOf,
   measurementsWithoutFigures,
@@ -302,4 +302,63 @@ test('the next step waits until the server has done its old work, but not for ev
   const always = { ask: async () => ({ status: 200, body: busy }) };
   assert.equal(await waitUntilIdle([always], { seconds: 0.05, everyMs: 5 }), false);
   assert.equal(await waitUntilIdle([other, always], { seconds: 0.05, everyMs: 5 }), false);
+});
+
+/** Two kinds of `checkout`, one with 5 queries in a chain and one with 7, and all other requests with one. */
+const countedOf = (each: Client): Measurement[] =>
+  measured(each, 1)
+    .filter(({ step }) => step === 'alone, little traffic')
+    .flatMap(({ task, conditions, ...about }) => {
+      const record = (longestChain: number, taskSize?: { name: string; share: number }) => ({
+        ...{ ...about, task, step: 'counting queries' as const, load: { atOnce: 1 }, seconds: 0 },
+        conditions: { ...conditions, ...(taskSize && { taskSize }) },
+        figures: {
+          queries: {
+            request: 'GET /',
+            statements: Array.from({ length: longestChain + 1 }, () => {
+              return { id: 'a', rowsReturned: 2, bytesReturned: 100, rowsLookedAt: 10 };
+            }),
+            longestChain,
+          },
+        },
+      });
+      return task.name === 'checkout'
+        ? [record(5, { name: '1 item', share: 75 }), record(7, { name: '2 items', share: 25 })]
+        : [record(1)];
+    });
+
+test('the tables show the queries, and divide the mean response time into its parts', () => {
+  const file = join(folder, 'queries.json');
+  const timed = measured(client, 0.5).map((each) => ({
+    ...each,
+    ...(each.figures && {
+      figures: {
+        ...each.figures,
+        databaseMsPerRequest: 0.25,
+        responseTimes: countsOf([9000, 7000]),
+        ...(each.figures.machine && {
+          machine: { ...each.figures.machine, measuredRoundTripMs: [1.1, 1.3] as [number, number] },
+        }),
+      },
+    }),
+  }));
+  const counted = countedOf(client);
+  const show = (some: Measurement[]) => {
+    writeRun(file, { ...run, measurements: some });
+    return tablesOf(readRun(file));
+  };
+  const tables = show([...counted, ...timed]);
+  assert.match(tables, /^Queries of each request, in both shops/m);
+  assert.match(tables, /^\| checkout, 1 item \| 6, 5 \|$/m);
+  assert.match(tables, /^\| checkout, 2 items, young shop \| 80 → 16, 800 bytes \|$/m);
+  // 75% of the checkouts have a chain of 5 and 25% one of 7, so the distance is 5.5 round trips of 1.2 ms.
+  assert.match(tables, /^\| checkout \| (7\.9|8\.0)\d = 6\.60 \+ 0\.25 \+ 0\.50 \+ 0\.[56]\d \|$/m);
+
+  const withOneMore = counted.map((each) =>
+    each.conditions.shop.name === 'young' && each.task.name === 'category'
+      ? { ...each, figures: { queries: { request: 'GET /', statements: [], longestChain: 0 } } }
+      : each,
+  );
+  assert.match(show(withOneMore), /^\| category, young shop \| 0, 0 \|$/m);
+  assert.doesNotMatch(show(withOneMore), /Response time/);
 });

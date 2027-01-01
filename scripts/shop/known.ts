@@ -6,20 +6,31 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { root } from '../builds.ts';
 import { startApp } from '../clients.ts';
 import { quantile } from '../report.ts';
 import { allowedCores, requireOnlyRun } from '../tools.ts';
 import { CHECK_SIZE } from './answers.ts';
-import { withMemoryLimit } from './clients.ts';
+import { type Client, type ShopServer, startShop, withMemoryLimit } from './clients.ts';
 import { countsOf, quantileOf } from './counts.ts';
-import { prepareMeasuredDatabase } from './database.ts';
+import { type FreshDatabase, prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator, send } from './load.ts';
 import { measureRoundTrip } from './network.ts';
 import { pausesOf } from './pauses.ts';
 import { postgresFromParent, rerunInNetworkOf, startMeasuredPostgres } from './postgres.ts';
-import { type Load, type RequestKind, randomOf, trafficOf } from './traffic.ts';
+import { type CountedCase, countQueries, prepareToCount } from './queries.ts';
+import { type QueryLog, startQueryLog } from './query-log.ts';
+import {
+  type Load,
+  type RequestKind,
+  randomOf,
+  tokenOf,
+  trackingNumberOf,
+  trafficOf,
+} from './traffic.ts';
 import { cpuReaderOf } from './usage.ts';
 
+const PLANTED_APP = 'scripts/shop/known-queries-app.ts';
 const [serverCore = 0, databaseCore = 1, secondDatabaseCore = 2, loadCore = 3] = allowedCores;
 const fromParent = postgresFromParent();
 if (fromParent === undefined) await requireOnlyRun();
@@ -114,8 +125,15 @@ test('a server that does nothing: the load generator can send more than any tool
   isBetween(perSecond, 8000, 1e6, 'maximum per second');
 });
 
+let prepared: ReturnType<typeof prepareMeasuredDatabase<'shop'>> | undefined;
+/** Not before the tests above, so that it takes nothing from what they measure. */
+const database = () => {
+  prepared ??= prepareMeasuredDatabase({ shop: CHECK_SIZE }, postgres);
+  return prepared;
+};
+
 test('the round trip to the database', async () => {
-  const { shops, network } = await prepareMeasuredDatabase({ shop: CHECK_SIZE }, postgres);
+  const { shops, network } = await database();
   await shops.shop(async ({ database }) => {
     network.setRoundTrip(0);
     const without = await measureRoundTrip(database);
@@ -132,4 +150,77 @@ test('the round trip to the database', async () => {
     const { median } = await measure({}, { perSecond: 200 }, 5);
     isBetween(median, 0, 2, 'a request to a server, while PostgreSQL is 5 ms away');
   });
+});
+
+test('planted queries, in a chain and side by side', async () => {
+  const { shops, network } = await database();
+  network.setRoundTrip(0);
+  /** Starts an app whose queries are noted, with a database of its own, because the counting uses up carts. */
+  const withApp = <T>(
+    app: string,
+    use: (shop: ShopServer, log: QueryLog, fresh: FreshDatabase) => Promise<T>,
+  ) =>
+    shops.shop(async (fresh) => {
+      await prepareToCount(fresh);
+      const log = await startQueryLog(fresh.url);
+      const client: Client = {
+        ...{ name: app, runtime: 'Node', tool: { name: 'pg', version: '', packages: [] } },
+        way: { role: 'main', code: app },
+        command: [process.execPath, join(root, app)],
+      };
+      const shop = await startShop(client, log.through(fresh.url));
+      try {
+        return await use(shop, log, fresh);
+      } finally {
+        shop.stop();
+        log.close();
+      }
+    });
+  const numbersIn = (cases: readonly CountedCase[]) =>
+    new Map(
+      cases.map(({ request, counted }) => [
+        request.name,
+        [counted?.statements.length, counted?.longestChain],
+      ]),
+    );
+  const usual = numbersIn(await withApp('shop/pg/app.ts', countQueries));
+  const plantedCases = await withApp(PLANTED_APP, countQueries);
+  const planted = numbersIn(plantedCases);
+  // The request that fails has no numbers, and the one after it does.
+  assert.deepEqual(
+    plantedCases.flatMap(({ request, missing }) =>
+      missing ? [[request.name, missing.reason]] : [],
+    ),
+    [['all orders', 'the tool failed']],
+  );
+  for (const { name, path, without, withPlanted } of [
+    { name: 'product page', path: '/products/1', without: [1, 1], withPlanted: [2, 2] },
+    { name: 'category', path: '/categories/1?page=1', without: [1, 1], withPlanted: [2, 1] },
+    { name: 'my orders', path: '/orders', without: [2, 2], withPlanted: [5, 4] },
+    {
+      ...{ name: 'order by tracking number', path: `/tracking/${trackingNumberOf(1)}` },
+      ...{ without: [2, 2], withPlanted: [7, 7] },
+    },
+  ]) {
+    assert.deepEqual(usual.get(name), without, name);
+    assert.deepEqual(planted.get(name), withPlanted, `${name}, with planted queries`);
+
+    // Shown in another way: if each answer of PostgreSQL is held back 50 ms longer, the answer of the app
+    // comes later by 50 ms for each statement in the chain.
+    await withApp(PLANTED_APP, async (shop, log) => {
+      const timeWith = async (holdMs: number) => {
+        const times: number[] = [];
+        for (let i = 0; i < 3; i++) {
+          const start = performance.now();
+          await log.record(holdMs, () => shop.ask('GET', path, tokenOf(7)));
+          times.push(performance.now() - start);
+        }
+        return Math.min(...times);
+      };
+      await timeWith(0);
+      const delays = ((await timeWith(70)) - (await timeWith(20))) / 50;
+      const chain = withPlanted[1] ?? 0;
+      isBetween(delays, chain - 0.3, chain + 0.3, `${name}, delays one after the other`);
+    });
+  }
 });

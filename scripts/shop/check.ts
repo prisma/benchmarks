@@ -4,8 +4,9 @@ import { answersOf, CHECK_SIZE, problemsOf, requireNoneUnexpected } from './answ
 import { prepareClients, startShop } from './clients.ts';
 import { prepareDatabase } from './database.ts';
 import { schemaDifferencesOf } from './descriptions.ts';
-import { statementCountsOf } from './statements.ts';
-import { markdownTable } from './tables.ts';
+import { caseNameOf, countQueries, prepareToCount } from './queries.ts';
+import { startQueryLog } from './query-log.ts';
+import { clientTable, numberAndChain } from './tables.ts';
 
 await main(async () => {
   requireNode();
@@ -25,19 +26,43 @@ await main(async () => {
   console.log('The schemas for Prisma 7 and Prisma 8 match shop/schema.sql.');
 
   let expected: Answers | undefined;
-  const statements = new Map<string, Record<string, number>>();
+  const columns: Parameters<typeof clientTable>[1][number][] = [];
   let failed = 0;
   for (const client of clients) {
     let failure: Error | undefined;
     const problems = await withFreshDatabase(async (fresh) => {
-      const shop = await startShop(client, fresh.url);
+      await prepareToCount(fresh);
+      const log = await startQueryLog(fresh.url);
+      const shop = await startShop(client, log.through(fresh.url));
       try {
         const answers = await answersOf(shop, fresh);
         expected ??= requireNoneUnexpected(answers);
-        statements.set(client.name, await statementCountsOf(shop, fresh));
+        const cases = await countQueries(shop, log, fresh);
+        const uncounted = cases.find(({ missing }) => missing);
+        if (uncounted) {
+          throw new Error(
+            `The queries of "${caseNameOf(uncounted)}" could not be counted: ${uncounted.missing?.details}`,
+          );
+        }
+        columns.push({
+          name: client.name.replace(/ on (\w+) .*/, ', $1'),
+          cells: Object.fromEntries(
+            cases.flatMap(({ counted, ...each }) =>
+              counted
+                ? [
+                    [
+                      caseNameOf(each),
+                      numberAndChain(counted.statements.length, counted.longestChain),
+                    ],
+                  ]
+                : [],
+            ),
+          ),
+        });
         return problemsOf(expected, answers).map(({ details }) => details);
       } finally {
         shop.stop();
+        log.close();
       }
     }).catch((error: Error) => {
       failure = error;
@@ -56,24 +81,10 @@ await main(async () => {
     for (const problem of problems) console.log(`  ${problem}`);
     if (problems.length > 0) failed++;
   }
-  // Node and Bun share a column if a tool sends the same number of statements on both.
-  const columns = [
-    ...Map.groupBy(statements, ([name, counts]) =>
-      JSON.stringify([name.replace(/ on .*/, ''), counts]),
-    ).values(),
-  ].map((same): [string, Record<string, number>] => {
-    const [[name, counts] = ['', {}]] = same;
-    return [same.length > 1 ? name.replace(/ on .*/, '') : name, counts];
-  });
-  const rows = Object.keys(columns[0]?.[1] ?? {}).map((request) => [
-    request,
-    ...columns.map(([, counts]) => String(counts[request])),
-  ]);
   console.log(
-    markdownTable(
-      '\nStatements for each request, with BEGIN, COMMIT and the one that looks up the session',
-      columns.map(([name]) => name),
-      rows,
+    clientTable(
+      '\nQueries of each request: their number, and how many of them stand in the longest chain in which each waits for the one before. BEGIN, COMMIT and the one that looks up the session count, too',
+      columns,
     ),
   );
   if (failed > 0) {

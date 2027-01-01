@@ -6,7 +6,7 @@ import {
   isEngineRootless,
   startPostgres,
 } from '../container.ts';
-import { POSTGRES_SETTINGS } from './database.ts';
+import { postgresWithSettings } from './database.ts';
 import type { Run } from './results.ts';
 
 /** The container of PostgreSQL that is used for measuring, and how to reach it. */
@@ -44,14 +44,13 @@ export function postgresFromParent(): MeasuredPostgres | undefined {
  */
 export function startMeasuredPostgres(cores: number[]): MeasuredPostgres {
   const isIsolated = isEngineRootless();
-  const settings = Object.entries(POSTGRES_SETTINGS).flatMap((each) => ['-c', each.join('=')]);
   startPostgres({
     isPublished: !isIsolated,
     runOptions: [
       ...['--tmpfs', '/var/lib/postgresql:rw,size=4g', '--entrypoint', 'taskset'],
       ...(isIsolated ? ['--network', 'none'] : []),
     ],
-    command: ['--cpu-list', cores.join(), 'docker-entrypoint.sh', 'postgres', ...settings],
+    command: ['--cpu-list', cores.join(), 'docker-entrypoint.sh', ...postgresWithSettings],
   });
   const bridgeAddress = '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}';
   const host = isIsolated ? '127.0.0.1' : inspectPostgres(bridgeAddress);
