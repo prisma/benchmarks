@@ -5,7 +5,7 @@
     "since": "2026-12-31"
   },
   "fine": {
-    "version": "8.1.0-dev.50",
-    "commit": "120ba9c46777484dbce78d0958d60bd62dcd4961"
+    "version": "8.1.0-dev.51",
+    "commit": "14fb5bb134bd46fe95a379d17c0aef87862f7a0e"
   }
 }
