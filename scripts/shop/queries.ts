@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { indexesOf, type SlowCase, slowCasesOf } from './cases.ts';
 import { type Client, type ShopServer, startShop, ToolFailed, youngShopOf } from './clients.ts';
@@ -18,6 +17,7 @@ import {
   type Measurement,
   type Missing,
   plainTextOf,
+  sqlIdOf,
   type Task,
   type Way,
 } from './results.ts';
@@ -340,8 +340,6 @@ export async function countQueries(
   return results;
 }
 
-const idOf = (sql: string) => createHash('sha256').update(sql).digest('hex').slice(0, 12);
-
 export const figuresOf = ({
   request,
   statements,
@@ -351,7 +349,7 @@ export const figuresOf = ({
   queries: {
     request,
     statements: statements.map(({ sql, rowMessages, plan }, i) => ({
-      ...{ id: idOf(sql), rowsReturned: rowMessages.length },
+      ...{ id: sqlIdOf(sql), rowsReturned: rowMessages.length },
       bytesReturned: rowMessages.reduce((sum, { length }) => sum + length, 0),
       ...('loaded' in records && { records: records.loaded[i] ?? {} }),
       ...(plan && { rowsLookedAt: rowsLookedAtIn(plan) }),
@@ -365,7 +363,7 @@ export const figuresOf = ({
 
 /** The SQL of what was counted, by the id under which its figures name it. */
 export const sqlTextsOf = ({ statements }: Counted): Record<string, ForeignText> =>
-  Object.fromEntries(statements.map(({ sql }) => [idOf(sql), foreignText(sql)]));
+  Object.fromEntries(statements.map(({ sql }) => [sqlIdOf(sql), foreignText(sql)]));
 
 /** The record of one case, without its figures. */
 export function recordOfCounting(

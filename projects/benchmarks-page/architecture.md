@@ -33,7 +33,7 @@ They live in `prisma/benchmarks`, beside the [present nightly check](../../READM
 
 **Search comes later, as a subject of its own,** because it brings full-text search with it.
 
-**How near the database is to its limit:** by a try on PostgreSQL 18.7 alone, with two cores of a shared machine, the statements that `pg` sends for the eight tasks, in these shares, would run about 1,900 to 2,800 times a second. That is calculated from each task by itself and from a run of all eight with other shares. The category takes about half of that time. We expect Prisma to stay below this: with the first three tasks and other shares, Prisma 7 carried about 850 requests per second on our machine, and Prisma 8 about 650. In a short run of the whole grown shop, with steps of 2 seconds on a shared machine, the database was the limit for `pg` with the whole traffic, and for all tools with the category page alone. In the young shop, the whole traffic of `pg` was limited by the connections. Each result names its limit. If it isn't the app, the maximum of the tool is marked "at least", and the result says which way each percentage errs: `pg` looks slower than it is, and if it happens to Prisma 7, Prisma 8 looks better than it is. The CPU time for each request then compares them. Because of `pg`, runs by others are compared by the ratio of Prisma 8 to Prisma 7, and not to `pg`.
+**How near the database is to its limit:** by a try on PostgreSQL 18.7 alone, with two cores of a shared machine, the statements that `pg` sends for the eight tasks, in these shares, would run about 1,900 to 2,800 times a second. That is calculated from each task by itself and from a run of all eight with other shares. The category takes about half of that time. In the first whole night, `pg` reached more, about 3,450 requests per second, with 1.9 of the two cores busy. So the database was its limit, and it was also that of Prisma 7 with `relationJoins`. The main ways of Prisma stayed below it, with 1.1 to 1.6 cores busy. With the category page alone, the database limited most servers, but not Prisma 8.0.1 on Node, where the app did, nor Prisma 7 on Node, where the connections did. In a short run of the young shop, the whole traffic of `pg` was limited by the connections. Each result names its limit. If it isn't the app, the maximum of the tool is marked "at least", and the result says which way each percentage errs: `pg` looks slower than it is, and if it happens to Prisma 7, Prisma 8 looks better than it is. The CPU time for each request then compares them. Because of `pg`, runs by others are compared by the ratio of Prisma 8 to Prisma 7, and not to `pg`.
 
 **Rejected as the app:** the ten requests of the present check alone, because each makes a single call; and one of the 19 open-source apps, because we would have to port it to every tool.
 
@@ -50,6 +50,8 @@ A better way of a single task needs no server of its own. Each server of Prisma 
 - the category page with [its total counted by the links](#the-total-of-the-category-page),
 - the checkout with [fewer calls](#a-transaction-with-several-statements),
 - the next order to pack [in one statement](#a-transaction-with-several-statements).
+
+**Three more come with a later part of the work,** beside the plain call: add to cart without looking the product up, in both versions, and in Prisma 7 the customers' orders in raw SQL with the usual histories and the product page with three reads at once ([why these](#the-everyday-tasks-compared-with-pg)). They will make a night about 14 minutes longer (calculated).
 
 **`pg` also has the checkout in the same steps as Prisma,** one statement after the other, as a request of its own on its server with ordinary calls. It shows which part of the difference comes from the steps, and which from Prisma.
 
@@ -97,7 +99,7 @@ We made these calls once on 31 December 2026 on PostgreSQL 18, with Prisma 7.10.
 
 ## Who causes a slow pattern
 
-The spec compares Prisma's SQL with SQL that a developer would write to return exactly what the app's calls ask for. Calls that the app makes at the same time count together, because Prisma could batch them. Calls of which each waits for the one before don't, because Prisma can't know what comes next. Raw SQL counts as a part of Prisma's call if it is only a function or an expression in it, and not if it is a query or carries another value for each record. We tested the rule on the patterns, on the category page, on a prepared query, on the checkout, on the next order to pack and on three others:
+The spec compares Prisma's SQL with SQL that a developer would write to return exactly what the app's calls ask for. Calls that the app makes at the same time count together, because Prisma could batch them. Calls of which each waits for the one before don't, because Prisma can't know what comes next. Raw SQL counts as a part of Prisma's call if it is only a function or an expression in it, and not if it is a query or carries another value for each record. We tested the rule on the patterns, on the category page, on a prepared query, on the checkout, on the next order to pack, on the other everyday tasks, and on three others:
 
 | Pattern | Would hand-written SQL do clearly less work for the same calls? | Has Prisma a better call, or is an index missing? | Cause |
 |---|---|---|---|
@@ -121,6 +123,10 @@ The spec compares Prisma's SQL with SQL that a developer would write to return e
 | Checkout: a savepoint around the nested create, Prisma 8 | yes, for a single call: one statement can store the order and its items, and leaves nothing if it fails | yes, two creates | Prisma 8 is inefficient. The savepoint is there by design |
 | Checkout: steps instead of one statement | no, the calls come one after the other | no call writes to several tables in one statement | Prisma lacks a feature |
 | Next order to pack: a query that locks it, then an update | no, the same | no. One update needs the query that locks in SQL, in Prisma 8 as a part of the call | Prisma lacks a feature |
+| Add to cart: looking the product up first | no, the calls come one after the other | yes, the write alone, because the foreign key refuses a product that doesn't exist | the app |
+| Add to cart: a second write if the product is in the cart already, Prisma 8 | no, the same | no, `upsert()` can't add to a value | Prisma 8 lacks a feature |
+| Related records read after the ones that they belong to, as on the product page and in my orders, Prisma 7 | yes, for a single call: one statement with a join | `relationJoins`. If the key is known beforehand, also several calls at once | Prisma 7 is inefficient |
+| Customers with what they spent: the count and the sum each read the orders, Prisma 8 | yes, for a single call: one subquery can return both | no | Prisma 8 is inefficient, but that is only a small part of its time here |
 | Adding up orders by day in the app | no, all orders were asked for | yes, SQL that groups. The ORM itself has no call for it | the app. Prisma 7 also lacks a feature |
 | **Transaction that waits for another service** | no | no | **the rule gives a wrong answer:** "Prisma lacks a feature" |
 | *Not in the spec:* only the latest order (`distinct`), Prisma 7 | yes, for a single call | | Prisma 7 is inefficient |
@@ -229,10 +235,10 @@ The same try also read all orders of 50 customers, without a limit, with the ind
 - **Prisma 8's list is slower on later pages,** because PostgreSQL also reads the pictures of the products that the offset skips ([why](#a-later-page-by-offset-with-related-records)): those of 60 products for page 3. Reading the links first and then their products avoids that (0.37 ms for page 3, in one try), but the second call has to wait for the first.
 - **The response hardly gets faster at a round trip of 1 ms,** because the app asks for the list and the total at the same time. [The counted queries](#queries-and-where-the-time-goes) show this on Node and on Bun: Prisma 7 sends three, of which two stand in the longest chain, with both ways of counting. The two are the list and its pictures, so the total is hidden as long as it takes less time in the database than these two together and one round trip. Prisma 8 sends two that don't wait for each other. `relationJoins` does so, too.
 - **Without an added round trip, the count can show in the whole call:** with Prisma 7, it took less time in both tries (1.02 instead of 1.25 ms, and 0.83 instead of 1.18). With Prisma 8, it took less in one and more in the other (1.22 instead of 1.62, and 1.74 instead of 1.61), so that proves nothing.
-- **How sure this is:** what waits for what was counted. That this is why the response hardly gets faster is a conclusion from it. A short run with the web server showed no clear gain either, but had too few answers to prove anything. The division of the response time in a full run has to confirm it. If the total is hidden, the time in the database falls with the links counted, and the response time doesn't.
-- **What can gain is the maximum throughput,** if [the database or the connections](#the-apps-test) limit it. The count takes one of the 10 connections for a round trip and its time in the database, so a shorter one frees it sooner. The gain ends where the app's core is full. A core that is nearly full, below the 95% from which we name the app, already leaves little to gain. No run has measured this well enough yet.
+- **How sure this is:** what waits for what was counted. That this is why the response hardly gets faster is a conclusion from it. If the total is hidden, the time in the database falls with the links counted, and the response time hardly does. The first whole night agrees: on Node, the time in the database fell from 1.02 to 0.49 ms with Prisma 7, and from 1.43 to 0.84 with Prisma 8.0.1, and the median response time only from 4.06 to 3.94 and from 3.71 to 3.64. On Bun, it was similar.
+- **What can gain is the maximum throughput,** if [the database or the connections](#the-apps-test) limit it. The count takes one of the 10 connections for a round trip and its time in the database, so a shorter one frees it sooner. The gain ends where the app's core is full. A core that is nearly full, below the 95% from which we name the app, already leaves little to gain. In the first whole night, the page alone reached 1,930 instead of 1,624 requests per second with Prisma 7 on Node and 2,379 instead of 1,784 on Bun, and 1,279 instead of 1,216 and 1,661 instead of 1,499 with Prisma 8.0.1, whose app was full with the links counted. It is one night, so the sizes of these gains can still change.
 - **The database is spared most of its rows:** for page 3, it looks at 670 instead of 7,670 with Prisma 7, and at 1,359 instead of 8,380 with Prisma 8. This follows from the count of the queries, and not from a time.
-- **In a short run of the shop, the same page took three times as long in the database** (3.3 to 3.8 ms, see [the two sizes](#the-two-sizes-of-the-data)). That was at 10 requests per second and after other requests had changed products. Changed products can explain a part: after the stock of each of the 5,000 products that the traffic asks for had changed once, without a vacuum, page 1 took 1.9 to 2.2 ms with both versions of Prisma, and 0.3 to 0.4 with the links counted, because a checkout doesn't change the links. We don't know how many products had changed in the short run, nor what explains the difference there.
+- **In a short run of the shop, the same page took three times as long in the database** (3.3 to 3.8 ms, see [the two sizes](#the-two-sizes-of-the-data)). That was at 10 requests per second and after other requests had changed products. Changed products can explain a part: after the stock of each of the 5,000 products that the traffic asks for had changed once, without a vacuum, page 1 took 1.9 to 2.2 ms with both versions of Prisma, and 0.3 to 0.4 with the links counted, because a checkout doesn't change the links. We don't know how many products had changed in the short run, nor what explains the difference there. In the first whole night, which had a vacuum before each step, the page took 1.0 to 1.5 ms in the database with the main ways of Prisma.
 - **PostgreSQL can also choose another plan for the count.** After 10,000 checkouts and a vacuum, it looked up each of the 499 products of the category instead of reading the index of all products. That read 1,046 pages instead of 83, and took 0.5 ms instead of 1.0, in one try.
 - **An index on category and product isn't the cure.** With it, the shop's way still took 0.9 to 1.0 ms.
 - **With a condition on the price,** which three quarters of the products met, both ways read all products of the shop, and took about as long.
@@ -375,10 +381,77 @@ We tried it with Prisma 8.0.1, Node 24.24.0 and PostgreSQL 18.7 in the grown sho
 - **Why:** the shop has an index of only the open orders. Prisma sends `'open'` as `$1`, although it can't change in this prepared query. A plan for all values of `$1` can't use that index. So PostgreSQL reads the orders from the oldest on, and passes over 525,450 that aren't open. `EXPLAIN` shows 0.02 ms for the first five runs, and 43 to 61 ms afterwards.
 - **An ordinary index on status and id also helps.** The plan for all values can use it, and finds the orders of one status already sorted. In another try with 25,000 open orders among 550,000, PostgreSQL then read 5 pages instead of 6,852 for this query, and the task took 2.0 to 2.5 ms prepared instead of 45 to 61. With plain calls, it took 2.3 to 2.9. The index has 17 MB, and the one of only the open orders 0.6. It also gets an entry for each new order and each change of a status. The shop keeps its partial index.
 - **What the setting costs:** PostgreSQL then plans every query each time, and saving that is a part of what preparing is for. So we don't use it.
-- **What it costs to prepare every read:** in one short run on Node, the whole traffic then reached 696 requests per second. With plain calls, it reached 605 in the same run, and 805 and 824 in the two before. So the throughput hardly rose, if at all, although the app needed only 0.74 ms of CPU time for each request instead of 1.14 to 1.46. The database was nearly full: by calculation, this task took about half of its time, with 2% of the requests. The steps lasted one second, so the figures are rough.
+- **What it costs to prepare every read:** in one short run on Node, the whole traffic then reached 696 requests per second. With plain calls, it reached 605 in the same run, and 805 and 824 in the two before. So the throughput hardly rose, if at all, although the app needed only 0.74 ms of CPU time for each request instead of 1.14 to 1.46. The database was nearly full: by calculation, this task took about half of its time, with 2% of the requests. The steps lasted one second, so the figures are rough. In the first whole night, with this query kept plain, the whole traffic reached 1,686 instead of 1,179 on Node, and 2,098 instead of 1,503 on Bun. Alone, the prepared query reached about 60, with the database as the limit.
 - **Why the whole traffic keeps it plain:** preparing is chosen query by query, and whoever sees one get slower turns it back. With this query prepared, the result would hide what the others gain.
 - **The rule for other queries:** a task counts as slower if its median response time is longer, alone at 10 requests per second in the grown shop, by more than [the limit for this figure](results.md#when-a-tool-counts-as-faster-or-slower). If a task has several reads, only the one that causes it stays plain, which its time in the database shows. This is decided with the full measurements, and not anew each night. If the list of plain queries of a tool changes, its line of the whole traffic with prepared queries begins anew. All this holds for `pg` with named statements, too.
 - **`pg` can have a similar fault:** with a name, our statement for all orders was slower than without, because one condition served both the first page and the later ones (`$1::int is null or id < $1`). So it is two statements.
+
+## The everyday tasks, compared with `pg`
+
+**In Prisma 7, and in the transactions of both versions, most of the additional time is spent on statements that wait for each other. The customers with their latest orders are one exception: there, Prisma 7 loads far too many records. So is the order by its tracking number, where nothing waits. Outside transactions, most of what Prisma 8 adds is its own work.** All figures here are from the first whole night, if nothing else is said, with Prisma 7.10.1 and 8.0.1. They are what Prisma adds to `pg`. By [the limit in the spec](spec.md#3-pg-and-prisma-7-beside-every-result), the first six tasks were far from `pg`, but my orders only in Prisma 7, and what customers spent only in Prisma 8:
+
+| Task | Prisma | Median response time, Node / Bun | At 5 ms, Node (calculated) | CPU time at the maximum, Node / Bun | Statements that wait for each other, `pg` → Prisma | Distance + database + app, Node |
+|---|---|---:|---:|---:|---:|---:|
+| Add to cart | 7 | 2.9 / 2.8 | 10.9 | 0.6 / 0.3 | 3 → 5 | 2.2 - 0.1 + 0.9 |
+| | 8 | 3.1 / 2.4 | 7.5 | 0.8 / 0.7 | 3 → 4.1 | 1.3 + 0.0 + 3.0 |
+| My orders | 7 | 3.0 / 2.6 | 11.0 | 0.7 / 0.4 | 2 → 4 | 2.2 + 0.0 + 1.2 |
+| | 8 | 1.5 / 0.9 | 1.5 | 0.9 / 0.7 | 2 → 2 | 0.0 + 0.1 + 1.8 |
+| Checkout | 7 | 14.2 / 13.7 | 58.2 | 1.7 / 1.1 | 2 → 13 | 12.0 + 0.1 + 2.5 |
+| | 8 | 14.6 / 13.9 | 54.6 | 2.4 / 2.0 | 2 → 12 | 11.0 + 0.1 + 4.3 |
+| Customers with their latest orders | 7 | 4.5 / 4.5 | 8.5 | 4.5 / 4.0 | 2 → 3 | 1.1 + 0.6 + 4.2 |
+| | 8 | 2.4 / 2.2 | 2.4 | 2.0 / 1.5 | 2 → 2 | 0.0 + 0.2 + 2.6 |
+| Next order to pack | 7 | 4.2 / 3.8 | 16.2 | 0.6 / 0.4 | 2 → 5 | 3.3 + 0.0 + 1.1 |
+| | 8 | 5.0 / 4.5 | 17.0 | 0.9 / 0.7 | 2 → 5 | 3.4 + 0.0 + 3.1 |
+| Customers with what they spent | 7 | 2.0 / 1.6 | 6.0 | 0.5 / 0.3 | 2 → 3 | 1.1 - 0.1 + 0.9 |
+| | 8 | 1.6 / 1.3 | 1.6 | 1.2 / 1.0 | 2 → 2 | 0.0 + 0.1 + 2.2 |
+| Product page | 7 | 1.6 / 1.4 | 5.6 | 0.3 / 0.2 | 1 → 2 | 1.1 + 0.0 + 0.6 |
+| | 8 | 1.1 / 0.7 | 1.1 | 0.5 / 0.3 | 1 → 1 | 0.0 + 0.0 + 1.5 |
+| Category page | 7 | 1.4 / 1.2 | 5.4 | 0.4 / 0.3 | 1 → 2 | 1.1 + 0.5 + 0.7 |
+| | 8 | 1.0 / 0.8 | 1.0 | 0.7 / 0.5 | 1 → 1 | 0.0 + 0.9 + 1.5 |
+| All orders | 7 | 1.7 / 1.4 | 5.7 | 0.4 / 0.2 | 2 → 3 | 1.1 + 0.0 + 0.8 |
+| | 8 | 1.3 / 0.9 | 1.3 | 0.7 / 0.5 | 2 → 2 | 0.0 + 0.0 + 1.8 |
+| Order by tracking number | 7 | 0.6 / 0.4 | 0.6 | 0.2 / 0.1 | 2 → 2 | 0.0 + 0.0 + 0.7 |
+| | 8 | 0.8 / 0.6 | 0.8 | 0.4 / 0.3 | 2 → 2 | 0.0 + 0.0 + 0.9 |
+
+The last column divides the additional mean time [as described below](#queries-and-where-the-time-goes), without the rest. The app's part is somewhat too large, because it also counts work that no answer waits for.
+
+**Why these limits for "far":**
+
+- **Milliseconds, and not a factor,** because a developer pays in milliseconds. By CPU time, every task needs about twice as much as `pg` or more, so a factor would select them all.
+- **2 ms of response time** are about what two needless round trips cost within a data centre. Where to draw the line is a judgement, and nothing that one could measure.
+- **1 ms of CPU time:** if an app needs 2 ms of its own for each request, as in the spec's invented example, 1 ms more lowers what one core can answer by about 30%.
+- **Near the limit, one night decides nothing.** What customers spent lies on it in both versions: 1.97 ms in Prisma 7 on Node, and 1.24 ms of CPU time in Prisma 8 on Node, but 0.96 on Bun.
+- **At a round trip of 5 ms,** every task of Prisma 7 but the order by its tracking number would be far. So whoever shows one of these times also shows how many statements wait for each other.
+
+**The better ways that we tried,** with 240 answers each, one after the other with short pauses, on a shared machine. Each gave the same answers as `pg`. Medians in ms, with a round trip of 1 and 5 ms:
+
+| Way | | `pg` | As in the shop | Better way | Requests per second at the maximum |
+|---|---|---:|---:|---:|---:|
+| Add to cart without the lookup, Prisma 7 | Node | 4.3, 16.5 | 7.1, 27.5 | 5.8, 22.1 | 1,254 → 1,628 |
+| | Bun | 4.2, 16.4 | 6.9, 27.3 | 5.6, 22.0 | 1,596 → 1,983 |
+| The same, Prisma 8 | Node | 4.3, 16.5 | 6.3, 23.0 | 5.1, 17.5 | 948 → 1,190 |
+| | Bun | 4.2, 16.4 | 6.3, 22.8 | 4.9, 17.3 | 1,277 → 1,512 |
+| The customers' orders in raw SQL, Prisma 7 | Node | 5.7, 13.9 | 10.2, 22.8 | 7.3, 19.8 | 190 → 719 |
+| | Bun | 5.5, 13.8 | 10.3, 22.7 | 7.3, 19.5 | 210 → 790 |
+| The product page with three reads at once, Prisma 7 | Node | 2.0, 6.0 | 3.3, 11.5 | 2.0, 6.1 | 2,089 → 2,130 |
+| | Bun | 1.9, 5.9 | 3.3, 11.5 | 2.0, 6.1 | 2,470 → 2,514 |
+
+- **Add to cart** also stored the same carts as `pg`, after 100 requests at once for the same product, too. The trial's code for Prisma 8 didn't have `conflictOn` yet. With it, PostgreSQL gets the same statements, except that the `INSERT` names the key. We haven't checked a checkout of the same cart at the same moment, but the writes are those that the shop's code sends, too. PostgreSQL writes each refused product to its log.
+- **The customers with their latest orders in Prisma 7:** in a profile, about half of the CPU time was the driver and Prisma's adapter reading the 2,500 orders, and a fifth was collecting garbage.
+
+**Tried, and not measured each night:**
+
+- **What customers spent, in Prisma 7, with two queries at once:** the totals of the first 50 customers with orders always include those on the page, so nothing has to wait for the ids. It took 5.6 ms instead of 7.1. But as soon as the list gets a filter or another order, the totals are silently wrong, so we don't advise it.
+- **The same in Prisma 8:** about 1 ms faster, with the same CPU time, which is what makes the task far. The one call is clearer.
+- **My orders, in Prisma 7, with the items in raw SQL:** 4.9 ms instead of 6.1. `relationJoins` gains as much without SQL, and is measured already.
+- **Add to cart in one SQL statement, in Prisma 8:** as fast as without the lookup.
+- **A list and its total in one call, in Prisma 8 (`combine()`):** slower, by 0.2 to 0.3 ms in my orders and 0.7 to 0.8 on the category page.
+
+**What Prisma 8's own work is,** by one profile of each task on Node, so the shares are rough:
+
+- **In the small tasks, a large part is building the query anew for each request.** Preparing took away 40 to 65% of the additional CPU time of the product page, the category, my orders, all orders, the tracking number and add to cart, where only the reads are prepared.
+- **For the customers with their latest orders, it is the rows.** Reading the dates of the 185 records took about a fifth of all CPU time, 0.6 of 3.1 ms. So preparing took away only 19 to 23% there. Leaving out dates that a page doesn't show should help, but we haven't tried it.
+- **On Bun,** we have no profile.
 
 ## Conditions
 
@@ -486,6 +559,7 @@ One client after the other, on Node and on Bun, in a new random order each night
 - **A load above 80% of a client's maximum** isn't measured for it, and the result says so. The client may still be able to answer that many: with a maximum of 450 requests per second, 400 is possible, but slow.
 - **Why 80%:** it is each client's own maximum, so the traffic differs between tools. It shows where a server begins to slow down. At 100%, requests queue up without end.
 - **At 80%, a disturbance of the machine can look like a fault of a client.** In seven full runs, one after the other within 13 hours, over 1% of the requests failed in 3 of 42 such steps, twice with `pg` and once with Prisma 7. In 11 of the other 39, answers were delayed for 2 to 30 seconds without a break. Every client was affected, on Node and on Bun, and the two quietest runs had no such step. This points to the machine as the cause, but doesn't prove it. An explanation that we haven't tested: only a fifth of the capacity is left to work off a queue, so a stop of one second takes about four more to clear. These runs had an earlier set-up, with Docker and only three tasks in the shop.
+- **The machine need not be the only cause.** In the first whole night, two of the eight servers that had this step didn't hold the load, both with Prisma 8 on Node. In the one with the unreleased build, 37% of the requests failed. In the one with 8.0.1, 0.5% failed, and answers were delayed for 34 seconds without a break. The machine took hardly any processor time away from this second one, but each of its requests cost 1.05 ms of CPU time, and 0.85 at the maximum. So its core was nearly full at 80% of the maximum. We don't know whether that started the delay or came from it, and for the other server, that night stored too little to tell. One night doesn't show whether it happens again.
 - **So the result of this step is how many of the last seven nights the server held the load,** with the median response time, and no p95. [The results](results.md#which-measurements-can-be-compared) say when a load was held. A fixed load can lie near a client's maximum, too: in two of the seven runs, answers of Prisma 8 on Node were delayed for over 2 seconds without a break at 400 requests per second. So at every load, a client is said to fail only if it failed on at least four of the seven nights. The step at 80% stays, because a lower share would only hide how little reserve a server has there.
 - **CPU time for each request** comes from the steps in which it runs alone, at its maximum and at 10 requests per second. When the requests are mixed, only that of the whole process is known. It shows in which task a version gained.
 - **Why one request at a time at 10 requests per second:** the server is almost always idle there, so the requests hardly influence each other, and in this way we can also measure the CPU time and the database time of each. Each gets about 300 answers a night, so its p95 rests on 15 and needs the median of seven nights that the charts show.
@@ -495,7 +569,10 @@ One client after the other, on Node and on Bun, in a new random order each night
 - **Why random arrival:** requests arrive at random times and don't wait for slow answers, as with real users. A load generator that waits would hide a stopped server. In the trial, it showed 5.5 ms where the truth was 64 ms.
 - **Why 32 requests under way:** that is about three for each of the 10 connections, so the app always has work. The trial used 32, too.
 - **What set the limit** is the app if its core was at least 95% busy; else the database if its two cores were at least 85% busy; else the 10 connections, if they were all in use. Otherwise, the result says that we don't know. The order matters: with 32 requests under way, some nearly always wait for a connection, also when the database is what is slow. If it wasn't the app, the maximum is marked "at least", with every tool. **"The connections" doesn't mean that only more of them help.** It says that all were in use while neither the app nor the database was full. Each query keeps its connection for the round trip and its time in the database, and a transaction keeps one until its end. So shorter or fewer queries raise the maximum, too, until the app or the database is full. We checked this on our machine with 10 and with 30 connections. PostgreSQL was the limit for the checkout of `pg` at 87 and 90%, because more connections didn't help. With a round trip of 5 ms, the connections limited every tool: with 30, the maximum of the mix rose by 31 to 162%. With 1 ms, the app limited both versions of Prisma, except for Prisma 7 on Bun, where the checkout was limited by the connections and the mix lay on the border.
-- **That check had only the first three tasks,** with other shares and data. In the short run of the whole grown shop, the rule named the connections for most results of Prisma at 1 ms, the whole traffic included, the database for the category page, and the app for 4 of 44. With 5 ms, it named the connections for every tool again. Steps of 2 seconds are too short to prove what the limit is, so only a full measurement can tell it for the whole shop.
+- **That check had only the first three tasks,** with other shares and data. The next two points are from the first whole night, with the whole traffic of the grown shop. It is one night, and a limit near its border can change.
+- **With 5 ms, the connections limited all 14 servers.** The app used 0.2 to 0.7 of its core, and the database 0.4 to 0.9 of its two. Each query kept its connection for 5.5 to 6.5 ms: the round trip, and 0.5 to 1.5 ms for everything else, such as its time in the database, or the app's work between two statements of a transaction. So with every tool, the 10 connections carried about 1,540 to 1,820 queries per second, and the number of queries decides most. Weighted by the shares of the traffic, `pg` sends 1.26 for each request, Prisma 8 1.95, and Prisma 7 3.48, or 1.94 with `relationJoins`.
+- **With 1 ms, each query keeps its connection for a much shorter time,** so the app or the database can be full first. The database limited `pg` and Prisma 7 with `relationJoins` (1.85 to 1.93 of its two cores). The app limited Prisma 8.0.1 with plain calls (0.99 and 1.00 of its core). The connections limited Prisma 7 with plain calls, where the app used 0.91 of its core on Node and 0.75 on Bun. They also limited Prisma 8.0.1 with prepared queries (0.94 and 0.87 of the app's core) and `pg` with named statements (1.68 and 1.67 of the database's cores). The unreleased build lay on the border between the app and the connections (0.95 and 0.93).
+- **So the order of two tools can turn round with the distance.** Prisma 8.0.1 sends fewer queries than Prisma 7, and needs more CPU time for each request (0.85 instead of 0.65 ms on Node, and 0.66 instead of 0.46 on Bun). In that night, it answered fewer requests than Prisma 7 at 1 ms, and more at 5 ms.
 
 **The load generator** is the trial's small Go program, cleaned up. `oha`, which we use today, can't report times by kind of request. k6 can, but we expect it to take too much of the shared processor cores. If that is wrong, we take k6, which people know.
 
@@ -528,9 +605,20 @@ An hour doesn't prove what happens after days, and the results say so. The conta
 One process per client and runtime makes the calls through the same functions as the app, on PostgreSQL over a socket.
 
 - **Twelve kinds of calls:** reading 1, 50 and 5,000 rows, and 50 customers with their latest 3 orders; create, update, upsert and delete of one row, and creating 100; and three that are new in Prisma 8, which are a sum inside `include`, `distinctOn`, and taking the next free row.
-- **Calls overlap:** a loop inside the process always keeps ten calls under way, as with ten connections.
-- **Course:** two minutes of warm-up with all kinds, then each kind alone for ten seconds, in random order. We measure how long each call takes, and the processor time of the whole process, garbage collection included, divided by the number of calls.
+- **Two ways for each kind:** one call at a time, and ten always under way, as with ten connections. One at a time leads, because it is to show how much of a request's time a call takes. Ten at once stands beside it, as what changes on a busy server.
+- **Course:** two minutes of warm-up with all kinds, then each kind alone, for five seconds in each of the two ways, in random order. We measure how long each call takes, and the processor time of the whole process, garbage collection included, divided by the number of calls.
 - **Time:** about 35 minutes for four clients on both runtimes (calculated). The faster ways don't run here.
+
+**Why not only ten at once:** a trial, reading one customer by its id on Node, shows what that would hide. It ran on a shared machine, so the figures are rough:
+
+| CPU time, and median duration | One at a time | Ten under way |
+|---|---:|---:|
+| `pg` | 0.028 and 0.09 ms | 0.023 and 0.29 ms |
+| Prisma 7 | 0.141 and 0.20 ms | 0.040 and 0.42 ms |
+| Prisma 8 | 0.189 and 0.23 ms | 0.203 and 1.61 ms |
+
+- **With ten, the duration is mostly waiting** for the other calls, and not the time of the call itself.
+- **Prisma 7 joins `findUnique` calls that start at the same moment into one query,** so each of them costs far less. In a shop with little traffic, calls hardly ever start at the same moment.
 
 **The present nightly check and `pnpm compare` stay as they are,** with the same requests and output. They tell the Prisma team whether a build got slower, and find smaller changes than our charts show. So this test needs neither exactness of that kind nor an alarm.
 
@@ -626,8 +714,8 @@ An empty cell means that we don't measure this way. In all but the product page 
 | Rest | what these three don't explain |
 
 - **All are means,** because medians don't add up. So the whole differs from the median that other results show.
-- **The distance uses the measured round trip,** and not the 1 ms that we add, because a statement really waits that long. In a short run, the median was 1.22 ms. It is the time of the smallest query, so up to 0.3 ms of it are the work of PostgreSQL and of our own program, and the distance is somewhat too long. With 13 statements in a chain, the additional 0.2 ms alone make about 3 ms. So a small rest doesn't prove that nothing is missing.
-- **The rest** was about 0.8 ms for each request in that run, such as for its way to the server and back. It can be less than zero, because the other parts also count work that no answer waits for, such as collecting garbage between two requests, and the database's time counts twice while two statements run at once.
+- **The distance uses the measured round trip,** and not the 1 ms that we add, because a statement really waits that long. In the first whole night, it was 1.09 to 1.15 ms. It is the time of the smallest query, so up to 0.3 ms of it are the work of PostgreSQL and of our own program, and the distance is somewhat too long. With 13 statements in a chain, the additional 0.1 ms alone makes over 1 ms. So a small rest doesn't prove that nothing is missing.
+- **The rest** was 0.2 ms in the median of the 304 cases of the first whole night, such as for the request's way to the server and back. It was less than zero in 74 of them, by up to 0.9 ms or 23% of the response time, because the other parts also count work that no answer waits for, such as collecting garbage between two requests, and the database's time counts twice while two statements run at once. So no chart adds the parts up to one bar, and the text says so where the rest is below zero.
 
 **What Prisma adds** is the difference from `pg` in all three parts, so statements that it sends in addition count as Prisma's. We store what the parts are worked out from, and the response time.
 
@@ -648,9 +736,9 @@ Every client does the same work: in all tests but that of memory, each has its o
 ## When a test has no result
 
 - **A client answers wrongly:** it gets no result for that call or request, nor for the mix. If only a better way of a single task answers wrongly, only this way gets no result.
-- **Requests of a client fail, or its server ends:** that is its result, and no missing night. Up to 1% of failed requests, the figures count, and the share that failed stands beside them. Above that, the client has no response time or throughput for this step that night, but the result says how many requests failed, and on how many of the last seven nights. Only from four of the seven on does it say that the client fails at this load, because [a disturbance of the machine can be enough](#the-apps-test) for a single night. That holds for every load. The other clients keep their results.
-- **A build of Prisma can't be installed:** it has no result that night, with this reason, and its median leaves the night out. The other clients are measured.
-- **The test itself fails,** because every client failed or `pg` answered wrongly: there is no result that night. The median leaves the night out, and after seven such nights the line has a gap.
+- **Requests of a client fail, or its server ends or never starts:** that is its result, and no missing night. If no client's server starts, the test itself has failed. Up to 1% of failed requests, the figures count, and the share that failed stands beside them. Above that, the client has no response time or throughput for this step that night, but the result says how many requests failed, and on how many of the last seven nights. In the median, such a night [counts as worse than every measured one](results.md#when-a-tool-couldnt-carry-the-load), and so does one on which the load was above 80% of the client's maximum. Only from four of the seven on does it say that the client fails at this load, because [a disturbance of the machine can be enough](#the-apps-test) for a single night. That holds for every load. The other clients keep their results.
+- **A build of Prisma can't be installed:** it has no result that night, with this reason, and its median skips the night. The other clients are measured.
+- **The test itself fails,** because every client failed, `pg` answered wrongly, or there was an error that isn't the client's: this step has no result that night. The median skips the night. If [the last 14 nights](results.md#when-a-tool-couldnt-carry-the-load) have no valid one, the line has a gap. This follows from the records by [a fixed rule](results.md#when-a-tool-couldnt-carry-the-load), and never from a person. A person can only [withdraw a step](results.md#when-a-night-turns-out-to-be-faulty-later), for all clients at once.
 
 Nothing is repeated, and everything else is published, also when it is surprising.
 
@@ -665,7 +753,7 @@ The program that publishes runs every morning on another machine, because the on
 | It needs | For what |
 |---|---|
 | 4 virtual CPU cores | one for the app, two for PostgreSQL, one for the load generator, the runner and the system |
-| 12 GB of memory (calculated) | the web server up to 2 GB; PostgreSQL's files up to 4 GB, which is their limit, as the originals of both shops and one copy of each exist at a time (`pg` took at most 3.3 GB in a trial of the cases that write, 2.1 of them for PostgreSQL's log); its buffers 1 GB; all else about 2 GB. That is about 9 GB. The test of memory runs eight servers at once, but on one database, and needs about as much |
+| 12 GB of memory (calculated) | the web server up to 2 GB; PostgreSQL's files up to 4 GB, which is their limit, as the originals of both shops and one copy of each exist at a time (`pg` took at most 3.3 GB in a trial of the cases that write, 2.1 of them for PostgreSQL's log); its buffers 1 GB; all else about 2 GB. That is about 9 GB. The test of memory runs eight servers at once, but on one database, and needs about as much. In the first whole night, which had neither the cases nor the test of memory, at least 5.6 GB stayed available, and PostgreSQL's files took at most 2.5 GB |
 | 50 GB of disk | builds of Prisma, containers, results |
 | Root | setting the machine up, and a small service that cuts off the internet for the tests. Nothing that is installed or measured runs as root |
 | Outgoing internet | installing the builds. It is cut off before the measuring begins |
@@ -674,7 +762,7 @@ The program that publishes runs every morning on another machine, because the on
 
 **Nothing stands between the tools and PostgreSQL.** Without root, Podman leads connections from outside into a container through a program of its own, and that slowed `pg` down more than the others. So the servers, the load generator and the runner run inside the network of PostgreSQL's container. It has no way out, which also keeps the tools from the internet. In three short runs of each, the maximum throughputs agreed with those under Docker as far as such runs can tell: in the median of its tests, `pg` was 1% lower on Node and 4% higher on Bun, and the ORMs were between 6% lower and 1% higher. Whether the ORMs lose a few percent in this arrangement is open. Full runs have to show that before a comparison to cite is published.
 
-**Runs with different container engines or networks never go into one median,** because that changes the results, and not for all tools alike. Each run stores both. If one of them changes, the lines in the charts begin anew. Each step also stores how busy the core of the load generator was with everything that ran on it, because that can hold a tool back when the core is full.
+**Runs with different container engines or networks never go into one median,** because that changes the results, and not for all tools alike. Each run stores both. If one of them changes, the lines in the charts begin anew. A new version of the same engine doesn't begin them anew, and is only marked. Each step also stores how busy the core of the load generator was with everything that ran on it, because that can hold a tool back when the core is full.
 
 **How many nights a comparison needs** follows from the nights themselves. For versions that haven't changed, we work out how far the ratio of two tools still varies if it comes from the medians of three, seven or fourteen nights. The seven nights of the charts are where we start, and may change.
 
@@ -696,7 +784,7 @@ The program that publishes runs every morning on another machine, because the on
 | Installing, seeding, checking, counting queries | 25 min |
 | **All, without the new servers** | **about 10 h 30 min** |
 
-**About 1 h 30 min are left until the limit of 12 hours,** at which the night is stopped. The new servers have to fit into that. Without single calls, memory and the exports, a night takes about 8 h 25 min, with about 20 minutes between all steps. That is a little more than the rows add up to, and the total includes it. No full run has had all cases yet, and on Bun, the last five tasks have run only in a trial, so the time isn't confirmed.
+**About 1 h 30 min are left until the limit of 12 hours,** at which the night is stopped. The new servers have to fit into that. Without single calls, memory and the exports, a night takes about 8 h 25 min, with about 20 minutes between all steps. That is a little more than the rows add up to, and the total includes it. No full run has had all cases yet, and on Bun, the last five tasks have run only in a trial, so the time isn't confirmed. Only the first row is: the first whole night ran it, with starting the servers, counting their queries and checking their answers, in 4 h 57 min.
 
 The app's row includes the pauses between its steps, about half a second each. Starting its servers, counting their queries and checking their answers takes about 4 minutes, and belongs to the row with 25. In this, a server that has better ways of single tasks is asked everything twice, once in these ways, which takes about 6.5 s more for each server.
 
@@ -724,10 +812,10 @@ It needs a pinned version of Bun, a way to start each app with it, and memory an
 
 The results are public files with a fixed address, one set for each night. **What a record holds is described in one place, [results.md](results.md),** and the tests deliver exactly that. The records are kept for good, because a night can't be measured again. How they are stored and queried for the page is designed together with the page. The branch `nightly` stays as it is, because the present check reads its files there and fails on others. The trial nights of the shop have a branch of their own, `shop-nights`.
 
-By calculation, a night has about 1,500 records and a few megabytes.
+The first whole night had 1,774 records in a file of 3.4 MB. It didn't have the cases, single calls, new servers and memory yet, which add more.
 
 **Kept for a week on the machine:** the logs of the servers and of PostgreSQL, to look into a test that failed.
 
-`pnpm measure` runs the app's test on Node with `pg`, Prisma 7 and the last release of Prisma 8, in about an hour (calculated). The cases aren't part of that hour. Options add them, Bun and the other tests. It needs Linux, four CPU cores, and Docker or Podman, and may ask for administrator rights to add the distance to the database.
+`pnpm measure` runs the app's test on Node with `pg`, Prisma 7 and the last release of Prisma 8, in about 1 h 15 min: in the first whole night, these three servers took that long, with their better ways of single tasks. The cases aren't part of that time. Options add them, Bun and the other tests. It needs Linux, four CPU cores, and Docker or Podman, and may ask for administrator rights to add the distance to the database.
 
-**Somebody else's run agrees with ours** if each tool sends the same number of queries, and the maximum throughput of Prisma 8 for the whole traffic on Node, with a round trip of 1 ms, as a percentage of that of Prisma 7, is within 30% of ours. For example, if ours were 50%, then 35 to 65% would agree. The runtime and the round trip have to be the same, because the percentage is another one with 5 ms, where the connections and not the app limit the maximum. The limit is this wide because their processor is probably another one: in the trial, the percentage lay between 40 and 55%.
+**Somebody else's run agrees with ours** if each tool sends the same number of queries, and the maximum throughput of Prisma 8 for the whole traffic on Node, with a round trip of 1 ms, as a percentage of that of Prisma 7, is within 30% of ours. For example, if ours were 50%, then 35 to 65% would agree. The runtime and the round trip have to be the same, because the percentage is another one with 5 ms, where [the connections limit every tool](#the-apps-test). The limit is this wide because their processor is probably another one: in the trial, the percentage lay between 40 and 55%. That was with fewer tasks. In the first whole night, it was 84%, so whether 30% is the right width has to be looked at again with seven nights.
