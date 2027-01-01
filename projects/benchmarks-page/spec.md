@@ -215,7 +215,7 @@ The product page, the category page, all orders and the order by its tracking nu
 
 **Add to cart is on this list only because of our own shop's code.** Without the lookup, both versions would be within the limit, and five tasks would remain. The shop keeps the lookup for now, because people write it so, and the better way beside it shows what it costs.
 
-**For reads outside a transaction: before you `await`, ask whether the next query needs this answer.** If it needs only an id that you already have, start both at once. **Before a write,** don't ask whether a record exists that it refers to: let the foreign key tell you.
+**For reads outside a transaction: before you `await`, ask whether the next query needs this answer.** If it needs only an id that you already have, start both at once. **Before a write outside a transaction,** don't ask whether a record exists that it refers to: let the foreign key tell you.
 
 **Each better way is measured beside its task,** at 10 requests per second and at maximum throughput. Three aren't yet, and come with a later part of the work: add to cart without the lookup, the customers' orders in raw SQL with the usual histories, and the product page with three reads at once.
 
