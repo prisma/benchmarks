@@ -108,10 +108,10 @@ These are the thirteen slow patterns, and how each is stored:
 | Has Prisma 8 become faster? | the run and the version | everything else. `pg` and Prisma 7 in the same runs show whether the machine changed, and [the limits](#when-a-tool-counts-as-faster-or-slower) say from when on it is a change |
 
 - **Milliseconds are approximate,** because other programs use the same machine, and because users have other processors. Comparisons between the tools can be relied on from as many nights as [they need](architecture.md#where-the-tests-run).
-- **What is compared is the median of the last seven nights for each tool, and never a single night.** Within a night, one tool can meet a busy neighbour that another doesn't. Over several nights, that evens out, more or less, and each answer says how far its nights vary. A night without a valid figure is left out. After a release, its median begins anew.
+- **What is compared is the median of the last seven nights for each tool, and never a single night.** Within a night, one tool can meet a busy neighbour that another doesn't. Over several nights, that evens out, more or less, and each answer says how far its nights vary. A night without a valid figure is left out. After a release, its median begins anew. [A verdict](#when-a-tool-counts-as-faster-or-slower) needs seven valid nights.
 - **Our runs with different container engines or networks never go into one median or one line of a chart.** The network can slow down the connections to PostgreSQL, and [not for all tools alike](architecture.md#where-the-tests-run). If it changes, every median begins anew. Somebody else's run may have another engine: it is compared with ours only by [the number of queries and the ratio of Prisma 8 to Prisma 7](architecture.md#files).
 - **At the maximum and at 80% of it, each tool has another load.** So response times from these steps aren't compared between tools. The requests per second at the maximum are.
-- **From the step at 80%, a page shows two things:** on how many of the last seven nights the server held this load, and the median response time over the nights. It shows no p95 or p99. The load was *not held* on a night if over 1% of the requests failed, if the server ended, or if answers were delayed for over 2 seconds without a break, which the stored pauses show. A night with over 1% failed requests has no response time, so the number of nights always stands beside the median. The reason for this is that [a disturbance of the machine can be enough here](architecture.md#the-apps-test), with every tool.
+- **From the step at 80%, a page shows two things:** on how many of the last seven nights the server held this load, and the median response time over the nights. It shows no p95 or p99. The load was *not held* on a night if over 1% of the requests failed, if the server ended, or if answers were delayed for over 2 seconds without a break, which the stored pauses show. A night with over 1% failed requests has no response time, so the number of nights always stands beside the median. The reason for this is that [a disturbance of the machine can be enough here](architecture.md#the-apps-test), with every tool. For the same reason, the number of nights isn't compared between tools: a tool that held its load on more nights may only have met fewer disturbances.
 - **A page says that a tool fails at a load only if it failed on at least four of the last seven nights,** at whichever load. It failed on a night if over 1% of its requests did, or if its server ended. On fewer nights, or as long as there aren't four, the page says on how many. Long delays alone are no failure: for the step at 80%, the page then says, for example, "held on 3 of 7 nights".
 - **If the definition of a task changes, its line in the charts ends, and a new one begins.** If only the shares of the requests change, that is true for everything measured in the whole traffic, and not for the requests alone.
 
@@ -123,16 +123,22 @@ These are the thirteen slow patterns, and how each is stored:
 | --- | --- | --- |
 | Median response time, alone at 10 requests per second | 15% | 0.3 ms |
 | CPU time of a request | 30% | 0.3 ms |
-| Maximum throughput | 15% | |
+| Maximum throughput of the whole traffic | 15% | |
+| Maximum throughput of a request alone | 30% | |
 | p95 | no verdict | |
 
 A verdict is reached in this way:
 
-1. Take the median of the last seven nights for each of the two, from the same nights. The limits are worked out for seven. With fewer, such as in the first days after a release, there is no verdict yet.
+1. Take the last seven nights in which both have a valid figure, with the same version throughout, and the median of each. They may reach back at most 14 nights. The limits are worked out for seven nights, so with fewer there is no verdict. The page shows these two medians beside its verdict.
 2. Divide the larger by the smaller. With a limit of 15%, the result has to be over 1.15.
 3. For a time, the difference must also be over 0.3 ms. For a task of 2 ms or more, the 15% say that already. For a shorter one, chance alone can move the difference by nearly as much.
+4. Once a page has a verdict on two versions, it keeps the words until the figures have been on the other side of the limit for several nights in a row. Otherwise, a pair near the limit would change its words from week to week. How many nights that takes is settled from the first seven real nights. It can be worked out for past nights, too, because all of them are stored.
 
-**The same limits hold for a change over time or between two releases.** There, the two medians come from different nights, and a busier week of the machine looks like a slower tool. So the ratio to `pg` in the same nights must have changed by more than the limit in percent, too.
+**After a release, the last verdict stands until the new version has its seven nights.** It is shown with the versions that it is about and its date, beside the first figures of the new version, which have no verdict yet. If a version is replaced before it has seven nights, it never gets one, and the verdict before it stands on. This holds for a new release of each of the two tools.
+
+**The same limits hold for a change over time or between two releases.** There, the two medians come from different nights, each from seven of its own, and a busier week of the machine looks like a slower tool. So the ratio to `pg` in the same nights must have changed by more than the limit in percent, too. `pg` itself gets no such verdict, because there is nothing to hold it against. A new release is compared with the last one before it that had seven nights.
+
+**The newest unreleased build gets no verdict,** because it can be another one every night. The median of its last seven nights can mix seven builds, so it is true of none of them. A page shows its figures and its line in the chart, and says that they are from several builds. Its changes get a verdict once they are released.
 
 **Where the limits stand:** in the table above and, for all pages, in one place in the code, which works out the verdict. No page has a limit of its own. That code doesn't exist yet.
 
@@ -140,6 +146,7 @@ A verdict is reached in this way:
 
 **The limits are provisional.** They come from [seven full runs with an earlier set-up](architecture.md#where-the-tests-run), which had three of the tasks, and only a round trip of 1 ms for the tasks alone. They are worked out again when there are seven real nights.
 
+- **Why the maximum of a request alone has a wider limit:** we drew runs at random from the seven and counted how often two equal tools would be called different. With 15%, that never happened for the whole traffic, but for a request alone in 6% of the draws on average, and in 17% in the worst case. With 30%, the worst case was 7%.
 - **Why the CPU time has a wider limit:** it varied two to four times as much as the median response time.
 - **Why the p95 has no verdict:** it rests on the 13 to 15 slowest answers of a night, and its limit would have to be about 50%. That would hide almost every difference between the two versions of Prisma.
 
@@ -198,6 +205,7 @@ For example, a test was wrong, and nobody noticed for a week. Its records are ne
 3. The main ways of all tasks for two tools, as medians of the last seven nights.
 4. A comparison as it was on a given date: the medians of the seven nights up to then, with the number of valid nights among them, and the versions of that time. Somebody who has cited a result links to this, and it must not say something else later.
 5. One record with everything that belongs to it, at an address that can be sent to somebody.
+6. The last verdict on two tools, with its versions and date, also when a newer version has been released since.
 
 **Addresses begin with the product,** such as `/orm/customers-with-latest-orders`. The address adds it, and a record doesn't store it, because all of them are about Prisma ORM. If the Prisma platform is measured later, its records name their product, and those without one are about the ORM.
 
