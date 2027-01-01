@@ -230,77 +230,6 @@ export const slowStepsOf = (plan: Plan, client: Client): PlannedStep[] => {
   );
 };
 
-const withOption = (request: RequestKind, other: Way): RequestKind => ({
-  ...request,
-  next(...given) {
-    const planned = request.next(...given);
-    return { ...planned, path: pathInWay(planned.path, other) };
-  },
-});
-
-type Alone = Pick<PlannedStep, 'requests' | 'way' | 'leftOut' | 'roundTripMs'> & {
-  readonly needsWarmUp: boolean;
-};
-
-/** The steps of requests that are sent alone, for the order in which a server goes through them. */
-function stepsAlone(plan: Plan, alone: readonly Alone[]) {
-  // The warm-up with the whole traffic doesn't run the code of the other ways, nor that of the requests without a
-  // share of it. Without a warm-up of their own, they would be slower in their first seconds than the others.
-  const warmUp = {
-    step: 'warm-up' as const,
-    onlyPrepares: 'the next step' as const,
-    seconds: plan.aloneWarmUpSeconds,
-  };
-  const maxima = shuffled([...alone]).flatMap(({ needsWarmUp, ...one }): PlannedStep[] => {
-    const inGrown = {
-      ...{ ...one, load: AS_MANY_AS_POSSIBLE, seconds: plan.maximumSeconds },
-      shopName: 'grown' as const,
-    };
-    const measured = { ...inGrown, step: 'alone, maximum' as const };
-    // Directly before its own step, so that it changes as little as possible for the others.
-    return needsWarmUp ? [{ ...inGrown, ...warmUp }, measured] : [measured];
-  });
-  // The code is warm by then, but the connections to the young shop haven't met these queries yet.
-  const warmUpsInYoung = alone
-    .filter(({ needsWarmUp }) => needsWarmUp)
-    .map(
-      ({ needsWarmUp: _, ...one }): PlannedStep => ({
-        ...{ ...one, ...warmUp, shopName: 'young', load: { perSecond: 100 } },
-        onlyPrepares: 'several steps',
-      }),
-    );
-  // The steps of both shops are shuffled together: with little traffic, Node throws away optimised code after a
-  // while, and if one shop always came last, that would look like an effect of its data.
-  const littleTraffic = shuffled(
-    (['grown', 'young'] as const).flatMap((shopName) =>
-      alone.map(({ needsWarmUp: _, ...one }) => ({ ...one, shopName })),
-    ),
-  ).map(
-    (one): PlannedStep => ({
-      ...{ ...one, step: 'alone, little traffic', load: { perSecond: 10 } },
-      seconds: plan.aloneSeconds,
-    }),
-  );
-  return { maxima, warmUpsInYoung, littleTraffic };
-}
-
-/** The other ways of these tasks came later, and run last, so that they change nothing for the steps before them. */
-const OTHER_WAY_LAST: readonly Task[] = [
-  ...(['add to cart', 'product page', 'customers with their latest orders'] as const),
-];
-
-/** Nothing if the server has no such way. */
-export function lastStepsOf(plan: Plan, { otherWays = {} }: Client): PlannedStep[] {
-  const alone = REQUESTS.filter(({ name }) => OTHER_WAY_LAST.includes(name)).flatMap((request) => {
-    const way = otherWays[request.name];
-    return way
-      ? [{ ...{ requests: [withOption(request, way)], way }, needsWarmUp: true, roundTripMs: 1 }]
-      : [];
-  });
-  const { maxima, warmUpsInYoung, littleTraffic } = stepsAlone(plan, alone);
-  return [...maxima, ...warmUpsInYoung, ...littleTraffic];
-}
-
 /** Where each tool has the call. Those that the shop makes, too, are in its own files. */
 export const FILES_OF_SINGLE_CALLS: Record<KindName, string> = {
   'read 1 customer': 'single-calls.ts',
@@ -353,8 +282,15 @@ export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
     requests: REQUESTS.filter(({ share }) => share > 0),
     ...{ shopName: 'grown' as const, roundTripMs: 1 },
   };
+  const withOption = (request: RequestKind, other: Way): RequestKind => ({
+    ...request,
+    next(...given) {
+      const planned = request.next(...given);
+      return { ...planned, path: pathInWay(planned.path, other) };
+    },
+  });
   const alone = REQUESTS.flatMap((request) => {
-    const other = OTHER_WAY_LAST.includes(request.name) ? undefined : otherWays[request.name];
+    const other = otherWays[request.name];
     const hasOptionOnlyAlone = requestsWithOptionOnlyAlone.includes(request.name);
     const isLeftOut = requestsAlone?.includes(request.name) === false;
     return [
@@ -377,13 +313,24 @@ export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
     }),
   };
   const warmUp = { ...whole, step: 'warm-up' as const, load: AS_MANY_AS_POSSIBLE };
-  const { maxima, warmUpsInYoung, littleTraffic } = stepsAlone(plan, alone);
+  // The warm-up with the whole traffic doesn't run the code of the other ways, nor that of the requests without a
+  // share of it. Without a warm-up of their own, they would be slower in their first seconds than the others.
+  const aloneWarmUp = {
+    step: 'warm-up' as const,
+    onlyPrepares: 'the next step' as const,
+    seconds: plan.aloneWarmUpSeconds,
+  };
   return [
     { ...warmUp, seconds: plan.warmUpSeconds },
     // Before the single requests, so that the highest memory is that of the whole traffic.
     wholeMaximum,
     { ...wholeMaximum, roundTripMs: 5 },
-    ...maxima,
+    ...shuffled(alone).flatMap(({ needsWarmUp, ...one }) => {
+      const inGrown = { ...one, ...maximum, shopName: 'grown' as const };
+      const measured = { ...inGrown, step: 'alone, maximum' as const };
+      // Directly before its own step, so that it changes as little as possible for the others.
+      return needsWarmUp ? [{ ...inGrown, ...aloneWarmUp }, measured] : [measured];
+    }),
     ...[100, 200, 400].map((perSecond) => ({ ...wholeTraffic, load: { perSecond } })),
     { ...wholeTraffic, load: { shareOfMaximum: HIGHEST_SHARE_OF_MAXIMUM } },
     // Only here does the server open the young shop, so that this adds nothing to the highest memory.
@@ -393,8 +340,23 @@ export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
       seconds: plan.youngWarmUpSeconds,
       onlyPrepares: 'several steps',
     },
-    ...warmUpsInYoung,
-    ...littleTraffic,
+    // The code is warm by now, but the connections to the young shop haven't met these queries yet.
+    ...alone
+      .filter(({ needsWarmUp }) => needsWarmUp)
+      .map(({ needsWarmUp: _, ...one }) => ({
+        ...{ ...one, ...aloneWarmUp, shopName: 'young' as const, load: { perSecond: 100 } },
+        onlyPrepares: 'several steps' as const,
+      })),
+    // The steps of both shops are shuffled together: with little traffic, Node throws away optimised code after a
+    // while, and if one shop always came last, that would look like an effect of its data.
+    ...shuffled(
+      (['grown', 'young'] as const).flatMap((shopName) =>
+        alone.map(({ needsWarmUp: _, ...one }) => ({ ...one, shopName })),
+      ),
+    ).map((one) => ({
+      ...{ ...one, step: 'alone, little traffic' as const, load: { perSecond: 10 } },
+      seconds: plan.aloneSeconds,
+    })),
   ];
 }
 
@@ -796,23 +758,18 @@ export async function measureSteps({
 }
 
 /**
- * The steps that come after those of `measureSteps`, such as the cases of the slow queries, in copies of the shops that
- * nobody has changed. In those of the steps before, a tool would meet as many more orders as it has placed. What a case
- * does to the indexes goes away with the copy.
+ * The cases of the slow queries, in copies of the shops that nobody has changed. In those of the other steps, a tool
+ * would meet as many more orders as it has placed before. What a case does to the indexes goes away with the copy.
  */
-export async function measureInFreshShops({
+export async function measureSlowQueries({
   grown,
   young,
-  steps,
   ...setting
-}: MeasuringOptions &
-  Readonly<Record<ShopName, FreshDatabase>> & { readonly steps: readonly PlannedStep[] }): Promise<
-  Measurement[]
-> {
+}: MeasuringOptions & Readonly<Record<ShopName, FreshDatabase>>): Promise<Measurement[]> {
   const { open, measureAll, measurements } = await measuringOf(setting);
   await open(grown, 'grown');
   await open(young, 'young');
-  await measureAll(steps);
+  await measureAll(slowStepsOf(setting.plan, setting.client));
   return measurements;
 }
 
@@ -963,7 +920,6 @@ export const measurementsWithoutFigures = (
   steps: readonly PlannedStep[] = [
     ...stepsOf(plan, client),
     ...slowStepsOf(plan, client),
-    ...lastStepsOf(plan, client),
     ...singleStepsOf(plan, client),
   ],
 ): Measurement[] =>
@@ -990,10 +946,15 @@ export function withoutWrongFigures(
   }: { readonly shopName: ShopName; readonly askedInOtherWays: boolean },
   problems: readonly Problem[],
 ): Measurement[] {
-  const isInOtherWay = (each: Measurement) => !isSlowCase(each) && isOtherWay(each);
-  const isOtherWay = ({ way, step, task }: Measurement) =>
-    (way.option !== undefined && way.option === client.otherWays?.[task.name]?.option) ||
-    (measuresOneRequest(step) && client.requestsWithOptionOnlyAlone?.includes(task.name) === true);
+  const isInOtherWay = (each: Measurement) => {
+    const { way, step, task } = each;
+    const option = client.otherWays?.[task.name]?.option;
+    return (
+      // A slow query can have the same better way as the task, and is checked by itself.
+      (way.option !== undefined && way.option === option && !isSlowCase(each)) ||
+      (measuresOneRequest(step) && client.requestsWithOptionOnlyAlone?.includes(task.name) === true)
+    );
+  };
   const hasOtherWay = (name: Task) =>
     client.otherWays?.[name] !== undefined ||
     client.requestsWithOptionOnlyAlone?.includes(name) === true;
