@@ -394,7 +394,7 @@ One client after the other, on Node and on Bun, in a new random order each night
 
 **The ten everyday tasks** are the eight of the mix, and two of the staff that aren't in it: list all orders, and find an order by its tracking number.
 
-**The better ways of a single task** run in the same steps as a task alone, on the servers of Prisma with ordinary calls: the category page with its links counted, the checkout with fewer calls, and the next order to pack in one statement. The checkout of `pg` in the same steps as Prisma runs on the server of `pg` with ordinary calls. A request asks the server for such a way by its name, as in `POST /checkout/31?way=fewer-calls`. The warm-up sends only the usual ways, and a way that starts cold looks slower than it is: a step of 12 s came out 3 to 5% too low in a test with the checkout. So each of these ways is first sent for 5 s in each shop, which doesn't count: in the grown one directly before its maximum, and in the young one before the steps with 10 requests per second. The prepared query for the next order to pack gets the same. With that, each takes about 82 s more for its server: about 4 minutes for one of Prisma, and less than 1 1/2 for one of `pg`.
+**The better ways of a single task** run in the same steps as a task alone, on the servers of Prisma with ordinary calls: the category page with its links counted, the checkout with fewer calls, and the next order to pack in one statement. The checkout of `pg` in the same steps as Prisma runs on the server of `pg` with ordinary calls. A request asks the server for such a way by its name, as in `POST /checkout/31?way=fewer-calls`. The warm-up sends only the usual ways, and a way that starts cold looks slower than it is: a step of 12 s came out 3 to 5% too low in a test with the checkout. So each of these ways is first sent for 5 s in each shop, which doesn't count: in the grown one directly before its maximum, and in the young one before the steps with 10 requests per second. The prepared query for the next order to pack gets the same. In the test, a step after such a warm-up came out 1 to 2% too low. With the warm-up, each takes about 82 s more for its server: about 4 minutes for one of Prisma, and less than 1 1/2 for one of `pg`.
 
 **Left out, as the spec says:** the three faster ways run only the steps with as many requests as possible and those at 10 requests per second. Prisma 7 with `relationJoins` also runs the cases of the latest 3 orders.
 
@@ -479,7 +479,7 @@ One process per client and runtime makes the calls through the same functions as
 
 ## Queries, and where the time goes
 
-A separate pass without timing records what PostgreSQL received for each task, each case and each single call, on each size of the data. Only one runs at a time. We keep the SQL, the number of statements, how many stand in the longest chain in which each waits for the one before, how many rows the database looked at, how many rows and bytes it returned, and how many records these hold. In a night, this takes about 100 seconds for the ten everyday tasks (calculated). Every statement counts, also `BEGIN`, `COMMIT`, savepoints and the login check. That check reads the session by its token, in one query with every tool.
+A separate pass without timing records what PostgreSQL received for each task, each case and each single call, on each size of the data. Only one runs at a time. We keep the SQL, the number of statements, how many stand in the longest chain in which each waits for the one before, how many rows the database looked at, how many rows and bytes it returned, and how many records these hold. In a night, this takes about two minutes for the ten everyday tasks with their better ways (calculated). Every statement counts, also `BEGIN`, `COMMIT`, savepoints and the login check. That check reads the session by its token, in one query with every tool.
 
 **How we find the longest chain:** in this pass, a small program of ours stands between the server and PostgreSQL, and holds each answer back for 10 ms. A statement that needs an earlier answer can only be sent after that one has arrived. One that doesn't is sent before. So a chain can't be found too short. It could be too long if the app stood still for 10 ms between two independent statements. So each request is counted twice, and the shorter chain is taken. A round trip that only prepares a statement isn't in the chain, and would show in the rest of the time. With 20 ms instead of 10, all chains were the same. In every run, PostgreSQL counts the statements, too, and if the two numbers differ, there is no figure.
 
@@ -561,7 +561,7 @@ Every client does the same work: in all tests but that of memory, each has its o
 
 ## When a test has no result
 
-- **A client answers wrongly:** it gets no result for that call or request, nor for the mix.
+- **A client answers wrongly:** it gets no result for that call or request, nor for the mix. If only a better way of a single task answers wrongly, only this way gets no result.
 - **Requests of a client fail, or its server ends:** that is its result, and no missing night. Up to 1% of failed requests, the figures count, and the share that failed stands beside them. Above that, the client has no response time or throughput for this step that night, but the result says that it failed, how many requests did, and on how many of the last seven nights. The other clients keep their results.
 - **A build of Prisma can't be installed:** it has no result that night, with this reason, and its median leaves the night out. The other clients are measured.
 - **The test itself fails,** because every client failed or `pg` answered wrongly: there is no result that night. The median leaves the night out, and after seven such nights the line has a gap.
@@ -598,14 +598,14 @@ The program that publishes runs every morning on another machine, because the on
 
 | Test, on Node and on Bun together | Time (calculated) |
 |---|---:|
-| The app: four clients, and three faster ways | 4 h 45 min |
+| The app: four clients, and three faster ways | 4 h 47 min |
 | Single calls | 35 min |
 | Cases and new servers | 2 h 30 min |
 | Memory, all at once, and the exports | 1 h 30 min |
 | Installing, seeding, checking, counting queries | 25 min |
 | **All** | **about 9 h 45 min** |
 
-The check of the answers asks each server that has better ways of single tasks everything twice, once in these ways. How much longer that takes isn't measured, and isn't in the table.
+The app's row includes the pauses between its steps, about half a second each. Starting its servers, counting their queries and checking their answers takes about 4 minutes, and belongs to the row with 25. In this, a server that has better ways of single tasks is asked everything twice, once in these ways, which takes about 6.5 s more for each server.
 
 **Nothing else runs in the virtual machine beside the tests,** and updates of the system are made by hand, one at a time. The chart marks each. Each result names the processor, kernel, runtime, PostgreSQL, its settings, and the engine and network of its container.
 
