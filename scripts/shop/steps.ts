@@ -458,34 +458,41 @@ async function measuringOf(setting: MeasuringOptions) {
     if (!isRunning(shop.pid)) throw new ToolFailed(await shop.howItEnded());
     const failed = failuresIn(sent);
     const tooMany = failed instanceof TooManyFailed;
-    const connections = await states?.counts();
-    const [first, last] = [course[0] ?? read(), read()];
-
-    const databaseMs = withStatements ? await statementTime(rows) : undefined;
-    if (databaseMs === 0 && !tooMany)
-      throw new Error('PostgreSQL recorded no statement in this step, so its time is not known.');
-    if (withStatements) await trackStatements(rows, 'none');
-    const after = await measureRoundTrip(rows);
     const answers = sent.end.length;
-    if (answers === 0 && !tooMany) throw new Error('No request was sent.');
+    /** The state of the machine, and the figures that follow from the same readings. */
+    const readState = async () => {
+      const connections = await states?.counts();
+      const [first, last] = [course[0] ?? read(), read()];
+      const databaseMs = withStatements ? await statementTime(rows) : undefined;
+      if (databaseMs === 0 && !tooMany)
+        throw new Error('PostgreSQL recorded no statement in this step, so its time is not known.');
+      if (withStatements) await trackStatements(rows, 'none');
+      const after = await measureRoundTrip(rows);
+      if (answers === 0 && !tooMany) throw new Error('No request was sent.');
 
-    // The time between the readings would include the start of the load generator. But after the last answer that came,
-    // the server may have been busy for long with requests that failed.
-    const passed = tooMany ? last.at - sent.start : msUnderWay(sent);
-    const own = process.cpuUsage(first.own);
-    const machine = {
-      busyCores: {
-        server: (last.server - first.server) / passed,
-        database: (last.database - first.database) / passed,
-        loadGenerator: (sent.generatorCpuMs + (own.user + own.system) / 1000) / passed,
-        onLoadCore: (last.onLoadCore - first.onLoadCore) / passed,
-      },
-      stolenCores: (last.stolen - first.stolen) / passed,
-      ...(connections && { connections }),
-      measuredRoundTripMs: [before, after] as [number, number],
+      // The time between the readings would include the start of the load generator. But after the last answer that
+      // came, the server may have been busy for long with requests that failed.
+      const passed = tooMany ? last.at - sent.start : msUnderWay(sent);
+      const own = process.cpuUsage(first.own);
+      const machine: NonNullable<Figures['machine']> = {
+        busyCores: {
+          server: (last.server - first.server) / passed,
+          database: (last.database - first.database) / passed,
+          loadGenerator: (sent.generatorCpuMs + (own.user + own.system) / 1000) / passed,
+          onLoadCore: (last.onLoadCore - first.onLoadCore) / passed,
+        },
+        stolenCores: (last.stolen - first.stolen) / passed,
+        ...(connections && { connections }),
+        measuredRoundTripMs: [before, after],
+      };
+      return { machine, databaseMs, passed, serverMs: last.server - first.server };
     };
+    const { machine, databaseMs, passed, serverMs } = await readState().catch((error: unknown) => {
+      // That the tool failed is known already, and must not be taken for a failure of the test.
+      throw tooMany ? failed : error;
+    });
     const pauses = { delayThresholdMs: DELAY_THRESHOLD_MS, each: pausesOf(sent) };
-    if (failed instanceof TooManyFailed) {
+    if (tooMany) {
       failed.observed = {
         inAll: { ...timesOf(sent, load), ...(!measuresOneRequest(step) && { pauses }), machine },
         inKind: (kind) => timesOf(onlyKind(sent, kind), load),
@@ -495,7 +502,7 @@ async function measuringOf(setting: MeasuringOptions) {
     const figures: TimedFigures = {
       perSecond: (answers * 1000) / passed,
       ...(failed && { failedRequests: failed }),
-      cpuMsPerRequest: (last.server - first.server) / answers,
+      cpuMsPerRequest: serverMs / answers,
       ...(databaseMs !== undefined && { databaseMsPerRequest: databaseMs / answers }),
       ...lateOf(sent, load),
       machine,

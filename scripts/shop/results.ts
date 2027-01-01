@@ -122,8 +122,9 @@ export interface Run {
   /** Each SQL text that the tools sent while their queries were counted, by the id that the figures name. */
   readonly sqlTexts?: Readonly<Record<string, ForeignText>>;
   /**
-   * By the name of the server, as in `clientOrder`. Older files don't say it, nor does any for a server that wasn't
-   * measured to the end. The slow queries have copies of their own, from which they use up nothing.
+   * By the name of the server, as in `clientOrder`. A server that ended early has used up less than usual. Older files
+   * don't say it, nor does any for a server on which the benchmark itself failed between two steps. The counting of
+   * queries and the slow queries have copies of the shops of their own, and don't count here.
    */
   readonly suppliesUsed?: SuppliesUsed;
   readonly measurements: Measurement[];
