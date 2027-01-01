@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   mkdirSync,
@@ -61,7 +62,7 @@ function standIns(t: TestContext) {
   git('init', '--quiet', '--bare', remote);
   const asked = join(folder, 'asked');
   return {
-    remote,
+    ...{ folder, remote },
     add: (run: Run, name = fileOf(run)) => writeRun(join(results, name), run),
     /** Returns the exit code, what GitHub was asked to change, and the files of the branch. */
     publish() {
@@ -75,6 +76,7 @@ function standIns(t: TestContext) {
       return { status, stderr, changes: changes.join('\n'), files: files.split('\n') };
     },
     page: () => git('--git-dir', remote, 'show', 'shop-nights:README.md'),
+    published: (run: Run) => git('--git-dir', remote, 'show', `shop-nights:results/${fileOf(run)}`),
     hasIssue: () => existsSync(join(folder, 'issue')),
   };
 }
@@ -128,20 +130,42 @@ test('a file that names the machine is left out alone, and nothing public names 
   add(later);
   const { changes, files } = publish();
   assert.doesNotMatch(changes, /could not be fetched/);
-  assert.match(changes, /has no figures: `no route to 127\.0\.0\.1`/);
+  assert.match(changes, /has no figures, because it could not be installed/);
+  assert.doesNotMatch(changes, /no route/);
   assert.equal(files.filter((file) => file.startsWith('results/')).length, 1);
   assert.doesNotMatch(page(), /secret-name/);
 });
 
-test('a file that is refused cannot write lines of its own into the log', (t) => {
-  const { add, publish } = standIns(t);
-  const [first, ...others] = good;
-  assert(first);
-  const { figures: _, ...planted } = { ...first, task: { name: 'x\n\u001b[2Jforged', version: 1 } };
-  add(night([planted, ...others], hoursAgo(9)));
-  const { stderr } = publish();
-  assert.match(stderr, /^Not published: .*forged/m);
-  assert.ok(!stderr.includes('\u001b') && !stderr.includes('\nforged'));
+test('the machine that measures cannot write lines of its own into the log', (t) => {
+  const { folder, add, publish } = standIns(t);
+  const run = night(good, hoursAgo(9));
+  const forged = 'x\n::error::forged\u001b[2J\u2028more';
+  add({ ...run, benchmarkCommit: forged });
+  const refused = publish();
+  // What `ssh` writes when it fails comes from there, too.
+  const ssh = join(folder, 'bin/ssh');
+  writeFileSync(ssh, `#!/usr/bin/env bash\nprintf 'lost\\n::error::forged\\033[2J' >&2\nexit 1\n`);
+  for (const { status, stderr } of [refused, publish()]) {
+    assert.equal(status, 1);
+    assert.match(stderr, /forged/);
+    assert.ok(!stderr.includes('\u001b') && !/^(::|more)/m.test(stderr), stderr);
+  }
+});
+
+test('the results are published as they were read, and too large a file is not read', (t) => {
+  const { folder, add, publish, published } = standIns(t);
+  const run = night(
+    [...measured(latest), ...without(dev, missing('not installed', 'It\nfailed\u202e'))],
+    hoursAgo(9),
+  );
+  add(run);
+  publish();
+  assert.match(published(run), /"details":"It\\nfailed "/);
+  const large = night(good, hoursAgo(8));
+  add(large);
+  const file = join(folder, 'benchmarks/.builds/shop-results', fileOf(large));
+  appendFileSync(file, ' '.repeat(21 * 2 ** 20));
+  assert.match(publish().changes, new RegExp(`The results ${fileOf(large)} could not be fetched`));
 });
 
 test('a file whose name is not its start is refused, and one from the future is not named for good', (t) => {
@@ -150,12 +174,43 @@ test('a file whose name is not its start is refused, and one from the future is 
   add(night(good, hoursAgo(9)), '2026-01-01T21-00-00-000Z.json');
   const { changes, files, stderr } = publish();
   assert.deepEqual(files, ['']);
-  assert.match(stderr, /Not published: 2099/);
+  assert.match(stderr, /times in the future \(1\): 2099/);
   assert.match(changes, /results 2026-01-01T21-00-00-000Z\.json could not be fetched/);
   assert.doesNotMatch(changes, /2099/);
 });
 
-test('what a tool wrote stays in its quotes, in the issue and on the page', (t) => {
+test('many spoiled files neither silence the alarm nor hold up the newest night', (t) => {
+  const { folder, add, publish } = standIns(t);
+  const results = join(folder, 'benchmarks/.builds/shop-results');
+  for (let i = 0; i < 900; i++) {
+    const nameOf = (year: number) => `${year}-01-01T00-00-00-${String(i).padStart(3, '0')}Z.json`;
+    for (const year of [2025, 2099]) writeFileSync(join(results, nameOf(year)), '{}');
+  }
+  const first = publish();
+  assert.equal(first.changes.match(/could not be fetched/g)?.length, 10);
+  assert.match(first.stderr, /newest 10 of 900 new files/);
+  const run = night(good, hoursAgo(9));
+  add(run);
+  const { files, hasIssue } = { ...publish(), hasIssue: existsSync(join(folder, 'issue')) };
+  assert.ok(files.includes(`results/${fileOf(run)}`));
+  assert.ok(!hasIssue);
+});
+
+test('an issue is never too long for GitHub', (t) => {
+  const { add, publish } = standIns(t);
+  const [first] = measured(latest);
+  assert(first);
+  const many = Array.from({ length: 3000 }, (_, i) => ({
+    ...without(latest, missing('not installed'))[0],
+    ...{ tool: { ...first.tool, version: `1.${i}.0` } },
+  })) as typeof good;
+  add(night(many, hoursAgo(9)));
+  const { changes } = publish();
+  assert.match(changes, /There are more problems than an issue can hold/);
+  assert.ok(changes.length < 65_536, String(changes.length));
+});
+
+test('what a tool wrote is neither in the issue nor on the page', (t) => {
   const { add, publish, page } = standIns(t);
   const text = 'failed\r\r@somebody [x](https://evil.example)';
   add(night([...measured(latest), ...without(dev, missing('not installed', text))], hoursAgo(9)));

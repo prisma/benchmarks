@@ -8,6 +8,7 @@ import {
   isWayOfOneRequest,
   type Measurement,
   type Missing,
+  plainTextOf,
   type Queries,
   type Run,
   toolNameOf,
@@ -470,11 +471,14 @@ function timedTablesOf(run: Run): string[] {
   ];
 }
 
+/** For the terminal. A public page can't name the machine, because a run from elsewhere can have any text there. */
+export const tablesWithMachineOf = (run: Run): string =>
+  `${plainTextOf(run.machine.processor)}, ${plainTextOf(run.machine.system)}\n\n${tablesOf(run)}`;
+
 export function tablesOf(run: Run): string {
   const isLate = run.measurements.some(({ figures }) => figures && lateNote(figures) !== '');
-  const { processor, cores, memoryGb, system } = run.machine;
   return [
-    `Run ${run.id}, on ${processor} (${cores} cores, ${memoryGb} GB), ${system}`,
+    `Run ${run.id}, on ${run.machine.cores} cores with ${run.machine.memoryGb} GB of memory`,
     ...(run.measurements.every(isCounting) ? [] : timedTablesOf(run)),
     ...(run.measurements.some(({ conditions }) => conditions.shop.name === 'young')
       ? [shopsNoteOf(run)]

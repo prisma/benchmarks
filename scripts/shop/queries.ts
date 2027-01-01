@@ -10,7 +10,15 @@ import {
   startQueryLog,
 } from './query-log.ts';
 import { type RecordCounts, recordsInAnswer, recordsInRows } from './records.ts';
-import type { Figures, Measurement, Missing, Way } from './results.ts';
+import {
+  type Figures,
+  type ForeignText,
+  foreignText,
+  type Measurement,
+  type Missing,
+  plainTextOf,
+  type Way,
+} from './results.ts';
 import { describe, missingAfter, type Plan, trackStatements, waitUntilIdle } from './steps.ts';
 import {
   type PlannedRequest,
@@ -73,10 +81,10 @@ function casesOf(
       },
       { taskSize: { name: 'already in it', share: 100 * SHARE_ADDED_AGAIN }, next: add(1, 500) },
     ],
-    checkout: [1, 2, 3, 4, 5].map((items) => ({
-      taskSize: { name: items === 1 ? '1 item' : `${items} items`, share: 20 },
+    checkout: (['1 item', '2 items', '3 items', '4 items', '5 items'] as const).map((name, i) => ({
+      taskSize: { name, share: 20 },
       next(turn) {
-        const cart = withItems(items, turn);
+        const cart = withItems(i + 1, turn);
         return post(`/checkout/${cart}`, cart, 201);
       },
     })),
@@ -268,14 +276,14 @@ export async function countQueries(
       results.push({ ...about, counted: await countCase(one, shop, log, database, tables) });
     } catch (error) {
       const missing = missingAfter(error);
-      console.error(`  ${caseNameOf(one)}: ${missing.details}`);
+      console.error(`  ${caseNameOf(one)}: ${plainTextOf(missing.details)}`);
       results.push({ ...about, missing });
       if (!(await waitUntilIdle([shop], { seconds: 5 }))) {
-        const details = `Not counted, because the server was still busy 5 seconds after "${caseNameOf(one)}" had failed: ${missing.details}`;
+        const details = `Not counted, because the server was still busy 5 seconds after "${caseNameOf(one)}" had failed: ${plainTextOf(missing.details)}`;
         console.error(
           '  The server is still busy, so the remaining requests of this shop are not counted.',
         );
-        stuck = { ...missing, details };
+        stuck = { ...missing, details: foreignText(details) };
       }
     }
   }
@@ -301,13 +309,13 @@ const figuresOf = ({
     longestChain,
     ...('loaded' in records
       ? { recordsInAnswer: records.inAnswer }
-      : { recordsNotCounted: records }),
+      : { recordsNotCounted: { details: foreignText(records.details) } }),
   },
 });
 
 interface CountedQueries {
   readonly measurements: Measurement[];
-  readonly sqlTexts: Record<string, string>;
+  readonly sqlTexts: Record<string, ForeignText>;
 }
 
 /** Counts the queries of a client in both shops, on a server that is there only for that. */
@@ -335,7 +343,7 @@ export async function measureQueries(
     sqlTexts: {},
   });
   if (client.installError)
-    return without({ reason: 'not installed', details: client.installError });
+    return without({ reason: 'not installed', details: foreignText(client.installError) });
   const start = new Date().toISOString();
   let log: QueryLog | undefined;
   let shop: ShopServer | undefined;
@@ -362,13 +370,13 @@ export async function measureQueries(
       ),
       sqlTexts: Object.fromEntries(
         [...counted.grown, ...counted.young].flatMap(({ counted: found }) =>
-          (found?.statements ?? []).map(({ sql }) => [idOf(sql), sql]),
+          (found?.statements ?? []).map(({ sql }) => [idOf(sql), foreignText(sql)]),
         ),
       ),
     };
   } catch (error) {
     const missing = missingAfter(error);
-    console.error(`  The queries could not be counted: ${missing.details}`);
+    console.error(`  The queries could not be counted: ${plainTextOf(missing.details)}`);
     return without(missing);
   } finally {
     shop?.stop();

@@ -7,7 +7,7 @@ import type { Problem } from './answers.ts';
 import { type Client, ToolFailed } from './clients.ts';
 import { countsOf } from './counts.ts';
 import { GROWN, YOUNG } from './database.ts';
-import { type Measurement, type Run, readRun, writeRun } from './results.ts';
+import { foreignText, type Measurement, type Run, readRun, writeRun } from './results.ts';
 import {
   cpuOverTimeOf,
   measurementsWithoutFigures,
@@ -47,7 +47,7 @@ const plan = {
 const measured = (one: Client, ms: number) =>
   measurementsWithoutFigures(one, plan, 'PostgreSQL 1.0', {
     reason: 'the test failed',
-    details: '',
+    details: foreignText(''),
   }).map(({ missing, ...each }) => {
     if (missing?.reason === 'left out on purpose') return { ...each, missing };
     const responseTimes = countsOf([...Array(150).fill(ms * 1000), ...Array(50).fill(9000)]);
@@ -65,7 +65,7 @@ const run: Omit<Run, 'format'> = {
   id: 'one',
   start: '2026-12-31T00:00:00.000Z',
   benchmarkCommit: 'abc',
-  machine: { processor: 'x', cores: 4, memoryGb: 12, system: 'Linux' },
+  machine: { processor: foreignText('x'), cores: 4, memoryGb: 12, system: foreignText('Linux') },
   databaseSettings: {},
   databaseContainer: { engine: 'docker 1', network: 'bridge' },
   clientOrder: [client.name],
@@ -172,7 +172,11 @@ test('up to 1% of failed requests are stored beside the figures, and more are a 
   const sent = { kind: [...Array(990).fill(0), ...Array(99).fill(1)], firstFailure: 'no answer' };
   assert.equal(requireFewFailed({ ...sent, failedKinds: [] }), undefined);
   const few = { ...sent, failedKinds: Array(10).fill(0) };
-  assert.deepEqual(requireFewFailed(few), { failed: 10, sent: 1099, firstFailure: 'no answer' });
+  assert.deepEqual(requireFewFailed(few), {
+    failed: 10,
+    sent: 1099,
+    firstFailure: foreignText('no answer'),
+  });
   assert.equal(requireFewFailed(few, 1), undefined);
   assert.throws(
     () => requireFewFailed({ ...sent, failedKinds: Array(12).fill(0) }),
@@ -181,12 +185,12 @@ test('up to 1% of failed requests are stored beside the figures, and more are a 
       assert.deepEqual(missingAfter(error).failedRequests, {
         failed: 12,
         sent: 1101,
-        firstFailure: 'no answer',
+        firstFailure: foreignText('no answer'),
       });
       assert.deepEqual(missingForKind(error, 1).failedRequests, {
         failed: 0,
         sent: 99,
-        firstFailure: 'no answer',
+        firstFailure: foreignText('no answer'),
       });
       return error instanceof ToolFailed;
     },
@@ -249,7 +253,7 @@ test('a faster option has the maximum of the whole traffic, and its requests alo
 
 test('what is left out on purpose has a record that says so, also if the tool fails or answers wrongly', () => {
   const failed = measurementsWithoutFigures(faster, plan, 'PostgreSQL 1.0', {
-    ...{ reason: 'the tool failed', details: '' },
+    ...{ reason: 'the tool failed', details: foreignText('') },
   });
   assert.equal(failed.length, measurements.length);
   const leftOut = withoutWrongFigures(faster, failed, usualIn('grown'), [
@@ -271,7 +275,7 @@ test('the records that a request loads are compared with its answer, without tho
   const statements = [...queries.statements, statementWith({ Order: 9 })];
   assert.equal(shownLoadedRecords({ ...queries, statements }), '12 Order, 50 Customer');
   assert.equal(
-    shownLoadedRecords({ ...queries, recordsNotCounted: { details: 'x' } }),
+    shownLoadedRecords({ ...queries, recordsNotCounted: { details: foreignText('x') } }),
     'not counted',
   );
 });
@@ -398,7 +402,7 @@ const countedOf = (each: Client): Measurement[] =>
   measured(each, 1)
     .filter(({ step }) => step === 'alone, little traffic')
     .flatMap(({ task, conditions, ...about }) => {
-      const record = (longestChain: number, taskSize?: { name: string; share: number }) => ({
+      const record = (longestChain: number, taskSize?: Measurement['conditions']['taskSize']) => ({
         ...{ ...about, task, step: 'counting queries' as const, load: { atOnce: 1 }, seconds: 0 },
         conditions: { ...conditions, ...(taskSize && { taskSize }) },
         figures: {

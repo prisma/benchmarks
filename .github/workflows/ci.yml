@@ -43,5 +43,7 @@ jobs:
           DOCKER_HOST: unix:///nowhere
       # With Docker as root. Fails when a tool answers wrongly, the benchmark itself fails, or a server has no figures at all. Its numbers are not judged.
       - run: pnpm shop:measure --short
+      # Fails when these results have a field or a name that nights/reader.ts doesn't know, so that no night is refused for it.
+      - run: node scripts/shop/nights/accepts.ts
       # After these runs, because it also checks the apps against the builds that they installed.
       - run: pnpm typecheck

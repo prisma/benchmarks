@@ -166,6 +166,10 @@ A rule may change later, and must then hold for past nights, too. Ratios, median
 
 **SQL is stored once for each night,** under an identifier that follows from its text. So the same SQL has the same identifier in every night, and a change shows. **Code is stored once for each version.** The records refer to both. The answers of the server aren't stored after they have been checked. Comparisons of two versions that the Prisma team starts by hand don't stand among the nightly results.
 
+**Some texts in the records are by others:** the messages of errors, the SQL, and the names of the processor, the system and the packages. The machine that measures runs many packages by others, so these texts can say anything. A page or an issue never shows them as they are, and never puts them into HTML, Markdown or a link. Messages and SQL have at most 20,000 characters, and the names of the processor and the system 100. What was longer ends with "[cut off here]". Control characters become spaces, except line breaks and tabs, which belong to the SQL.
+
+**Everything else is checked before it is published.** Each number is a number, and each other name is one that the benchmark knows or has an exact form, as a version or a time. The results of a night with anything else, with a field that nobody knows, or without any measurement are refused as a whole. No check can tell whether plausible numbers are true.
+
 **All nightly records are kept for good,** also those of unreleased builds.
 
 ## What a person writes
