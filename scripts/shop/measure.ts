@@ -38,6 +38,7 @@ import {
   type Missing,
   plainTextOf,
   readRun,
+  type SuppliesUsed,
   writeRun,
 } from './results.ts';
 import {
@@ -166,6 +167,7 @@ await main(async () => {
     ),
   }))().finally(model.stop);
 
+  const suppliesUsed: Record<string, SuppliesUsed[string]> = {};
   /** A client that starts to answer wrongly may look fast, so the same server is asked before and after. */
   async function measure(
     client: Client,
@@ -204,6 +206,7 @@ await main(async () => {
         },
       }),
     );
+    suppliesUsed[client.name] = measured.suppliesUsed;
     await ask('grown');
     await ask('young');
     await askSlow();
@@ -218,7 +221,7 @@ await main(async () => {
       });
     await askSlow();
     for (const { details } of slowProblems) console.error(`  ${details}`);
-    const all = withoutWrongCases([...counted, ...measured, ...slow], slowProblems);
+    const all = withoutWrongCases([...counted, ...measured.measurements, ...slow], slowProblems);
     return found.reduce((rest, { problems, ...how }) => {
       const where = [
         how.shopName === 'young' && 'In the young shop: ',
@@ -264,7 +267,7 @@ await main(async () => {
     } finally {
       shop?.stop();
     }
-    writeRun(file, { ...about, sqlTexts, measurements });
+    writeRun(file, { ...about, sqlTexts, suppliesUsed, measurements });
   }
   console.log(tablesWithMachineOf(readRun(file)));
   console.error(`The results are in ${file}`);

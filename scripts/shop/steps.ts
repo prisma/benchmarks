@@ -22,8 +22,10 @@ import {
   isWayOfOneRequest,
   type Measurement,
   type Missing,
+  type Observed,
   plainTextOf,
   type Step,
+  type Supplies,
   type Task,
   type Way,
 } from './results.ts';
@@ -62,6 +64,7 @@ export function missingAfter(error: unknown): Missing {
     reason: 'the tool failed',
     details,
     ...(error.failedRequests && { failedRequests: error.failedRequests }),
+    ...(error instanceof TooManyFailed && error.observed && { observed: error.observed.inAll }),
   };
 }
 
@@ -77,19 +80,24 @@ function countFailed(
   return { failed, sent: failed + count(kind), firstFailure: foreignText(firstFailure) };
 }
 
-/** How many requests failed, of all or of one kind, or nothing if none did. Throws if more than 1% did. */
-export function requireFewFailed(result: Failures, wanted?: number): FailedRequests | undefined {
+/** How many requests failed, of all or of one kind, or nothing if none did. An error if more than 1% did. */
+export function failuresIn(
+  result: Failures,
+  wanted?: number,
+): FailedRequests | TooManyFailed | undefined {
   const requests = countFailed(result, wanted);
   const { failed, sent, firstFailure } = requests;
   if (failed > sent * HIGHEST_SHARE_OF_FAILED) {
     const message = `${failed} of ${sent} requests failed. The first: ${plainTextOf(firstFailure)}`;
-    throw new TooManyFailed(message, requests, result);
+    return new TooManyFailed(message, requests, result);
   }
   return failed > 0 ? requests : undefined;
 }
 
-class TooManyFailed extends ToolFailed {
+export class TooManyFailed extends ToolFailed {
   readonly result: Failures;
+  /** What was seen in the step all the same. */
+  observed?: { readonly inAll: Observed; readonly inKind: (kind: number) => Observed };
   constructor(message: string, requests: FailedRequests, result: Failures) {
     super(message, requests);
     this.result = result;
@@ -101,7 +109,7 @@ class TooManyFailed extends ToolFailed {
  * the reason for one kind, with the number of its own failures.
  */
 export function missingForKind(error: unknown, kind: number): Missing {
-  const missing = missingAfter(error);
+  const { observed: _, ...missing } = missingAfter(error);
   if (!(error instanceof TooManyFailed)) return missing;
   const failedRequests = countFailed(error.result, kind);
   const { failed, sent } = failedRequests;
@@ -110,6 +118,7 @@ export function missingForKind(error: unknown, kind: number): Missing {
     ...missing,
     details: failed > sent * HIGHEST_SHARE_OF_FAILED ? missing.details : foreignText(details),
     failedRequests,
+    ...(error.observed && { observed: error.observed.inKind(kind) }),
   };
 }
 
@@ -337,7 +346,7 @@ const usedUpError = (what: string, all: number) =>
   );
 
 /** Hands out each cart and each open order once. */
-function stockOf(size: Size): Stock {
+export function stockOf(size: Size): Stock & { used(): Supplies } {
   let carts = 0;
   let packed = 0;
   return {
@@ -350,6 +359,10 @@ function stockOf(size: Size): Stock {
       if (packed === size.openOrders) throw usedUpError('open orders', size.openOrders);
       packed++;
     },
+    used: () => ({
+      carts: { used: carts, of: size.cartsToCheckOut },
+      openOrders: { used: packed, of: size.openOrders },
+    }),
   };
 }
 
@@ -443,38 +456,49 @@ async function measuringOf(setting: MeasuringOptions) {
       stopWatching(),
     );
     if (!isRunning(shop.pid)) throw new ToolFailed(await shop.howItEnded());
-    const failedRequests = requireFewFailed(sent);
+    const failed = failuresIn(sent);
+    const tooMany = failed instanceof TooManyFailed;
     const connections = await states?.counts();
     const [first, last] = [course[0] ?? read(), read()];
 
     const databaseMs = withStatements ? await statementTime(rows) : undefined;
-    if (databaseMs === 0)
+    if (databaseMs === 0 && !tooMany)
       throw new Error('PostgreSQL recorded no statement in this step, so its time is not known.');
     if (withStatements) await trackStatements(rows, 'none');
     const after = await measureRoundTrip(rows);
     const answers = sent.end.length;
-    if (answers === 0) throw new Error('No request was sent.');
+    if (answers === 0 && !tooMany) throw new Error('No request was sent.');
 
-    // The time between the readings would include the start of the load generator.
-    const passed = msUnderWay(sent);
+    // The time between the readings would include the start of the load generator. But after the last answer that came,
+    // the server may have been busy for long with requests that failed.
+    const passed = tooMany ? last.at - sent.start : msUnderWay(sent);
     const own = process.cpuUsage(first.own);
+    const machine = {
+      busyCores: {
+        server: (last.server - first.server) / passed,
+        database: (last.database - first.database) / passed,
+        loadGenerator: (sent.generatorCpuMs + (own.user + own.system) / 1000) / passed,
+        onLoadCore: (last.onLoadCore - first.onLoadCore) / passed,
+      },
+      stolenCores: (last.stolen - first.stolen) / passed,
+      ...(connections && { connections }),
+      measuredRoundTripMs: [before, after] as [number, number],
+    };
+    const pauses = { delayThresholdMs: DELAY_THRESHOLD_MS, each: pausesOf(sent) };
+    if (failed instanceof TooManyFailed) {
+      failed.observed = {
+        inAll: { ...timesOf(sent, load), ...(!measuresOneRequest(step) && { pauses }), machine },
+        inKind: (kind) => timesOf(onlyKind(sent, kind), load),
+      };
+      throw failed;
+    }
     const figures: TimedFigures = {
       perSecond: (answers * 1000) / passed,
-      ...(failedRequests && { failedRequests }),
+      ...(failed && { failedRequests: failed }),
       cpuMsPerRequest: (last.server - first.server) / answers,
       ...(databaseMs !== undefined && { databaseMsPerRequest: databaseMs / answers }),
       ...lateOf(sent, load),
-      machine: {
-        busyCores: {
-          server: (last.server - first.server) / passed,
-          database: (last.database - first.database) / passed,
-          loadGenerator: (sent.generatorCpuMs + (own.user + own.system) / 1000) / passed,
-          onLoadCore: (last.onLoadCore - first.onLoadCore) / passed,
-        },
-        stolenCores: (last.stolen - first.stolen) / passed,
-        ...(connections && { connections }),
-        measuredRoundTripMs: [before, after],
-      },
+      machine,
     };
     if (step === 'warm-up') {
       return [{ ...figures, cpuOverTime: cpuOverTimeOf(course, sent) }, sent];
@@ -483,9 +507,7 @@ async function measuringOf(setting: MeasuringOptions) {
       {
         ...figures,
         responseTimes: responseTimesOf(sent),
-        ...(!measuresOneRequest(step) && {
-          pauses: { delayThresholdMs: DELAY_THRESHOLD_MS, each: pausesOf(sent) },
-        }),
+        ...(!measuresOneRequest(step) && { pauses }),
         ...(step === 'whole traffic, maximum' && { highestMemoryMb: highestMemoryOf(shop.pid) }),
       },
       sent,
@@ -581,15 +603,17 @@ async function measuringOf(setting: MeasuringOptions) {
       }
     }
   };
-  return { open, measureAll, oldWorkIsDone, measurements };
+  const suppliesUsed = () =>
+    Object.fromEntries(Object.entries(shops).map(([name, { stock }]) => [name, stock.used()]));
+  return { open, measureAll, oldWorkIsDone, measurements, suppliesUsed };
 }
 
-export async function measureSteps({
-  grown,
-  withYoung,
-  ...setting
-}: MeasureStepsOptions): Promise<Measurement[]> {
-  const { open, measureAll, oldWorkIsDone, measurements } = await measuringOf(setting);
+export async function measureSteps({ grown, withYoung, ...setting }: MeasureStepsOptions): Promise<{
+  readonly measurements: Measurement[];
+  readonly suppliesUsed: Partial<Record<ShopName, Supplies>>;
+}> {
+  const { open, measureAll, oldWorkIsDone, measurements, suppliesUsed } =
+    await measuringOf(setting);
   await open(grown, 'grown');
   const steps = stepsOf(setting.plan, setting.client);
   const firstInYoung = steps.findIndex(({ shopName }) => shopName === 'young');
@@ -600,7 +624,7 @@ export async function measureSteps({
     await open(young, 'young');
     await measureAll(steps.slice(firstInYoung));
   });
-  return measurements;
+  return { measurements, suppliesUsed: suppliesUsed() };
 }
 
 /**
@@ -702,6 +726,10 @@ const responseTimesOf = ({ due, end }: Pick<LoadResult, 'due' | 'end'>) =>
 const lateOf = ({ due, sent }: Pick<LoadResult, 'due' | 'sent'>, load: Load) =>
   'perSecond' in load && { sendDelays: countsOf(sent.map((at, i) => at - (due[i] ?? 0))) };
 
+/** What is known of the answers in a step in which too many requests failed. There may be none. */
+const timesOf = (some: Pick<LoadResult, 'due' | 'sent' | 'end'>, load: Load): Observed =>
+  some.end.length > 0 ? { responseTimes: responseTimesOf(some), ...lateOf(some, load) } : {};
+
 /** From the first request until the last answer. */
 function msUnderWay({ sent, end }: Pick<LoadResult, 'sent' | 'end'>): number {
   const from = sent.reduce((a, b) => Math.min(a, b), Number.POSITIVE_INFINITY);
@@ -715,19 +743,19 @@ function figuresOfKind(
   load: Load,
   allPerSecond: number,
 ): Pick<Measurement, 'figures' | 'missing'> {
-  try {
-    const failedRequests = requireFewFailed(sent, kind);
-    const some = onlyKind(sent, kind);
-    const perSecond = (allPerSecond * some.end.length) / sent.end.length;
-    return {
-      figures: {
-        ...{ perSecond, ...(failedRequests && { failedRequests }), ...lateOf(some, load) },
-        responseTimes: responseTimesOf(some),
-      },
-    };
-  } catch (error) {
-    return { missing: missingAfter(error) };
+  const failed = failuresIn(sent, kind);
+  const some = onlyKind(sent, kind);
+  if (failed instanceof TooManyFailed) {
+    return { missing: { ...missingAfter(failed), observed: timesOf(some, load) } };
   }
+  return {
+    figures: {
+      perSecond: (allPerSecond * some.end.length) / sent.end.length,
+      ...(failed && { failedRequests: failed }),
+      ...lateOf(some, load),
+      responseTimes: responseTimesOf(some),
+    },
+  };
 }
 
 function onlyKind({ kind, due, sent, end }: LoadResult, wanted: number) {

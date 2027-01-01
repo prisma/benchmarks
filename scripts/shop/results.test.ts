@@ -10,11 +10,13 @@ import { GROWN, YOUNG } from './database.ts';
 import { foreignText, type Measurement, type Run, readRun, writeRun } from './results.ts';
 import {
   cpuOverTimeOf,
+  failuresIn,
   measurementsWithoutFigures,
   missingAfter,
   missingForKind,
-  requireFewFailed,
   stepsOf,
+  stockOf,
+  TooManyFailed,
   waitUntilIdle,
   withoutWrongFigures,
 } from './steps.ts';
@@ -171,36 +173,37 @@ test('the limit is the app, then the database, then the connections, and otherwi
 
 test('up to 1% of failed requests are stored beside the figures, and more are a failure of the tool', () => {
   const sent = { kind: [...Array(990).fill(0), ...Array(99).fill(1)], firstFailure: 'no answer' };
-  assert.equal(requireFewFailed({ ...sent, failedKinds: [] }), undefined);
+  const firstFailure = foreignText('no answer');
+  assert.equal(failuresIn({ ...sent, failedKinds: [] }), undefined);
   const few = { ...sent, failedKinds: Array(10).fill(0) };
-  assert.deepEqual(requireFewFailed(few), {
-    failed: 10,
-    sent: 1099,
-    firstFailure: foreignText('no answer'),
-  });
-  assert.equal(requireFewFailed(few, 1), undefined);
-  assert.throws(
-    () => requireFewFailed({ ...sent, failedKinds: Array(12).fill(0) }),
-    (error) => {
-      // All that failed are of kind 0. Kind 1 has no figures either, but its own count.
-      assert.deepEqual(missingAfter(error).failedRequests, {
-        failed: 12,
-        sent: 1101,
-        firstFailure: foreignText('no answer'),
-      });
-      assert.deepEqual(missingForKind(error, 1).failedRequests, {
-        failed: 0,
-        sent: 99,
-        firstFailure: foreignText('no answer'),
-      });
-      return error instanceof ToolFailed;
-    },
-  );
+  assert.deepEqual(failuresIn(few), { failed: 10, sent: 1099, firstFailure });
+  assert.equal(failuresIn(few, 1), undefined);
+
+  const error = failuresIn({ ...sent, failedKinds: Array(12).fill(0) });
+  assert(error instanceof TooManyFailed && error instanceof ToolFailed);
+  // All that failed are of kind 0. Kind 1 has no figures either, but its own count.
+  assert.deepEqual(missingAfter(error).failedRequests, { failed: 12, sent: 1101, firstFailure });
+  assert.deepEqual(missingForKind(error, 1).failedRequests, { failed: 0, sent: 99, firstFailure });
+  assert.equal(missingForKind(error, 1).observed, undefined);
+
+  const inAll = { responseTimes: countsOf([1000, 2000]) };
+  error.observed = { inAll, inKind: (kind) => ({ responseTimes: countsOf([kind * 1000]) }) };
+  assert.deepEqual(missingAfter(error).observed, inAll);
+  assert.deepEqual(missingForKind(error, 1).observed, { responseTimes: countsOf([1000]) });
+
   // Few of all, and too many of the kind that failed.
-  assert.throws(
-    () => requireFewFailed({ ...sent, failedKinds: [1, 1] }, 1),
-    /2 of 101 requests failed/,
-  );
+  const ofKind = failuresIn({ ...sent, failedKinds: [1, 1] }, 1);
+  assert(ofKind instanceof TooManyFailed);
+  assert.match(ofKind.message, /2 of 101 requests failed/);
+});
+
+test('each cart and each open order is handed out once, and the run says how many were', () => {
+  const supply = stockOf({ ...plan.sizes.grown, cartsToCheckOut: 3, openOrders: 1 });
+  assert.deepEqual([supply.nextCart(), supply.nextCart()], [1, 2]);
+  supply.useOpenOrder();
+  assert.throws(() => supply.useOpenOrder(), /ran out of open orders/);
+  const used = { carts: { used: 2, of: 3 }, openOrders: { used: 1, of: 1 } };
+  assert.deepEqual(supply.used(), used);
 });
 
 test('a tool that could not be measured has the conditions of one that was, so that its failure is found', () => {

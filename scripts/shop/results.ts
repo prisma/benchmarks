@@ -121,8 +121,15 @@ export interface Run {
   readonly packages: Record<string, string[]>;
   /** Each SQL text that the tools sent while their queries were counted, by the id that the figures name. */
   readonly sqlTexts?: Readonly<Record<string, ForeignText>>;
+  /**
+   * By the name of the server, as in `clientOrder`. Older files don't say it, nor does any for a server that wasn't
+   * measured to the end. The slow queries have copies of their own, from which they use up nothing.
+   */
+  readonly suppliesUsed?: SuppliesUsed;
   readonly measurements: Measurement[];
 }
+
+export type SuppliesUsed = Readonly<Record<string, Partial<Record<'young' | 'grown', Supplies>>>>;
 
 /** Two builds may have the same version, or none that is known, so the name says which build it was. */
 export const toolNameOf = ({ name, version, build }: Measurement['tool']): string =>
@@ -199,6 +206,10 @@ export interface Measurement {
   readonly missing?: Missing;
 }
 
+/** Of a slow query, in any step. */
+export const isSlowCase = ({ step, conditions: { taskSize } }: Measurement): boolean =>
+  step === 'slow queries' || (taskSize !== undefined && taskSize.share === undefined);
+
 export const REASONS = [
   ...(['above 80% of the maximum', 'wrong answers'] as const),
   /** A result of the tool in this step. */
@@ -217,6 +228,25 @@ export interface Missing {
   readonly reason: (typeof REASONS)[number];
   readonly details: ForeignText;
   readonly failedRequests?: FailedRequests;
+  readonly observed?: Observed;
+}
+
+/**
+ * What was seen in a step in which over 1% of the requests failed. It helps to find the cause, and is never a result of
+ * the tool: only the answers that came have a time, so a tool would look faster the more of its requests fail. Older
+ * files don't have it.
+ */
+export type Observed = Pick<Figures, 'responseTimes' | 'sendDelays' | 'pauses' | 'machine'>;
+
+/** What a server used up in its copy of one shop, and how many there were. When none is left, the test itself fails. */
+export interface Supplies {
+  readonly carts: Supply;
+  readonly openOrders: Supply;
+}
+interface Supply {
+  /** With those for requests that the load generator had read ahead and never sent. */
+  readonly used: number;
+  readonly of: number;
 }
 
 export interface FailedRequests {

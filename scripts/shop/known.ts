@@ -12,7 +12,7 @@ import { quantile } from '../report.ts';
 import { allowedCores, requireOnlyRun } from '../tools.ts';
 import { CHECK_SIZE } from './answers.ts';
 import { type Client, type ShopServer, startShop, withMemoryLimit } from './clients.ts';
-import { countsOf, quantileOf } from './counts.ts';
+import { countsOf, quantileOf, sizeOf } from './counts.ts';
 import { type FreshDatabase, prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator, send } from './load.ts';
 import { measureRoundTrip } from './network.ts';
@@ -154,23 +154,25 @@ test('the round trip to the database', async () => {
   });
 });
 
-test('a case whose index can not be made has no figures, and all others have theirs', async () => {
+/** The cases of the slow queries on an app with `pg`, in the small shops. */
+async function measureCases(
+  code: string,
+  { answers, plant }: { answers: number; plant?: (grown: FreshDatabase) => Promise<unknown> },
+) {
   const data = await database();
   const both = { ...data, shops: { grown: data.shops.shop, young: data.shops.other } };
-  const code = 'shop/pg/app.ts';
   const client: Client = {
     ...{ name: code, runtime: 'Node', tool: { name: 'pg', version: '', packages: [] } },
     ...{ way: { role: 'faster option', option: 'relationJoins', code }, slowQueries: {} },
     command: [process.execPath, join(root, code)],
   };
   const plan = {
-    ...{ ...PLANS.short, caseWarmUpSeconds: 0.2, caseAnswers: 2 },
+    ...{ ...PLANS.short, caseWarmUpSeconds: 0.2, caseAnswers: answers },
     sizes: { grown: CHECK_SIZE, young: CHECK_SIZE },
   };
   const measurements = await data.shops.shop((grown) =>
     data.shops.other(async (young) => {
-      // Planted: an index with the name that two of the cases want to give.
-      await grown.database.query('create index order_customer_and_id on "Order" ("placedAt")');
+      await plant?.(grown);
       const shop = await startShop(client, grown.url, {
         ...{ limits: { cores: [serverCore], memoryGb: 2 }, youngDatabaseUrl: young.url },
       });
@@ -184,12 +186,39 @@ test('a case whose index can not be made has no figures, and all others have the
       }
     }),
   );
+  assert.equal(measurements.length, 6);
+  return measurements;
+}
+
+test('a case whose index can not be made has no figures, and all others have theirs', async () => {
+  const measurements = await measureCases('shop/pg/app.ts', {
+    answers: 2,
+    // An index with the name that two of the cases want to give.
+    plant: ({ database }) =>
+      database.query('create index order_customer_and_id on "Order" ("placedAt")'),
+  });
   for (const { conditions, figures, missing } of measurements) {
     const isPlanted = conditions.indexes === 'also one on customer and order id';
     assert.equal(missing?.reason, isPlanted ? 'the test failed' : undefined);
     assert.equal(figures === undefined, isPlanted);
   }
-  assert.equal(measurements.length, 6);
+});
+
+test('a step in which half of the requests fail says what was seen all the same', async () => {
+  const answers = 6;
+  const measurements = await measureCases('scripts/shop/planted-failures-app.ts', { answers });
+  const failed = measurements.filter(({ task }) => task.name.startsWith('customers with'));
+  assert.ok(failed.length > 0 && failed.length < measurements.length);
+  for (const each of measurements) assert.equal(each.figures === undefined, failed.includes(each));
+  for (const { missing } of failed) {
+    assert.equal(missing?.reason, 'the tool failed');
+    assert.equal(missing.failedRequests?.failed, answers / 2);
+    const { responseTimes = [], machine } = missing.observed ?? {};
+    assert.equal(sizeOf(responseTimes), answers / 2);
+    assert.ok(machine);
+    isBetween(machine.busyCores.server, 0.001, 1.1, 'busy cores of the server');
+    isBetween(machine.measuredRoundTripMs[0], 0.9, 6, 'round trip before the step');
+  }
 });
 
 test('planted queries, in a chain and side by side', async () => {
