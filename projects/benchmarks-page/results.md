@@ -117,7 +117,17 @@ These are the thirteen slow patterns, and how each is stored:
 
 ## When a tool counts as faster or slower
 
-**A page calls a tool faster or slower only if the difference is larger than the limit for this kind of figure.** Otherwise it shows the figures and makes no claim. If it says "about the same", that means: no difference that we can rely on yet. One can still exist.
+**A tool counts as faster or slower only if the difference is larger than the limit for this kind of figure.** The verdict on two tools, or on a change over time, is one of three, and is worked out from the records:
+
+| Verdict | What it means |
+| --- | --- |
+| **A clear difference,** and its direction | The figures are beyond the limit, and have been for as many nights as step 4 asks for |
+| **No clear difference** | The figures are within the limit, or not beyond it for long enough. This doesn't say that the two are equal: one can still be faster by less than the limit, even on every night |
+| **Too few nights** | The nights don't suffice for a verdict yet, such as after a release. This says nothing about the difference |
+
+The data keep the three apart. A figure without a limit and an unreleased build have none of them. Which words a page uses is decided with the page, but it claims a difference only for the first, and never that two tools are equal. The two figures always stand there.
+
+The limits are:
 
 | Figure | Limit | And at least |
 | --- | --- | --- |
@@ -129,12 +139,12 @@ These are the thirteen slow patterns, and how each is stored:
 
 A verdict is reached in this way:
 
-1. Take the last seven nights in which both have a valid figure, with the same version throughout, and the median of each. They may reach back at most 14 nights. The limits are worked out for seven nights, so with fewer there is no verdict. The page shows these two medians beside its verdict.
+1. Take the last seven nights in which both have a valid figure, with the same version throughout, and the median of each. They may reach back at most 14 nights. The limits are worked out for seven nights, so with fewer there are too few for a verdict. The page shows these two medians beside its verdict.
 2. Divide the larger by the smaller. With a limit of 15%, the result has to be over 1.15.
 3. For a time, the difference must also be over 0.3 ms. For a task of 2 ms or more, the 15% say that already. For a shorter one, chance alone can move the difference by nearly as much.
-4. "Faster" or "slower" appears only once the figures have been beyond the limit, in the same direction, for several nights in a row, each night with its own last seven. It goes on the first night on which they aren't. So no page calls a difference below the limit one, and a pair near the limit mostly stays "about the same", instead of changing its words every few days. How many nights it takes is one setting beside the limits. It is settled from the first weeks of real nights, and until then it is one night, so the words follow the limit at once.
+4. There is a clear difference only once the figures have been beyond the limit, in the same direction, for several nights in a row, each night with its own last seven. It ends on the first night on which they aren't. So no difference below the limit ever counts as one, and the verdict on a pair near the limit changes less often. A night without a valid figure for both is skipped: it neither counts nor breaks the row. How many nights it takes is one setting beside the limits. It is settled from the first weeks of real nights, and until then it is one night, so the verdict follows the limit at once.
 
-**After a release, the last verdict stands until the new version has one of its own.** It is shown with the versions that it is about and its date, beside the first figures of the new version. With seven nights, the new version is "about the same" if its difference is below the limit. If it is beyond, the old verdict stands for the further nights that step 4 asks for. If there is no verdict from before, the page shows only the figures. If a version is replaced before it has a verdict, it never gets one. This holds for a new release of each of the two tools.
+**After a release, the last verdict stands until the new version has one of its own.** It is shown with the versions that it is about and its date, beside the first figures of the new version. Until its seventh night, the new version has too few nights. If its difference is then within the limit, there is no clear difference. If it is beyond, the nights are still too few until step 4 is met, or until the difference falls within the limit. If there is no verdict from before, the page shows only the figures. If a version is replaced before it has a verdict, it never gets one. This holds for a new release of each of the two tools.
 
 **The same limits hold for a change over time or between two releases.** There, the two medians come from different nights, each from seven of its own, and a busier week of the machine looks like a slower tool. So the ratio to `pg` in the same nights must have changed by more than the limit in percent, too. That needs the same version of `pg` on both sides. Without it, there is no verdict on the change. `pg` itself gets no such verdict, because there is nothing to hold it against. A new release is compared with the last one before it that had seven nights.
 
