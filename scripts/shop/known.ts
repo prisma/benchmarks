@@ -17,9 +17,11 @@ import { type FreshDatabase, prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator, send } from './load.ts';
 import { measureRoundTrip } from './network.ts';
 import { pausesOf } from './pauses.ts';
+import { PLANS } from './plans.ts';
 import { postgresFromParent, rerunInNetworkOf, startMeasuredPostgres } from './postgres.ts';
 import { type CountedCase, countQueries, prepareToCount } from './queries.ts';
 import { type QueryLog, startQueryLog } from './query-log.ts';
+import { measureSlowQueries } from './steps.ts';
 import {
   type Load,
   type RequestKind,
@@ -125,10 +127,10 @@ test('a server that does nothing: the load generator can send more than any tool
   isBetween(perSecond, 8000, 1e6, 'maximum per second');
 });
 
-let prepared: ReturnType<typeof prepareMeasuredDatabase<'shop'>> | undefined;
+let prepared: ReturnType<typeof prepareMeasuredDatabase<'shop' | 'other'>> | undefined;
 /** Not before the tests above, so that it takes nothing from what they measure. */
 const database = () => {
-  prepared ??= prepareMeasuredDatabase({ shop: CHECK_SIZE }, postgres);
+  prepared ??= prepareMeasuredDatabase({ shop: CHECK_SIZE, other: CHECK_SIZE }, postgres);
   return prepared;
 };
 
@@ -150,6 +152,44 @@ test('the round trip to the database', async () => {
     const { median } = await measure({}, { perSecond: 200 }, 5);
     isBetween(median, 0, 2, 'a request to a server, while PostgreSQL is 5 ms away');
   });
+});
+
+test('a case whose index can not be made has no figures, and all others have theirs', async () => {
+  const data = await database();
+  const both = { ...data, shops: { grown: data.shops.shop, young: data.shops.other } };
+  const code = 'shop/pg/app.ts';
+  const client: Client = {
+    ...{ name: code, runtime: 'Node', tool: { name: 'pg', version: '', packages: [] } },
+    ...{ way: { role: 'faster option', option: 'relationJoins', code }, slowQueries: {} },
+    command: [process.execPath, join(root, code)],
+  };
+  const plan = {
+    ...{ ...PLANS.short, caseWarmUpSeconds: 0.2, caseAnswers: 2 },
+    sizes: { grown: CHECK_SIZE, young: CHECK_SIZE },
+  };
+  const measurements = await data.shops.shop((grown) =>
+    data.shops.other(async (young) => {
+      // Planted: an index with the name that two of the cases want to give.
+      await grown.database.query('create index order_customer_and_id on "Order" ("placedAt")');
+      const shop = await startShop(client, grown.url, {
+        ...{ limits: { cores: [serverCore], memoryGb: 2 }, youngDatabaseUrl: young.url },
+      });
+      try {
+        return await measureSlowQueries({
+          ...{ client, shop, database: both, generator, loadCore, plan, id: 'known' },
+          ...{ grown, young },
+        });
+      } finally {
+        shop.stop();
+      }
+    }),
+  );
+  for (const { conditions, figures, missing } of measurements) {
+    const isPlanted = conditions.indexes === 'also one on customer and order id';
+    assert.equal(missing?.reason, isPlanted ? 'the test failed' : undefined);
+    assert.equal(figures === undefined, isPlanted);
+  }
+  assert.equal(measurements.length, 6);
 });
 
 test('planted queries, in a chain and side by side', async () => {

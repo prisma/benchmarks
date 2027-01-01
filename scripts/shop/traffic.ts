@@ -199,7 +199,8 @@ export interface DueRequest {
 
 /**
  * Random requests by their shares: those that are due in the given seconds, or without end if some are always under
- * way. With `answers`, exactly so many are due, at random moments within the seconds.
+ * way. With `answers`, exactly so many are due: the seconds have as many equal parts, and one is due at a random moment in
+ * the first half of each. So a request that takes up to half a part never meets the next one.
  */
 export function* trafficOf(
   requests: readonly RequestKind[],
@@ -210,13 +211,14 @@ export function* trafficOf(
   answers?: number,
 ): Generator<DueRequest> {
   const total = requests.reduce((sum, { share }) => sum + share, 0);
-  const moments =
-    answers === undefined
-      ? undefined
-      : Array.from({ length: answers }, () => random() * seconds * 1e6).sort((a, b) => a - b);
+  // Before the requests, which also take random numbers, and not all ways of a case take as many.
+  const moments = Array.from(
+    { length: answers ?? 0 },
+    (_, i) => ((i + random() / 2) / (answers ?? 1)) * seconds * 1e6,
+  );
   let due = 0;
   for (let sent = 0; ; sent++) {
-    if (moments) {
+    if (answers !== undefined) {
       const moment = moments[sent];
       if (moment === undefined) return;
       due = moment;

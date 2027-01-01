@@ -272,7 +272,7 @@ Many slow apps have one of a few causes, such as a query in a loop. We write eac
 ### Measure it
 
 ```bash
-pnpm shop:measure            # by calculation, about 5 hours: 31 to 34 minutes for each tool on each runtime, and 15 to 17 for its faster option
+pnpm shop:measure            # by calculation, about 5 hours: 31 to 34 minutes for each tool on each runtime, and 16 to 17 for its faster option, without the second or so between two steps. A night also has the newest build of Prisma 8, and so takes over 6
 pnpm shop:measure --short    # short steps, fewer carts, and the faster options and slow queries only on Node: to try it out, and not for its numbers
 pnpm shop:show <file>        # the tables of an earlier run
 ```
@@ -298,7 +298,7 @@ One server after the other, in random order, goes through these steps, in the gr
 | Maximum | the whole traffic, with a round trip of 1 and then of 5 ms to the database. Then each request alone | 12 each |
 | Traffic | the whole traffic at 100, 200 and 400 requests per second, as far as that is within 80% of the server's maximum, and at these 80% | 60 each |
 | Little traffic | each request alone, 10 times per second, in the grown and in the young shop, all in random order. Before that, the whole traffic goes to the young shop for 10 seconds, which don't count | 30 each |
-| Slow queries | each case of the [slow queries](#slow-queries) alone, all in random order: 50 requests, 10 per second. Without the index on the customer it is 2 per second, and for the customers with 1,000 orders each 1 per second, both ways and with every tool, because the slowest of them takes half a second | 5, 25 or 50 |
+| Slow queries | each case of the [slow queries](#slow-queries) alone, all in random order: 50 requests, 10 per second. Without the index on the customer and for the customers with 1,000 orders each, it is 1 per second, both ways and with every tool, because the slowest of them takes half a second. The moments are random, but at least half a second apart then, so that hardly any request waits for the one before | 5 or 50 |
 
 The slow queries run on fresh copies of both shops, so that every tool meets the same orders, however many it has placed before. Each case first gets 5 seconds of its own that don't count. An index that a case adds or drops is as before for the next one. Those with many queries, the loop and the lookups, also run with 5 ms to the database, with the larger size.
 
@@ -322,7 +322,7 @@ A faster option of a whole server goes through all but the step "Traffic". Anoth
 
 - **`set-up.sh`** sets up an Ubuntu machine that measures what is on the branch `performance-site` every night, with the last release of Prisma 8 and its newest unreleased build. A build that can't be installed gets no figures, and the others are measured all the same.
 - **Nothing that is installed or measured in a night runs as root,** because it runs the newest builds of many packages. All of it belongs to a user without sudo and without Docker: installing, the servers, and PostgreSQL in Podman. While it measures, this user has no internet.
-- **`publish.ts`** runs on another machine. It has to be started there every morning. It fetches the new results, writes the page, and pushes both to the branch `shop-nights`. The machine that measures runs many packages by others, so it has no key and can't publish.
+- **`publish.ts`** runs on another machine. It has to be started there every morning, when the night has ended: with the time for installing, a night takes up to 14 hours from 21:00 UTC before systemd ends it, and by calculation about 7. It fetches the new results, writes the page, and pushes both to the branch `shop-nights`. The machine that measures runs many packages by others, so it has no key and can't publish.
 - **Nothing that this machine sends is published as it came,** because one of these packages could have changed it. `reader.ts` builds the results anew from the fields, names and forms that it knows, and refuses a file with anything else. So a new field of the results needs a line there, without which the code doesn't compile. A release with another form of version, such as `8.2.0-beta.1`, is refused, too, until `reader.ts` knows it.
 - **After a merge that adds a field or a name, the next night is refused until `publish.ts` has the same code.** The machine that measures fetches the newest code before every night, and the one that publishes doesn't. An issue then says that the results were refused. They stay on the machine that measures, and are published after the update.
 - **A few texts in the published data are by others:** error messages, SQL, and the names of the processor, the system and the packages. They have a limited length, and none of them is on the page or in an issue.

@@ -58,7 +58,8 @@ const MY_ORDERS = `
   order by o.id desc`;
 
 // These three have the limit in their text, because PostgreSQL then knows how few rows it will read, also when it
-// plans a statement with a name for all values.
+// plans a statement with a name for all values. The limit must be a number that the app has checked: in the text of a
+// statement, a string from a request could change what the statement does.
 const customerListOf = (limit: number) => `
   select c.*, latest.orders
   from (select * from "Customer" where id > $1 order by id limit ${limit}) c
@@ -108,17 +109,16 @@ const NEXT_TO_PACK = `
   )
   returning *`;
 
+// The customer comes from a subquery, because PostgreSQL reads all customers for a join when the list is longer.
+const CUSTOMER_OF_ORDER = `(
+  select json_build_object('name', name, 'email', email) from "Customer" where id = o."customerId"
+) customer`;
+
 const latestOrdersOf = (limit: number) => `
-  select o.*, json_build_object('name', c.name, 'email', c.email) customer
-  from (select * from "Order" order by id desc limit ${limit}) o join "Customer" c on c.id = o."customerId"
-  order by o.id desc`;
+  select o.*, ${CUSTOMER_OF_ORDER} from "Order" o order by id desc limit ${limit}`;
 
 const ordersBeforeOf = (limit: number) => `
-  select o.*, json_build_object('name', c.name, 'email', c.email) customer
-  from (
-    select * from "Order" where id < $1 order by id desc limit ${limit}
-  ) o join "Customer" c on c.id = o."customerId"
-  order by o.id desc`;
+  select o.*, ${CUSTOMER_OF_ORDER} from "Order" o where id < $1 order by id desc limit ${limit}`;
 
 export const callsOf = (pool: Queryable): Calls => ({
   async product(id) {
@@ -178,7 +178,7 @@ export const callsOf = (pool: Queryable): Calls => ({
     return rows;
   },
   async orderWithTrackingNumber(trackingNumber) {
-    const { rows } = await pool.query('select * from "Order" where "trackingNumber" = $1', [
+    const { rows } = await pool.query('select * from "Order" where "trackingNumber" = $1 limit 1', [
       trackingNumber,
     ]);
     return rows[0] ?? null;

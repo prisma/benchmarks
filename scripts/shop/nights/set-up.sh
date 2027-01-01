@@ -14,6 +14,9 @@ user=nights
 home=/home/$user
 # Keep nothing else in it, because every night resets it.
 folder=$home/benchmarks
+# Room for all that a night shall measure, which is about 10 hours by calculation. publish.ts reads this line, and takes
+# an incomplete night that is older for one that has ended.
+night_limit_hours=12
 pnpm=10.27.0
 pnpm_sha256=0bbea51c4fe9dc0b5b94f147a2b7441fba3a75fe54f03a317149d738408e0496
 
@@ -108,8 +111,7 @@ $service
 IPAddressDeny=any
 IPAddressAllow=127.0.0.1
 ExecStart=$folder/scripts/shop/nights/run.sh measure
-# publish.ts takes an incomplete night that is older for one that ended.
-TimeoutStartSec=6h
+TimeoutStartSec=${night_limit_hours}h
 UNIT
 cat > /etc/systemd/system/shop-night.timer <<UNIT
 [Unit]

@@ -4,8 +4,8 @@ import { indexesOf, slowCasesOf, slowQuestionsOf, withoutWrongCases } from './ca
 import type { Client } from './clients.ts';
 import { PLANS } from './plans.ts';
 import { type Measurement, plainTextOf } from './results.ts';
-import { describe, slowStepsOf } from './steps.ts';
-import { type RequestKind, randomOf, type Stock, trafficOf } from './traffic.ts';
+import { describe, type PlannedStep, seedOf, slowStepsOf } from './steps.ts';
+import { type Load, type RequestKind, randomOf, type Stock, trafficOf } from './traffic.ts';
 
 const client: Client = {
   name: 'pg 1.0.0 on Node 1',
@@ -18,6 +18,11 @@ const client: Client = {
 const plan = PLANS.full;
 const size = plan.sizes.grown;
 const stock: Stock = { size, nextCart: () => 1, useOpenOrder() {} };
+const trafficIn = (step: PlannedStep) => {
+  const load = step.load as Load;
+  const random = randomOf(seedOf('a run', step, load));
+  return [...trafficOf(step.requests, load, step.seconds, stock, random, step.answers)];
+};
 const pathOf = (next: RequestKind['next'] | undefined) => next?.(stock, randomOf('one')).path;
 
 test('each slow way has the better one beside it, in the same size and under the same conditions', () => {
@@ -88,19 +93,50 @@ test('the first client is asked for the right answer in the main way, unless the
   }
 });
 
-test('a case warms up first, and then gets exactly its number of answers at the same moments in both ways', () => {
+test('a case warms up first, and then gets its number of answers, none of which is due soon after another', () => {
   const steps = slowStepsOf(plan, client);
   for (const [i, step] of steps.entries()) {
     assert.equal(step.step, i % 2 === 0 ? 'warm-up' : 'slow queries');
     if (i % 2 === 0) assert.equal(steps[i + 1]?.requests[0], step.requests[0]);
     else {
-      const load = step.load as { perSecond: number };
-      const traffic = [
-        ...trafficOf(step.requests, load, step.seconds, stock, randomOf('x'), step.answers),
-      ];
-      assert.equal(traffic.length, 50);
-      assert(traffic.every(({ due }, j) => due >= (traffic[j - 1]?.due ?? 0)));
-      assert((traffic.at(-1)?.due ?? 0) < step.seconds * 1e6);
+      const moments = trafficIn(step).map(({ due }) => due / 1e6);
+      assert.equal(moments.length, 50);
+      assert((moments.at(-1) ?? 0) < step.seconds);
+      const part = step.seconds / 50;
+      assert(moments.every((due, j) => j === 0 || due - (moments[j - 1] ?? 0) > part / 2 - 1e-5));
+    }
+  }
+});
+
+test('both ways of a case get the same requests at the same moments', () => {
+  const steps = slowStepsOf(plan, client).filter(({ step }) => step === 'slow queries');
+  const inSlowWay = steps.filter(({ way }) => way?.role === 'slow way');
+  assert.equal(inSlowWay.length, 12);
+  for (const slow of inSlowWay) {
+    const better = steps.find(
+      (each) =>
+        each.way === undefined &&
+        each.indexes === slow.indexes &&
+        each.seconds === slow.seconds &&
+        each.roundTripMs === slow.roundTripMs &&
+        each.requests[0]?.name === slow.requests[0]?.name &&
+        each.taskSize?.name === slow.taskSize?.name,
+    );
+    assert(better);
+    const [one, other] = [slow, better].map(trafficIn);
+    const label = `${slow.way?.option}, ${slow.taskSize?.name}`;
+    assert.deepEqual(
+      one?.map(({ due, request }) => [due, request.token]),
+      other?.map(({ due, request }) => [due, request.token]),
+      label,
+    );
+    // The others name a page in another way.
+    if (!/all-orders\?page|categories/.test(one?.[0]?.request.path ?? '')) {
+      assert.deepEqual(
+        one?.map(({ request }) => request.path.replace(/&way=.*/, '')),
+        other?.map(({ request }) => request.path),
+        label,
+      );
     }
   }
 });

@@ -47,6 +47,13 @@ await serve((databaseUrl) => {
       'queries-in-a-loop': {
         customerList: async (after, limit) => calls.customerList(after, limit - 1),
       },
+      /** Gives the orders of each customer with the oldest first. */
+      'orders-in-a-second-statement': {
+        async customerList(after, limit) {
+          const customers = (await calls.customerList(after, limit)) as { orders: object[] }[];
+          return customers.map((each) => ({ ...each, orders: each.orders.toReversed() }));
+        },
+      },
       /** Has a limit, and another one than asked for. */
       'no-limit': {
         customerList: async (after) => calls.customerList(after, 7),

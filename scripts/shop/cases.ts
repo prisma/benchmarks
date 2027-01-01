@@ -32,10 +32,12 @@ export interface SlowCase {
   readonly perSecond: number;
 }
 
-/** So that each tool can carry it in both ways. Prisma 8 needs half a second for the slowest of each. */
 const USUAL_RATE = 10;
-const RATE_WITHOUT_CUSTOMER_INDEX = 2;
-const RATE_WITH_LONG_HISTORIES = 1;
+/**
+ * For the cases without the index on the customer and with long histories, both ways and with every tool. Prisma 8
+ * needs half a second for the slowest of them, and two at once would make each other slower.
+ */
+const LOW_RATE = 1;
 
 const ORDERS_PER_PAGE = 20;
 /** Each has 500 products. */
@@ -93,17 +95,16 @@ export function slowCasesOf({ way: ownWay, slowQueries }: Client): SlowCase[] {
     size: '50 customers with 1,000 orders each',
     path: ({ size }) => `/customers?after=${size.customers}&limit=50`,
   };
-  const rare = { perSecond: RATE_WITHOUT_CUSTOMER_INDEX };
-  const long = { perSecond: RATE_WITH_LONG_HISTORIES };
+  const seldom = { perSecond: LOW_RATE };
   const betterIndex = { indexes: 'also one on customer and order id' } as const;
   const latestOrders = [
     caseOf(customers(50)),
     caseOf(customers(50), betterIndex),
-    caseOf(withLongHistories, long),
-    caseOf(withLongHistories, { ...long, ...betterIndex }),
-    caseOf(customers(50), rare),
+    caseOf(withLongHistories, seldom),
+    caseOf(withLongHistories, { ...seldom, ...betterIndex }),
+    caseOf(customers(50), seldom),
     caseOf(customers(50), {
-      ...{ ...rare, indexes: 'without the one on the customer' },
+      ...{ ...seldom, indexes: 'without the one on the customer' },
       ...(withoutCustomerIndex && { way: withoutCustomerIndex }),
     }),
   ];
@@ -168,7 +169,7 @@ export function slowCasesOf({ way: ownWay, slowQueries }: Client): SlowCase[] {
     caseOf(customers(50), far),
     caseOf(customers(50), { ...loop, ...far }),
     allRows(caseOf(customers(50), noLimit)),
-    allRows(caseOf(withLongHistories, { ...noLimit, ...long })),
+    allRows(caseOf(withLongHistories, { ...noLimit, ...seldom })),
     ...(['500 products', '2,000 products'] as const).flatMap((size) => [
       caseOf(category(size, '?page=1')),
       allRows(caseOf(category(size, ''), noLimit)),

@@ -128,7 +128,10 @@ async function route(shops: Shops, request: ShopRequest): Promise<Answer> {
     case 'POST packing':
       return foundOr404(await calls.takeOrderToPack(), 'No open order is free to pack');
     case 'GET all-orders': {
-      if (searchParams.has('page')) return [200, await calls.allOrdersOnPage?.(numberOf('page'))];
+      if (searchParams.has('page')) {
+        if (!calls.allOrdersOnPage) return [404, 'The usual way has no page numbers'];
+        return [200, await calls.allOrdersOnPage(numberOf('page'))];
+      }
       const before = searchParams.has('before') ? numberOf('before') : undefined;
       return [200, await calls.allOrders(before, numberOf('limit', 20))];
     }

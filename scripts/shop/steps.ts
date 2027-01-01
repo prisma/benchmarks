@@ -133,8 +133,8 @@ export interface Plan {
 export interface PlannedStep {
   readonly step: Step;
   readonly shopName: ShopName;
-  /** This step only prepares the next ones, and has no record. */
-  readonly onlyPrepares?: true;
+  /** This step has no record. If the benchmark itself fails in one that prepares only the next step, that one has no figures. */
+  readonly onlyPrepares?: 'the next step' | 'several steps';
   /** Why no run does this step. It has a record that says so. */
   readonly leftOut?: string;
   readonly requests: readonly RequestKind[];
@@ -161,7 +161,8 @@ export const slowStepsOf = (plan: Plan, client: Client): PlannedStep[] =>
       const planned = { ...one, requests: [request] };
       return [
         {
-          ...{ ...planned, step: 'warm-up', onlyPrepares: true, seconds: plan.caseWarmUpSeconds },
+          ...{ ...planned, step: 'warm-up', seconds: plan.caseWarmUpSeconds },
+          onlyPrepares: 'the next step',
           load: perSecond < 10 ? FEW_AT_ONCE : AS_MANY_AS_POSSIBLE,
         },
         {
@@ -212,7 +213,8 @@ export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
   // The warm-up with the whole traffic doesn't run the code of the other ways, nor that of the requests without a
   // share of it. Without a warm-up of their own, they would be slower in their first seconds than the others.
   const aloneWarmUp = {
-    ...{ step: 'warm-up' as const, onlyPrepares: true as const },
+    step: 'warm-up' as const,
+    onlyPrepares: 'the next step' as const,
     seconds: plan.aloneWarmUpSeconds,
   };
   return [
@@ -229,12 +231,18 @@ export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
     ...[100, 200, 400].map((perSecond) => ({ ...wholeTraffic, load: { perSecond } })),
     { ...wholeTraffic, load: { shareOfMaximum: HIGHEST_SHARE_OF_MAXIMUM } },
     // Only here does the server open the young shop, so that this adds nothing to the highest memory.
-    { ...warmUp, shopName: 'young', seconds: plan.youngWarmUpSeconds, onlyPrepares: true },
+    {
+      ...warmUp,
+      shopName: 'young',
+      seconds: plan.youngWarmUpSeconds,
+      onlyPrepares: 'several steps',
+    },
     // The code is warm by now, but the connections to the young shop haven't met these queries yet.
     ...alone
       .filter(({ needsWarmUp }) => needsWarmUp)
       .map(({ needsWarmUp: _, ...one }) => ({
         ...{ ...one, ...aloneWarmUp, shopName: 'young' as const, load: { perSecond: 100 } },
+        onlyPrepares: 'several steps' as const,
       })),
     // The steps of both shops are shuffled together: with little traffic, Node throws away optimised code after a
     // while, and if one shop always came last, that would look like an effect of its data.
@@ -362,6 +370,18 @@ interface MeasureStepsOptions extends MeasuringOptions {
   readonly withYoung: WithFreshDatabase;
 }
 
+/** From which the random traffic of a step follows. It doesn't have the way, so that all ways get the same requests. */
+export const seedOf = (
+  id: string,
+  { shopName, step, roundTripMs, requests, taskSize }: PlannedStep,
+  load: Load,
+): string =>
+  [
+    ...[id, shopName, step, JSON.stringify(load), roundTripMs],
+    ...requests.map(({ name }) => name),
+    ...(taskSize ? [taskSize.name] : []),
+  ].join();
+
 type TimedFigures = Figures & { readonly perSecond: number };
 
 /** What measures the steps of one server, in the copies of the shops that were opened with `open`. */
@@ -412,18 +432,7 @@ async function measuringOf(setting: MeasuringOptions) {
       if (isRunning(shop.pid)) course.push(read());
     }, COURSE_EVERY_MS);
     // Every client gets the same requests at the same moments.
-    const random = randomOf(
-      [
-        id,
-        planned.shopName,
-        step,
-        JSON.stringify(load),
-        roundTripMs,
-        ...requests.map(({ name }) => name),
-        // Not the way, so that both ways get the same requests.
-        ...(planned.taskSize ? [planned.taskSize.name] : []),
-      ].join(),
-    );
+    const random = randomOf(seedOf(id, planned, load));
     const traffic = trafficOf(requests, load, seconds, stock, random, planned.answers);
     const states = step.endsWith('maximum') ? watchPool(server) : undefined;
     const stopWatching = () => {
@@ -488,6 +497,7 @@ async function measuringOf(setting: MeasuringOptions) {
   const oldWorkIsDone = async () =>
     isRunning(shop.pid) && (await waitUntilIdle(Object.values(shops).map(({ server }) => server)));
   const measureAll = async (steps: readonly PlannedStep[]) => {
+    let failedPreparation: Missing | undefined;
     for (const planned of steps) {
       const load = loadOf(planned, maximum);
       const [whole, ...within] = describe(planned, load, client, plan, database.version);
@@ -500,10 +510,18 @@ async function measuringOf(setting: MeasuringOptions) {
       const isIdle = await oldWorkIsDone();
       if (planned.onlyPrepares) {
         // If the tool fails here, it fails in the next steps, too, and they say so.
-        if (isKnown(load) && isRunning(shop.pid))
-          await measure(planned, load).catch(ignoreToolFailed);
+        if (isKnown(load) && isRunning(shop.pid)) {
+          await measure(planned, load)
+            .catch(ignoreToolFailed)
+            .catch((error: unknown) => {
+              if (planned.onlyPrepares !== 'the next step') throw error;
+              failedPreparation = missingAfter(error);
+            });
+        }
         continue;
       }
+      const unprepared = failedPreparation;
+      failedPreparation = undefined;
       if (!isRunning(shop.pid)) {
         skip({
           reason: 'not measured',
@@ -516,6 +534,13 @@ async function measuringOf(setting: MeasuringOptions) {
           reason: 'not measured',
           details: foreignText('The server was still busy with the requests of an earlier step.'),
         });
+        continue;
+      }
+      if (unprepared) {
+        console.error(
+          `  The warm-up for ${whole.task.name}, ${planned.step}: ${plainTextOf(unprepared.details)}`,
+        );
+        skip(unprepared);
         continue;
       }
       if (!isKnown(load)) {

@@ -161,7 +161,10 @@ const clientWithWrongWays: Client = {
     checkout: { role: 'faster option', option: 'fewer calls', code: '' },
     'next order to pack': { role: 'faster option', option: 'one statement', code: '' },
   },
-  slowQueries: { slowWaysIn: 'scripts/shop/planted-ways-app.ts' },
+  slowQueries: {
+    slowWaysIn: 'scripts/shop/planted-ways-app.ts',
+    withoutCustomerIndex: { role: 'main', option: 'orders in a second statement', code: '' },
+  },
   command: [process.execPath, join(root, 'scripts/shop/planted-ways-app.ts')],
 };
 
@@ -215,6 +218,7 @@ test('wrong slow ways are refused, each in every size, and the main ways beside 
     'all orders, offset, wrong answers',
     'category, no limit, wrong answers',
     'customers with their latest orders, no limit, wrong answers',
+    'customers with their latest orders, orders in a second statement, wrong answers',
     'customers with their latest orders, queries in a loop, wrong answers',
   ]);
   const sizesOfLoop = problems.filter(
