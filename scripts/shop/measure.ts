@@ -4,7 +4,13 @@ import { output, root } from '../builds.ts';
 import { run as runProgram } from '../processes.ts';
 import { allowedCores, main, onCores, requireNode, requireOnlyRun, shuffled } from '../tools.ts';
 import { aboutRun } from './about.ts';
-import { answersOf, type Problem, problemsOf, requireNoneUnexpected } from './answers.ts';
+import {
+  answersOf,
+  inOtherWays,
+  type Problem,
+  problemsOf,
+  requireNoneUnexpected,
+} from './answers.ts';
 import {
   type Client,
   prepareClients,
@@ -145,11 +151,17 @@ await main(async () => {
     shop: ShopServer,
     counted: readonly Measurement[],
   ): Promise<Measurement[]> {
-    const problems: Record<'grown' | 'young', Problem[]> = { grown: [], young: [] };
-    // A server that has ended can't be asked, and its measurements say so.
+    const other = inOtherWays(shop);
+    const found = (['grown', 'young'] as const).flatMap((shopName) =>
+      (other ? [shop, other] : [shop]).map((asked) => ({
+        ...{ shopName, asked, inOtherWays: asked === other, problems: [] as Problem[] },
+      })),
+    );
     const ask = async (name: 'grown' | 'young') => {
-      if (isRunning(shop.pid)) {
-        problems[name].push(...problemsOf(expected[name], await answersIn[name](shop)));
+      for (const { asked, problems } of found.filter(({ shopName }) => shopName === name)) {
+        // A server that has ended can't be asked, and its measurements say so.
+        if (!isRunning(shop.pid)) return;
+        problems.push(...problemsOf(expected[name], await answersIn[name](asked)));
       }
     };
     await ask('grown');
@@ -164,10 +176,19 @@ await main(async () => {
     );
     await ask('grown');
     await ask('young');
-    for (const { details } of problems.grown) console.error(`  ${details}`);
-    for (const { details } of problems.young) console.error(`  In the young shop: ${details}`);
-    const withoutGrown = withoutWrongFigures([...counted, ...measured], 'grown', problems.grown);
-    return withoutWrongFigures(withoutGrown, 'young', problems.young);
+    return found.reduce(
+      (rest, { problems, ...how }) => {
+        const where = [
+          how.shopName === 'young' && 'In the young shop: ',
+          how.inOtherWays && 'In its other ways: ',
+        ];
+        for (const { details } of problems) {
+          console.error(`  ${where.filter(Boolean).join('')}${details}`);
+        }
+        return withoutWrongFigures(client, rest, how, problems);
+      },
+      [...counted, ...measured],
+    );
   }
 
   const minutesOf = (client: Client) =>

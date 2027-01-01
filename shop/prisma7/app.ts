@@ -2,7 +2,9 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { serve } from '../server.ts';
 import { callsOf } from './calls.ts';
 import { PrismaClient } from './client/client.ts';
+import { otherWaysOf } from './other-ways.ts';
 
-await serve((connectionString) =>
-  callsOf(new PrismaClient({ adapter: new PrismaPg({ connectionString, max: 10 }) })),
-);
+await serve((connectionString) => {
+  const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString, max: 10 }) });
+  return { ...callsOf(prisma), otherWays: otherWaysOf(prisma) };
+});

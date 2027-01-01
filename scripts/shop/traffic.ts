@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ordersIn, type Size } from './database.ts';
+import type { Way } from './results.ts';
 
 /** The rows that requests may use. */
 export interface Stock {
@@ -17,6 +18,10 @@ export interface PlannedRequest {
   /** The status of a right answer. */
   readonly status: number;
 }
+
+/** Where the same request is done in another way that the server has. */
+export const inWay = (path: string, { option }: Way) =>
+  option ? `${path}${path.includes('?') ? '&' : '?'}way=${option.replaceAll(' ', '-')}` : path;
 
 /** From 0 up to 1, as `Math.random`. */
 export type Random = () => number;

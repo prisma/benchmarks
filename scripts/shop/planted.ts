@@ -4,10 +4,18 @@
  * It is no *.test.ts, because it needs a container and installs Prisma 8.
  */
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { root } from '../builds.ts';
 import { requireNode, requireOnlyRun } from '../tools.ts';
-import { answersOf, CHECK_SIZE, problemsOf, requireNoneUnexpected } from './answers.ts';
-import { type Client, prepareClients, startShop } from './clients.ts';
+import {
+  answersOf,
+  CHECK_SIZE,
+  inOtherWays,
+  problemsOf,
+  requireNoneUnexpected,
+} from './answers.ts';
+import { type Client, prepareClients, type ShopServer, startShop } from './clients.ts';
 import { ordersIn, prepareDatabase } from './database.ts';
 import { productInOpenCart, tokenOf, trackingNumberOf } from './traffic.ts';
 
@@ -54,7 +62,6 @@ const PLANTED = [
       `POST /cart/${firstAdded} for customer ${CUSTOMER}`,
       `POST /cart/${secondAdded} for customer ${CUSTOMER}`,
       'POST /packing many times at once: the orders',
-      'POST /packing as measured alone, many times at once: the orders',
       "the stored orders with the status 'packing', and how many have each status",
       `POST /checkout/${CUSTOMER}`,
       'stored orders',
@@ -79,7 +86,7 @@ const PLANTED = [
         'planted_order',
         'before insert on "OrderItem"',
         'new."productId" = 35',
-        'new.quantity = new.quantity + 1',
+        'new."priceCents" = new."priceCents" + 1',
       )}`,
     expectedProblems: [
       'stored lines of carts to which products were added, and how many there are in all',
@@ -103,12 +110,13 @@ const withFreshDatabase = await prepareDatabase(CHECK_SIZE);
 // The connection to PostgreSQL would keep this process alive.
 after(() => setImmediate(() => process.exit()));
 
-const answersWith = (client: Client, sql: string) =>
+const inUsualWays = (shop: ShopServer): ShopServer | undefined => shop;
+const answersWith = (client: Client, sql: string, use = inUsualWays) =>
   withFreshDatabase(async (fresh) => {
     await fresh.database.query(sql);
     const shop = await startShop(client, fresh.url);
     try {
-      return await answersOf(shop, fresh);
+      return await answersOf(use(shop) ?? shop, fresh);
     } finally {
       shop.stop();
     }
@@ -121,11 +129,43 @@ const expected = requireNoneUnexpected(await answersWith(reference, ''));
 for (const client of clients) {
   for (const { what, sql, expectedProblems } of PLANTED) {
     test(`${what} of ${client.name} is refused`, async () => {
-      const problems = problemsOf(expected, await answersWith(client, sql));
-      assert.deepEqual(
-        problems.map(({ answerName }) => answerName).sort(),
-        expectedProblems.toSorted(),
-      );
+      const hasOtherWays = client.waysOfOneRequest ?? client.optionOnlyAlone;
+      for (const use of hasOtherWays ? [inUsualWays, inOtherWays] : [inUsualWays]) {
+        const answers = await answersWith(client, sql, use);
+        assert.deepEqual(
+          problemsOf(expected, answers)
+            .map(({ answerName }) => answerName)
+            .sort(),
+          expectedProblems.toSorted(),
+        );
+      }
     });
   }
 }
+
+/** Its usual ways are right, and each of its other ways has a mistake that the comments in `shop` warn of. */
+const withWrongWays: Client = {
+  ...reference,
+  name: 'pg with wrong other ways',
+  way: { role: 'main', code: '' },
+  waysOfOneRequest: {
+    category: { role: 'faster option', option: 'links counted', code: '' },
+    checkout: { role: 'faster option', option: 'fewer calls', code: '' },
+    'next order to pack': { role: 'faster option', option: 'one statement', code: '' },
+  },
+  command: [process.execPath, join(root, 'scripts/shop/planted-ways-app.ts')],
+};
+
+test('wrong other ways are refused, and only they', async () => {
+  assert.deepEqual(problemsOf(expected, await answersWith(withWrongWays, '')), []);
+  const inThem = await answersWith(withWrongWays, '', inOtherWays);
+  const names = problemsOf(expected, inThem).map(({ answerName }) => answerName);
+  assert(names.every((name) => /categories|checkout|cart|stored|packing/.test(name)));
+  for (const name of [
+    'GET /categories/1?page=1',
+    'two checkouts of one cart at once: their statuses',
+    'POST /packing many times at once: the orders',
+  ]) {
+    assert(names.includes(name), `${name} is not among ${names.join(', ')}`);
+  }
+});

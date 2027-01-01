@@ -1,4 +1,8 @@
 import { serve } from '../server.ts';
-import { openCalls } from './calls.ts';
+import { callsOf, openDatabase } from './calls.ts';
+import { otherWaysOf } from './other-ways.ts';
 
-await serve(openCalls);
+await serve((databaseUrl) => {
+  const db = openDatabase(databaseUrl);
+  return { ...callsOf(db), otherWays: otherWaysOf(db) };
+});

@@ -34,7 +34,10 @@ export function nightProblemsOf(run: Run): string[] {
     // Counting queries and timing requests can fail apart from each other.
     const isCounting = ({ step }: (typeof all)[number]) => step === 'counting queries';
     const timed = all.filter((each) => !isCounting(each));
-    const uncounted = all.find((each) => isCounting(each) && each.missing);
+    const uncounted = all
+      .filter(isCounting)
+      .map(({ missing, figures }) => missing ?? figures?.queries?.recordsMissing)
+      .find(Boolean);
     const reasons = new Set(
       timed.flatMap(({ missing }) =>
         missing?.reason === 'wrong answers' || missing?.reason === 'the test failed'
@@ -48,7 +51,7 @@ export function nightProblemsOf(run: Run): string[] {
       for (const reason of reasons) problems.push(`${client}: ${WHAT_HAPPENED[reason]}`);
       if (uncounted && reasons.size === 0) {
         problems.push(
-          `The queries of ${client} could not all be counted: ${quoted(uncounted.missing?.details)}`,
+          `The queries of ${client}, or the records that they returned, could not all be counted: ${quoted(uncounted.details)}`,
         );
       }
     }

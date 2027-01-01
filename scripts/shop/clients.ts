@@ -35,11 +35,10 @@ export interface Client {
   readonly way: Way;
   /** The requests that this way changes, if not all. The others are measured only within the whole traffic. */
   readonly requestsAlone?: readonly string[];
-  /**
-   * Requests that this way does as the main way does in the whole traffic, and with its option when they are
-   * measured alone: the path to which they are then sent.
-   */
-  readonly pathsAlone?: Readonly<Record<string, string>>;
+  /** Requests that are done with the option only when they are measured alone, and in the whole traffic as in the main way. */
+  readonly optionOnlyAlone?: readonly string[];
+  /** Another way to do a request, for some of them. This server has it beside its usual way, and it is measured alone. */
+  readonly waysOfOneRequest?: Readonly<Record<string, Way>>;
   /** Its name and version. */
   readonly runtime: string;
   readonly command: string[];
@@ -62,15 +61,21 @@ const RELATION_JOINS_REQUESTS = [
 
 /**
  * The tasks that are slower alone when Prisma 8's query is prepared. The whole traffic sends these unprepared,
- * because one of them could hide what all others gain, and its result names them. Alone, they go to this path,
- * where the query is prepared. Full measurements decide which tasks belong here, by the rule in
+ * because one of them could hide what all others gain, and its result names them. Alone, their query is
+ * prepared. Full measurements decide which tasks belong here, by the rule in
  * projects/benchmarks-page/architecture.md, "A prepared query that is slower", because short runs contradict
  * each other.
  */
-const SLOWER_WHEN_PREPARED = {
+const SLOWER_WHEN_PREPARED = [
   // PostgreSQL then can't use the index of only the open orders (see shop/prisma8/prepared-queries.ts).
-  'next order to pack': '/packing/prepared',
-};
+  'next order to pack',
+];
+
+const fasterWaysIn = (code: string): Record<string, Way> => ({
+  category: { role: 'faster option', option: 'links counted', code },
+  checkout: { role: 'faster option', option: 'fewer calls', code },
+  'next order to pack': { role: 'faster option', option: 'one statement', code },
+});
 
 /** Generates both clients of Prisma 7. They differ only in the preview feature. */
 async function generatePrisma7(): Promise<void> {
@@ -112,6 +117,12 @@ export async function prepareClients(
     {
       tool: pg,
       way: { role: 'main', code: 'shop/pg/calls.ts' },
+      waysOfOneRequest: {
+        checkout: {
+          ...{ role: 'slow way', option: 'same steps as Prisma' },
+          code: 'shop/pg/other-ways.ts',
+        },
+      },
       app: join(root, 'shop/pg/app.ts'),
     },
     {
@@ -125,6 +136,7 @@ export async function prepareClients(
     {
       tool: prisma7,
       way: { role: 'main', code: 'shop/prisma7/calls.ts' },
+      waysOfOneRequest: fasterWaysIn('shop/prisma7/other-ways.ts'),
       app: join(root, 'shop/prisma7/app.ts'),
     },
     {
@@ -167,6 +179,7 @@ export async function prepareClients(
     ways.push({
       ...about,
       way: { role: 'main', code: 'shop/prisma8/calls.ts' },
+      waysOfOneRequest: fasterWaysIn('shop/prisma8/other-ways.ts'),
       app: join(folder, 'app.ts'),
     });
     // Not the first that could be installed, or another build would have the option in such a night.
@@ -178,7 +191,7 @@ export async function prepareClients(
         code: 'shop/prisma8/prepared-queries.ts',
       },
       app: join(folder, 'prepared-queries-app.ts'),
-      pathsAlone: SLOWER_WHEN_PREPARED,
+      optionOnlyAlone: SLOWER_WHEN_PREPARED,
     });
   }
   const runtimes = [
@@ -218,7 +231,8 @@ export interface Reply {
   readonly body: unknown;
 }
 
-export interface ShopServer extends Pick<Client, 'pathsAlone'> {
+export interface ShopServer {
+  readonly client: Client;
   readonly url: string;
   readonly pid: number;
   ask(method: 'GET' | 'POST', path: string, token?: string): Promise<Reply>;
@@ -252,10 +266,11 @@ export const REQUEST_TIMEOUT_SECONDS = 10;
 
 /** Starts the server of a client for the shop at `databaseUrl`. With `youngDatabaseUrl`, it also has a young shop. */
 export async function startShop(
-  { name, command, pathsAlone }: Client,
+  client: Client,
   databaseUrl: string,
   { limits, youngDatabaseUrl }: { limits?: Limits; youngDatabaseUrl?: string } = {},
 ): Promise<ShopServer> {
+  const { name, command } = client;
   process.env['SHOP_DATABASE_URL'] = databaseUrl;
   if (youngDatabaseUrl !== undefined) process.env['SHOP_YOUNG_DATABASE_URL'] = youngDatabaseUrl;
   const limited = limits ? [...withMemoryLimit(limits.memoryGb), ...command] : command;
@@ -268,10 +283,7 @@ export async function startShop(
   });
   if (pid === undefined) throw failure('has no process');
   return {
-    url,
-    pid,
-    stop,
-    ...(pathsAlone && { pathsAlone }),
+    ...{ client, url, pid, stop },
     async howItEnded() {
       const how = `The server ${(await ended) ?? 'ended by itself'}`;
       const { message } = failure('');

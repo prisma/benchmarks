@@ -14,8 +14,17 @@ import type { FreshDatabase, MeasuredDatabase, Size, WithFreshDatabase } from '.
 import { type LoadResult, send } from './load.ts';
 import { measureRoundTrip } from './network.ts';
 import { DELAY_THRESHOLD_MS, pausesOf } from './pauses.ts';
-import type { FailedRequests, Figures, Measurement, Missing, Step } from './results.ts';
 import {
+  type FailedRequests,
+  type Figures,
+  isOfOneRequest,
+  type Measurement,
+  type Missing,
+  type Step,
+  type Way,
+} from './results.ts';
+import {
+  inWay,
   type Load,
   REQUESTS,
   type RequestKind,
@@ -120,6 +129,8 @@ export interface PlannedStep {
   /** Why no run does this step. It has a record that says so. */
   readonly leftOut?: string;
   readonly requests: readonly RequestKind[];
+  /** If not that of the server. */
+  readonly way?: Way;
   /** A fixed load, or a share of the maximum that this server reached earlier with the whole traffic. */
   readonly load: Load | { readonly shareOfMaximum: number };
   readonly seconds: number;
@@ -127,23 +138,29 @@ export interface PlannedStep {
 }
 
 export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
-  const { way, requestsAlone, pathsAlone } = client;
+  const { way, requestsAlone, optionOnlyAlone = [], waysOfOneRequest = {} } = client;
   const whole = {
     requests: REQUESTS.filter(({ share }) => share > 0),
     ...{ shopName: 'grown' as const, roundTripMs: 1 },
   };
-  const alone = REQUESTS.map((request) => {
-    const path = pathsAlone?.[request.name];
-    const next: RequestKind['next'] = (...given) => ({
-      ...request.next(...given),
-      ...(path !== undefined && { path }),
-    });
-    return {
-      ...{ requests: [{ ...request, next }], roundTripMs: 1 },
-      ...(requestsAlone?.includes(request.name) === false && {
-        leftOut: `With ${way.option}, this request is done as without it.`,
-      }),
-    };
+  const withOption = (request: RequestKind, other: Way): RequestKind => ({
+    ...request,
+    next(...given) {
+      const planned = request.next(...given);
+      return { ...planned, path: inWay(planned.path, other) };
+    },
+  });
+  const alone = REQUESTS.flatMap((request) => {
+    const other = waysOfOneRequest[request.name];
+    return [
+      {
+        requests: [optionOnlyAlone.includes(request.name) ? withOption(request, way) : request],
+        ...(requestsAlone?.includes(request.name) === false && {
+          leftOut: `With ${way.option}, this request is done as without it.`,
+        }),
+      },
+      ...(other ? [{ requests: [withOption(request, other)], way: other }] : []),
+    ].map((each) => ({ ...each, roundTripMs: 1 }));
   });
   const maximum = { load: AS_MANY_AS_POSSIBLE, seconds: plan.maximumSeconds };
   const wholeMaximum = { ...whole, ...maximum, step: 'whole traffic, maximum' as const };
@@ -181,21 +198,27 @@ export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
 
 const leftOutBecause = (details: string): Missing => ({ reason: 'left out on purpose', details });
 
+const isOneRequest = (step: Step) => step.startsWith('alone') || step === 'counting queries';
+
 type Description = Omit<Measurement, 'start' | 'figures' | 'missing'>;
 
 /** What each measurement of a step is about: a request alone, or the whole traffic and each request within it. */
 export function describe(
-  { step, shopName, requests, seconds, roundTripMs }: PlannedStep,
+  { step, shopName, requests, seconds, roundTripMs, way }: PlannedStep,
   load: Measurement['load'],
-  { tool, way, runtime, pathsAlone }: Client,
+  client: Client,
   { sizes }: Plan,
   database: string,
 ): [Description, ...Description[]] {
-  const { name, version, build, commit } = tool;
+  const { runtime, optionOnlyAlone } = client;
+  const { name, version, build, commit } = client.tool;
   const { customers, ordersPerCustomer, products, reviewsPerProduct } = sizes[shopName];
-  const isAlone = step.startsWith('alone') || step === 'counting queries';
+  const isAlone = isOneRequest(step);
   const rest = {
-    way: { ...way, ...(pathsAlone && !isAlone && { mainWayFor: Object.keys(pathsAlone) }) },
+    way: way ?? {
+      ...client.way,
+      ...(optionOnlyAlone && !isAlone && { mainWayFor: optionOnlyAlone }),
+    },
     tool: { name, version, ...(build && { build }), ...(commit && { commit }) },
     conditions: {
       ...{ runtime, database, roundTripMs, indexes: 'those of the shop' as const },
@@ -622,12 +645,22 @@ export const measurementsWithoutFigures = (
       })),
     );
 
-/** Removes the figures of every request that a shop didn't answer rightly, and those of its whole traffic. */
+/**
+ * Removes the figures of every request that a shop didn't answer rightly, and those of its whole traffic.
+ * `inOtherWays` says how the shop was asked. What it does in another way is checked apart, so a mistake there says
+ * nothing about the usual way.
+ */
 export function withoutWrongFigures(
+  client: Client,
   measurements: readonly Measurement[],
-  shopName: ShopName,
+  { shopName, inOtherWays }: { readonly shopName: ShopName; readonly inOtherWays: boolean },
   problems: readonly Problem[],
 ): Measurement[] {
+  const isInOtherWay = ({ way, step, task }: Measurement) =>
+    isOfOneRequest(way) ||
+    (isOneRequest(step) && client.optionOnlyAlone?.includes(task.name) === true);
+  const isConcerned = (each: Measurement) =>
+    each.conditions.shop.name === shopName && isInOtherWay(each) === inOtherWays;
   const missing = new Map<string, Missing>();
   // An answer that didn't come also leaves wrong rows behind, so what failed says more than what is wrong.
   const failed = problems.filter(({ reason }) => reason === 'the tool failed');
@@ -642,7 +675,7 @@ export function withoutWrongFigures(
     }
   }
   return measurements.map((each) => {
-    const problem = each.conditions.shop.name === shopName && missing.get(each.task.name);
+    const problem = isConcerned(each) && missing.get(each.task.name);
     if (!problem || each.missing?.reason === 'left out on purpose') return each;
     const { figures: _figures, missing: _missing, ...about } = each;
     return { ...about, missing: problem };

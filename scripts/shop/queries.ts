@@ -9,9 +9,11 @@ import {
   type SentStatement,
   startQueryLog,
 } from './query-log.ts';
-import type { Measurement, Missing, Queries } from './results.ts';
+import { type Records, recordsInAnswer, recordsInRows } from './records.ts';
+import type { Figures, Measurement, Missing, Way } from './results.ts';
 import { describe, missingAfter, type Plan, trackStatements, waitUntilIdle } from './steps.ts';
 import {
+  inWay,
   type PlannedRequest,
   productInOpenCart,
   REQUESTS,
@@ -32,18 +34,24 @@ const HOLD_MS = 10;
  * requests on each connection, and a request may use two in turn.
  */
 const TIMES_BEFORE = 12;
+const TURNS = TIMES_BEFORE + 2;
 
 type TaskSize = NonNullable<Measurement['conditions']['taskSize']>;
 
 interface Case {
   readonly request: RequestKind;
   readonly taskSize?: TaskSize;
+  /** If not that of the server. */
+  readonly way?: Way;
   /** Each turn has a cart of its own, because a checkout empties it. */
   next(turn: number): PlannedRequest;
 }
 
-/** One case for each request, or one for each kind of cart if the number of queries depends on that. */
-function casesOf(size: Size, pathsAlone: ShopServer['pathsAlone']): Case[] {
+/**
+ * For each way of a request one case, or one for each kind of cart if the number of queries depends on that. As when
+ * it is measured alone.
+ */
+function casesOf(size: Size, { way, optionOnlyAlone = [], waysOfOneRequest = {} }: Client): Case[] {
   const post = (path: string, customer: number, status: number): PlannedRequest => {
     return { method: 'POST', path, token: tokenOf(customer), status };
   };
@@ -77,14 +85,24 @@ function casesOf(size: Size, pathsAlone: ShopServer['pathsAlone']): Case[] {
   const stock = { size, nextCart: () => 1, useOpenOrder() {} };
   return REQUESTS.flatMap((request) => {
     const planned = request.next(stock, randomOf(request.name));
-    const path = pathsAlone?.[request.name] ?? planned.path;
-    if (several[request.name] && pathsAlone?.[request.name]) {
-      throw new Error(
-        `This tool has a path of its own for "${request.name}", ${path}, and the counting of queries doesn't know which requests to send there. Add them to casesOf in scripts/shop/queries.ts.`,
-      );
-    }
-    const cases = several[request.name] ?? [{ next: () => ({ ...planned, path }) }];
-    return cases.map((each) => ({ request, ...each }));
+    const cases = (several[request.name] ?? [{ next: () => planned }]).map((each) => ({
+      ...{ request, ...each },
+    }));
+    const withOption = (each: Case, other: Way, firstTurn: number): Case => ({
+      ...each,
+      next(turn) {
+        const usual = each.next(firstTurn + turn);
+        return { ...usual, path: inWay(usual.path, other) };
+      },
+    });
+    const other = waysOfOneRequest[request.name];
+    return [
+      ...cases.map((each) =>
+        optionOnlyAlone.includes(request.name) ? withOption(each, way, 0) : each,
+      ),
+      // With carts that the usual way has not emptied.
+      ...(other ? cases.map((each) => ({ ...withOption(each, other, TURNS), way: other })) : []),
+    ];
   });
 }
 
@@ -93,16 +111,24 @@ interface Counted {
   readonly request: string;
   readonly statements: readonly SentStatement[];
   readonly longestChain: number;
+  /** Or why they could not be counted. */
+  readonly records: CountedRecords | { readonly details: string };
+}
+
+interface CountedRecords {
+  /** Of each statement. */
+  readonly loaded: readonly Records[];
+  readonly inAnswer: Records;
 }
 
 /** Either what was counted, or why it couldn't be. */
-export interface CountedCase extends Pick<Case, 'request' | 'taskSize'> {
+export interface CountedCase extends Omit<Case, 'next'> {
   readonly counted?: Counted;
   readonly missing?: Missing;
 }
 
-export const caseNameOf = ({ request, taskSize }: Pick<Case, 'request' | 'taskSize'>) =>
-  [request.name, taskSize?.name].filter(Boolean).join(', ');
+export const caseNameOf = ({ request, way, taskSize }: Omit<Case, 'next'>) =>
+  [request.name, way?.option, taskSize?.name].filter(Boolean).join(', ');
 
 /** Lets PostgreSQL report what `countQueries` needs, to all servers that connect to this database later. */
 export async function prepareToCount({ url, database }: FreshDatabase): Promise<void> {
@@ -133,6 +159,14 @@ async function countedByPostgres(database: pg.Client): Promise<number> {
   return rows[0].calls;
 }
 
+/** The name of each table, by the id with which PostgreSQL says where a column comes from. */
+async function tablesIn(database: pg.Client): Promise<Map<number, string>> {
+  const { rows } = await database.query(
+    `select oid::int id, relname name from pg_class where relkind = 'r'`,
+  );
+  return new Map(rows.map(({ id, name }) => [id, name]));
+}
+
 const textsOf = (statements: readonly SentStatement[]) =>
   JSON.stringify(statements.map(({ sql }) => sql).sort());
 
@@ -142,6 +176,7 @@ async function countCase(
   shop: ShopServer,
   log: QueryLog,
   database: pg.Client,
+  tables: ReadonlyMap<number, string>,
 ): Promise<Counted> {
   const name = caseNameOf(one);
   const ask = async (turn: number) => {
@@ -152,10 +187,26 @@ async function countCase(
         `${method} ${path} answered with ${reply.status} instead of ${status} while its queries were counted: ${JSON.stringify(reply.body)}`,
       );
     }
+    return reply.body;
+  };
+  const countRecords = (statements: readonly SentStatement[], answer: unknown) => {
+    try {
+      return {
+        loaded: statements.map((each) => recordsInRows(each, tables)),
+        inAnswer: recordsInAnswer(one.request.name, answer),
+      };
+    } catch (error) {
+      const details = error instanceof Error ? error.message : String(error);
+      console.error(`  The records of ${name}: ${details}`);
+      return { details };
+    }
   };
   const record = async (turn: number): Promise<Counted> => {
     await database.query('select pg_stat_statements_reset()');
-    const statements = await log.record(HOLD_MS, () => ask(turn));
+    let answer: unknown;
+    const statements = await log.record(HOLD_MS, async () => {
+      answer = await ask(turn);
+    });
     const expected = await countedByPostgres(database);
     if (statements.length !== expected) {
       throw new Error(
@@ -170,7 +221,10 @@ async function countCase(
         `Nobody knows how many rows this statement looked at, because auto_explain of PostgreSQL gave no plan for it: ${unexplained.sql}`,
       );
     const { method, path } = one.next(turn);
-    return { request: `${method} ${path}`, statements, longestChain: longestChainOf(statements) };
+    return {
+      ...{ request: `${method} ${path}`, statements, longestChain: longestChainOf(statements) },
+      records: countRecords(statements, answer),
+    };
   };
   for (let turn = 0; turn < TIMES_BEFORE; turn++) await ask(turn);
   const first = await record(TIMES_BEFORE);
@@ -192,17 +246,17 @@ export async function countQueries(
   { database, size }: FreshDatabase,
 ): Promise<CountedCase[]> {
   const results: CountedCase[] = [];
+  const tables = await tablesIn(database);
   /** Set once the server doesn't come to rest any more. Its late statements would be counted for the next request. */
   let stuck: Missing | undefined;
-  for (const one of casesOf(size, shop.pathsAlone)) {
-    const { request, taskSize } = one;
-    const about = { request, ...(taskSize && { taskSize }) };
+  for (const one of casesOf(size, shop.client)) {
+    const { next: _, ...about } = one;
     if (stuck) {
       results.push({ ...about, missing: stuck });
       continue;
     }
     try {
-      results.push({ ...about, counted: await countCase(one, shop, log, database) });
+      results.push({ ...about, counted: await countCase(one, shop, log, database, tables) });
     } catch (error) {
       const missing = missingAfter(error);
       console.error(`  ${caseNameOf(one)}: ${missing.details}`);
@@ -221,14 +275,22 @@ export async function countQueries(
 
 const idOf = (sql: string) => createHash('sha256').update(sql).digest('hex').slice(0, 12);
 
-const figuresOf = ({ request, statements, longestChain }: Counted): { queries: Queries } => ({
+const figuresOf = ({
+  request,
+  statements,
+  longestChain,
+  records,
+}: Counted): Pick<Figures, 'queries'> => ({
   queries: {
     request,
-    statements: statements.map(({ sql, rowsReturned, bytesReturned, plan }) => ({
-      ...{ id: idOf(sql), rowsReturned, bytesReturned },
+    statements: statements.map(({ sql, rows, plan }, i) => ({
+      ...{ id: idOf(sql), rowsReturned: rows.length },
+      bytesReturned: rows.reduce((sum, { length }) => sum + length, 0),
+      ...('loaded' in records && { records: records.loaded[i] ?? {} }),
       ...(plan && { rowsLookedAt: rowsLookedAtIn(plan) }),
     })),
     longestChain,
+    ...('loaded' in records ? { recordsInAnswer: records.inAnswer } : { recordsMissing: records }),
   },
 });
 
@@ -243,11 +305,11 @@ export async function measureQueries(
   plan: Plan,
   { shops, version }: FilledShops,
 ): Promise<CountedQueries> {
-  const recordOf = (shopName: Size['name'], { request, taskSize }: Omit<Case, 'next'>) => {
+  const recordOf = (shopName: Size['name'], { request, taskSize, way }: Omit<Case, 'next'>) => {
     const load = { atOnce: 1 };
     const step = { step: 'counting queries' as const, shopName, requests: [request], load };
     const [record] = describe(
-      { ...step, seconds: 0, roundTripMs: HOLD_MS },
+      { ...step, ...(way && { way }), seconds: 0, roundTripMs: HOLD_MS },
       ...[load, client, plan, version],
     );
     const { serverCores: _cores, serverMemoryGb: _memory, ...conditions } = record.conditions;
@@ -255,7 +317,7 @@ export async function measureQueries(
   };
   const without = (missing: Missing): CountedQueries => ({
     measurements: (['grown', 'young'] as const).flatMap((name) =>
-      casesOf(plan.sizes[name], client.pathsAlone).map((each) => ({
+      casesOf(plan.sizes[name], client).map((each) => ({
         ...{ ...recordOf(name, each), missing },
       })),
     ),

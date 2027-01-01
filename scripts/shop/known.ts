@@ -193,6 +193,24 @@ test('planted queries, in a chain and side by side', async () => {
     ),
     [['all orders', 'the tool failed']],
   );
+  const recordsOf = (name: string) =>
+    plantedCases.find(({ request }) => request.name === name)?.counted?.records;
+  const loadedFor = (name: string) => {
+    const records = recordsOf(name);
+    assert(records && 'loaded' in records);
+    const loaded = Map.groupBy(
+      records.loaded.flatMap((each) => Object.entries(each)),
+      ([model]) => model,
+    );
+    const sums = [...loaded].map(([model, all]) => [model, all.reduce((a, [, n]) => a + n, 0)]);
+    return [Object.fromEntries(sums), records.inAnswer];
+  };
+  const [page, pageAnswer] = loadedFor('product page');
+  assert.deepEqual(page, { ...pageAnswer, Customer: 3 });
+  const [category, categoryAnswer] = loadedFor('category');
+  assert.deepEqual(category, { ...categoryAnswer, Customer: 1, Order: 2 });
+  assert.match(JSON.stringify(recordsOf('my orders')), /name.* comes from no table/);
+
   for (const { name, path, without, withPlanted } of [
     { name: 'product page', path: '/products/1', without: [1, 1], withPlanted: [2, 2] },
     { name: 'category', path: '/categories/1?page=1', without: [1, 1], withPlanted: [2, 1] },

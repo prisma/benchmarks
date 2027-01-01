@@ -44,8 +44,7 @@ test('a problem names the question, and shows both answers', () => {
 });
 
 test('a wrong status and a missing answer are problems of their question, and an error of ours is not', async () => {
-  const askWith = (ask: ShopServer['ask']) =>
-    askerOf({ url: '', pid: 0, stop() {}, howItEnded: async () => '', ask });
+  const askWith = (ask: ShopServer['ask']) => askerOf({ ask });
   const answerOf = async (ask: ShopServer['ask']) =>
     (await askWith(ask)([200], 'GET', '/products/1')).body;
 
