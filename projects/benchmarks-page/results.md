@@ -117,7 +117,7 @@ These are the thirteen slow patterns, and how each is stored:
 
 ## When a tool counts as faster or slower
 
-**A page calls a tool faster or slower only if the difference is larger than the limit for this kind of figure.** Otherwise it shows the figures and makes no claim. If it says "about the same", that means: no difference that we can rely on. A smaller one can still exist.
+**A page calls a tool faster or slower only if the difference is larger than the limit for this kind of figure.** Otherwise it shows the figures and makes no claim. If it says "about the same", that means: no difference that we can rely on yet. One can still exist.
 
 | Figure | Limit | And at least |
 | --- | --- | --- |
@@ -132,11 +132,11 @@ A verdict is reached in this way:
 1. Take the last seven nights in which both have a valid figure, with the same version throughout, and the median of each. They may reach back at most 14 nights. The limits are worked out for seven nights, so with fewer there is no verdict. The page shows these two medians beside its verdict.
 2. Divide the larger by the smaller. With a limit of 15%, the result has to be over 1.15.
 3. For a time, the difference must also be over 0.3 ms. For a task of 2 ms or more, the 15% say that already. For a shorter one, chance alone can move the difference by nearly as much.
-4. Once a page has a verdict on two versions, it keeps the words until the figures have been on the other side of the limit for several nights in a row. Otherwise, a pair near the limit would change its words from week to week. How many nights that takes is settled from the first seven real nights. It can be worked out for past nights, too, because all of them are stored.
+4. "Faster" or "slower" appears only once the figures have been beyond the limit, in the same direction, for several nights in a row, each night with its own last seven. It goes on the first night on which they aren't. So no page calls a difference below the limit one, and a pair near the limit mostly stays "about the same", instead of changing its words every few days. How many nights it takes is one setting beside the limits. It is settled from the first weeks of real nights, and until then it is one night, so the words follow the limit at once.
 
-**After a release, the last verdict stands until the new version has its seven nights.** It is shown with the versions that it is about and its date, beside the first figures of the new version, which have no verdict yet. If a version is replaced before it has seven nights, it never gets one, and the verdict before it stands on. This holds for a new release of each of the two tools.
+**After a release, the last verdict stands until the new version has one of its own.** It is shown with the versions that it is about and its date, beside the first figures of the new version. With seven nights, the new version is "about the same" if its difference is below the limit. If it is beyond, the old verdict stands for the further nights that step 4 asks for. If there is no verdict from before, the page shows only the figures. If a version is replaced before it has a verdict, it never gets one. This holds for a new release of each of the two tools.
 
-**The same limits hold for a change over time or between two releases.** There, the two medians come from different nights, each from seven of its own, and a busier week of the machine looks like a slower tool. So the ratio to `pg` in the same nights must have changed by more than the limit in percent, too. `pg` itself gets no such verdict, because there is nothing to hold it against. A new release is compared with the last one before it that had seven nights.
+**The same limits hold for a change over time or between two releases.** There, the two medians come from different nights, each from seven of its own, and a busier week of the machine looks like a slower tool. So the ratio to `pg` in the same nights must have changed by more than the limit in percent, too. That needs the same version of `pg` on both sides. Without it, there is no verdict on the change. `pg` itself gets no such verdict, because there is nothing to hold it against. A new release is compared with the last one before it that had seven nights.
 
 **The newest unreleased build gets no verdict,** because it can be another one every night. The median of its last seven nights can mix seven builds, so it is true of none of them. A page shows its figures and its line in the chart, and says that they are from several builds. Its changes get a verdict once they are released.
 
