@@ -210,16 +210,13 @@ test('wrong slow ways are refused, each in every size, and the main ways beside 
   const found = new Set(
     problems.map(({ question: { task, way }, reason }) => `${task}, ${way.option}, ${reason}`),
   );
-  assert.deepEqual(
-    [...found].sort(),
-    [
-      // It doesn't have these two.
-      ...['all orders, concurrent lookups, the tool failed'],
-      ...['all orders, offset, wrong answers', 'category, no limit, wrong answers'],
-      'customers with their latest orders, no limit, wrong answers',
-      'customers with their latest orders, queries in a loop, wrong answers',
-    ].sort(),
-  );
+  assert.deepEqual([...found].sort(), [
+    'all orders, concurrent lookups, wrong answers',
+    'all orders, offset, wrong answers',
+    'category, no limit, wrong answers',
+    'customers with their latest orders, no limit, wrong answers',
+    'customers with their latest orders, queries in a loop, wrong answers',
+  ]);
   const sizesOfLoop = problems.filter(
     ({ question }) => question.way.option === 'queries in a loop',
   );

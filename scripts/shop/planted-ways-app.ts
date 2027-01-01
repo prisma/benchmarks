@@ -48,7 +48,17 @@ await serve((databaseUrl) => {
         customerList: async (after, limit) => calls.customerList(after, limit - 1),
       },
       /** Has a limit, and another one than asked for. */
-      'no-limit': { customerList: async (after) => calls.customerList(after, 7) },
+      'no-limit': {
+        customerList: async (after) => calls.customerList(after, 7),
+        productsInCategory: async (id) => calls.productsInCategory(id, 1),
+      },
+      /** Gives every order the customer of the first one. */
+      'concurrent-lookups': {
+        async allOrders(before, limit) {
+          const orders = (await calls.allOrders(before, limit)) as { customer: object }[];
+          return orders.map((order) => ({ ...order, customer: orders[0]?.customer }));
+        },
+      },
       /** Begins one page too late. */
       offset: {
         async allOrdersOnPage(page) {
