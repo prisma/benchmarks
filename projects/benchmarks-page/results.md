@@ -11,7 +11,7 @@ For example, these records belong to the customer list in Prisma 8.1.0 on Node 2
 | The customer list alone, at 10 requests per second | response times (their median is 6.1 ms), CPU time, time in the database |
 | The customer list alone, as many requests as possible | 310 requests per second, response times, CPU time, how busy the server and the database were |
 | The whole traffic of the shop, at 100 requests per second | the response times of the customer lists among it, pauses |
-| Counting queries, without timing | 1 query, 50 rows sent, the SQL |
+| Counting queries, without timing | 2 queries, one of them the login check, 51 rows sent, the SQL |
 
 There is no record for the memory of the customer list, because a server's memory is measured with the whole traffic.
 
