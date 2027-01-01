@@ -477,24 +477,25 @@ A separate pass without timing records what PostgreSQL received for each task, e
 
 **What is counted:** every task. If the number of statements depends on the size of the task, which is what its definition leaves open, each size is counted by itself. For the checkout, that is a cart with 1, 2, 3, 4 and 5 items. For "add to cart", it is a product that is not yet in the cart and one that is, because Prisma 8 then sends one statement more. "My orders" is counted only for a customer with about the average number of orders. For a customer without any, Prisma 7 sends fewer statements. In the young shop, that is one customer in ten, so there the distance of Prisma 7 comes out a little too long, by about 0.2 ms of 8 (calculated). In the grown shop, hardly any customer is without orders by then, because the checkouts of the steps before have given them some. Each record names the request that was counted, because another one can give other rows: the category is counted at page 3, for example, and [the figures of the category page](#the-total-of-the-category-page) in the spec are for page 1.
 
-**Rows returned can't be compared between tools, and bytes can.** `pg`, Prisma 8 and Prisma 7 with `relationJoins` can get related records as JSON within the row of their parent, and plain Prisma 7 gets each as a row of its own:
+**To compare what tools load, take the bytes returned, and not the rows.** `pg`, Prisma 8 and Prisma 7 with `relationJoins` can get related records as JSON within the row of their parent, and plain Prisma 7 gets each as a row of its own. With the data of a full run, in the grown shop:
 
-| Rows returned, grown shop | Plain Prisma 7 | `pg` and Prisma 8 | Does Prisma 7 load more than it needs? |
-|---|---:|---:|---|
-| Product page | 8 | 1 | no, the records are the same |
-| My orders | 74 | 11 and 12 | no |
-| Customers with their latest orders | 2,551 | 51 | yes, all 2,500 orders of the 50 customers, to show 150 |
+| Returned: rows, bytes | `pg` | Plain Prisma 7 | Prisma 7 with `relationJoins` | Prisma 8 |
+|---|---:|---:|---:|---:|
+| Product page | 1, 2,778 | 8, 2,425 | 1, 2,861 | 1, 2,896 |
+| My orders | 11, 3,976 | 74, 3,331 | 12, 3,774 | 12, 3,991 |
+| Customers with their latest orders | 51, 25,098 | 2,551, 234,886 | 51, 26,403 | 51, 26,808 |
 
-In the last two, one row is the login check.
+In the last two tasks, one row is the login check. For the product page and my orders, each tool gets the same records. For the customers, Prisma 7 gets all 2,500 orders of the 50 customers, to show 150.
 
-So we also store the bytes of the rows returned. They show a large difference, as in the last row. A small one proves nothing, because JSON repeats the name of each field for each record.
+- **Only a large difference in bytes means that a tool loads too much.** For the same records, the bytes of plain Prisma 7 were up to 20% below those of the others. One reason is that JSON repeats the name of each field for each record. So fewer bytes don't show that a tool loads less, either. For the customers, Prisma 7 got 9 times as many bytes as `pg` in the grown shop, and 2.2 times as many in the young one.
+- **Which bytes:** those of each row as PostgreSQL sends it. These are its values, and a few bytes for the row (7) and for each value (4). The description of the columns doesn't count.
 
 **Planned:** counting the records returned, those within JSON included, beside the number that the task needs. How they can be counted reliably hasn't been tried.
 
 **What a reader may rely on:**
 
-- **The SQL, the number of statements, the longest chain, and the rows and bytes returned** follow from the code, the data and the versions, and not from how fast a machine is. They were the same each time that we counted, on one machine, except for the bytes, which we have yet to compare. Only the chain can come out too long, if the app stands still at the wrong moment in both counts.
-- **The rows looked at** hold only for these data and for the plan that PostgreSQL chose. It chooses by statistics from a random sample, so it can take another plan in another run. They also depend on how many open orders the shop was filled with, which differs between a full and a short run: the next order to pack, prepared, looked at 400,015 rows with the data of a full run, and at 525,015 with those of a short one. Rows that a filter removes count, too, and what a foreign key checks inside PostgreSQL doesn't. Each request is sent 12 times before it is counted, because PostgreSQL may change the plan of a prepared statement from the sixth time on.
+- **The SQL, the number of statements, the longest chain, and the rows and bytes returned** follow from the code, the data and the versions, and not from how fast a machine is. They were the same each time that we counted, on one machine, with two exceptions: statements that are sent at the same moment can swap places, and the bytes of a checkout differ by one or two, because the time of the new order isn't always equally long. A short run has other data, so its bytes differ by up to about 5%. Only the chain can come out too long, if the app stands still at the wrong moment in both counts.
+- **The rows looked at** hold only for these data and for the plan that PostgreSQL chose. It chooses by statistics from a random sample, so it can take another plan in another run. They also depend on how many open orders the shop was filled with, which differs between a full and a short run: the next order to pack, prepared, looked at 400,015 rows with the data of a full run, and at 525,015 with those of a short one. So each record has that number. Rows that a filter removes count, too, and what a foreign key checks inside PostgreSQL doesn't. Each request is sent 12 times before it is counted, because PostgreSQL may change the plan of a prepared statement from the sixth time on.
 - **The division of the time,** described next, is rough if it comes from a short run with about 15 answers for each request.
 
 **At 10 requests per second, we divide the response time of each request** into three parts and a rest. This comes from the step in which each request runs alone:
