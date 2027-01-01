@@ -1,4 +1,8 @@
+import { PrismaPg } from '@prisma/adapter-pg';
 import { serve } from '../server.ts';
-import { calls } from './calls.ts';
+import { callsOf } from './calls.ts';
+import { PrismaClient } from './client/client.ts';
 
-serve(calls);
+await serve((connectionString) =>
+  callsOf(new PrismaClient({ adapter: new PrismaPg({ connectionString, max: 10 }) })),
+);

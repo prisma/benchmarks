@@ -2,14 +2,27 @@ import { setTimeout } from 'node:timers/promises';
 import type pg from 'pg';
 import { shuffled } from '../tools.ts';
 import type { Problem } from './answers.ts';
-import { type Client, REQUEST_TIMEOUT_SECONDS, type ShopServer, ToolFailed } from './clients.ts';
+import {
+  type Client,
+  REQUEST_TIMEOUT_SECONDS,
+  type ShopServer,
+  ToolFailed,
+  youngShopOf,
+} from './clients.ts';
 import { countsOf } from './counts.ts';
-import type { FreshDatabase, MeasuredDatabase, Size } from './database.ts';
+import type { FreshDatabase, MeasuredDatabase, Size, WithFreshDatabase } from './database.ts';
 import { type LoadResult, send } from './load.ts';
 import { measureRoundTrip } from './network.ts';
 import { DELAY_THRESHOLD_MS, pausesOf } from './pauses.ts';
 import type { FailedRequests, Figures, Measurement, Missing, Step } from './results.ts';
-import { type Load, REQUESTS, type RequestKind, randomOf, trafficOf } from './traffic.ts';
+import {
+  type Load,
+  REQUESTS,
+  type RequestKind,
+  randomOf,
+  type Stock,
+  trafficOf,
+} from './traffic.ts';
 import { coreBusyMs, cpuReaderOf, highestMemoryOf, isRunning, stolenMs } from './usage.ts';
 
 export const SERVER_MEMORY_GB = 2;
@@ -87,10 +100,13 @@ export function missingForKind(error: unknown, kind: number): Missing {
   };
 }
 
-/** The size of the shop, and how many seconds the steps take. */
+type ShopName = Size['name'];
+
 export interface Plan {
-  readonly size: Size;
+  readonly sizes: Record<ShopName, Size>;
   readonly warmUpSeconds: number;
+  /** For the young shop, whose tables the server's connections haven't met before. */
+  readonly youngWarmUpSeconds: number;
   readonly maximumSeconds: number;
   readonly trafficSeconds: number;
   readonly aloneSeconds: number;
@@ -98,6 +114,11 @@ export interface Plan {
 
 interface PlannedStep {
   readonly step: Step;
+  readonly shopName: ShopName;
+  /** This step only prepares the next ones, and has no record. */
+  readonly onlyPrepares?: true;
+  /** Why no run does this step. It has a record that says so. */
+  readonly leftOut?: string;
   readonly requests: readonly RequestKind[];
   /** A fixed load, or a share of the maximum that this server reached earlier with the whole traffic. */
   readonly load: Load | { readonly shareOfMaximum: number };
@@ -105,53 +126,84 @@ interface PlannedStep {
   readonly roundTripMs: number;
 }
 
-export function stepsOf(plan: Plan): PlannedStep[] {
-  const whole = { requests: REQUESTS.filter(({ share }) => share > 0), roundTripMs: 1 };
-  const alone = () =>
-    shuffled(REQUESTS).map((request) => ({ requests: [request], roundTripMs: 1 }));
+export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
+  const { way, requestsAlone, pathsAlone } = client;
+  const whole = {
+    requests: REQUESTS.filter(({ share }) => share > 0),
+    ...{ shopName: 'grown' as const, roundTripMs: 1 },
+  };
+  const alone = REQUESTS.map((request) => {
+    const path = pathsAlone?.[request.name];
+    const next: RequestKind['next'] = (...given) => ({
+      ...request.next(...given),
+      ...(path !== undefined && { path }),
+    });
+    return {
+      ...{ requests: [{ ...request, next }], roundTripMs: 1 },
+      ...(requestsAlone?.includes(request.name) === false && {
+        leftOut: `With ${way.option}, this request is done as without it.`,
+      }),
+    };
+  });
   const maximum = { load: AS_MANY_AS_POSSIBLE, seconds: plan.maximumSeconds };
+  const wholeMaximum = { ...whole, ...maximum, step: 'whole traffic, maximum' as const };
+  const wholeTraffic = {
+    ...{ ...whole, step: 'whole traffic' as const, seconds: plan.trafficSeconds },
+    ...(way.role === 'faster option' && {
+      leftOut: 'The faster options are measured only at the maximum and at 10 requests per second.',
+    }),
+  };
+  const warmUp = { ...whole, step: 'warm-up' as const, load: AS_MANY_AS_POSSIBLE };
   return [
-    { ...whole, step: 'warm-up', load: AS_MANY_AS_POSSIBLE, seconds: plan.warmUpSeconds },
+    { ...warmUp, seconds: plan.warmUpSeconds },
     // Before the single requests, so that the highest memory is that of the whole traffic.
-    { ...whole, step: 'whole traffic, maximum', ...maximum },
-    { ...whole, step: 'whole traffic, maximum', ...maximum, roundTripMs: 5 },
-    ...alone().map((one) => ({ ...one, step: 'alone, maximum' as const, ...maximum })),
-    ...[100, 200, 400].map((perSecond) => ({
-      ...{
-        ...whole,
-        step: 'whole traffic' as const,
-        load: { perSecond },
-        seconds: plan.trafficSeconds,
-      },
+    wholeMaximum,
+    { ...wholeMaximum, roundTripMs: 5 },
+    ...shuffled(alone).map((one) => ({
+      ...{ ...one, ...maximum, step: 'alone, maximum' as const, shopName: 'grown' as const },
     })),
-    {
-      ...{ ...whole, step: 'whole traffic', seconds: plan.trafficSeconds },
-      load: { shareOfMaximum: HIGHEST_SHARE_OF_MAXIMUM },
-    },
-    ...alone().map((one) => ({
+    ...[100, 200, 400].map((perSecond) => ({ ...wholeTraffic, load: { perSecond } })),
+    { ...wholeTraffic, load: { shareOfMaximum: HIGHEST_SHARE_OF_MAXIMUM } },
+    // Only here does the server open the young shop, so that this adds nothing to the highest memory.
+    { ...warmUp, shopName: 'young', seconds: plan.youngWarmUpSeconds, onlyPrepares: true },
+    // The steps of both shops are shuffled together: with little traffic, Node throws away optimised code after a
+    // while, and if one shop always came last, that would look like an effect of its data.
+    ...shuffled(
+      (['grown', 'young'] as const).flatMap((shopName) =>
+        alone.map((one) => ({ ...one, shopName })),
+      ),
+    ).map((one) => ({
       ...{ ...one, step: 'alone, little traffic' as const, load: { perSecond: 10 } },
       seconds: plan.aloneSeconds,
     })),
   ];
 }
 
+const leftOutBecause = (details: string): Missing => ({ reason: 'left out on purpose', details });
+
 type Description = Omit<Measurement, 'start' | 'figures' | 'missing'>;
 
 /** What each measurement of a step is about: a request alone, or the whole traffic and each request within it. */
 function describe(
-  { step, requests, seconds, roundTripMs }: PlannedStep,
+  { step, shopName, requests, seconds, roundTripMs }: PlannedStep,
   load: Measurement['load'],
-  { tool, runtime }: Client,
-  { size: { name: shop, customers, ordersPerCustomer, products, reviewsPerProduct } }: Plan,
+  { tool, way, runtime, pathsAlone }: Client,
+  { sizes }: Plan,
   database: string,
 ): [Description, ...Description[]] {
-  const { name, version, build, commit, code } = tool;
+  const { name, version, build, commit } = tool;
+  const { customers, ordersPerCustomer, products, reviewsPerProduct } = sizes[shopName];
+  const isAlone = step.startsWith('alone');
   const rest = {
-    way: { role: 'main', code } as const,
+    way: { ...way, ...(pathsAlone && !isAlone && { mainWayFor: Object.keys(pathsAlone) }) },
     tool: { name, version, ...(build && { build }), ...(commit && { commit }) },
     conditions: {
       ...{ runtime, database, roundTripMs, indexes: 'those of the shop' as const },
-      shop: { name: shop, customers, ordersPerCustomer, products, reviewsPerProduct },
+      shop: {
+        ...{ name: shopName, customers, ordersPerCustomer, products, reviewsPerProduct },
+        customersWithLongHistory: sizes[shopName].longHistories,
+        productsInLargeCategory: sizes[shopName].largeCategory,
+      },
       ...{ connections: CONNECTIONS, serverCores: 1, serverMemoryGb: SERVER_MEMORY_GB },
       requestTimeoutSeconds: REQUEST_TIMEOUT_SECONDS,
     },
@@ -162,7 +214,7 @@ function describe(
     ...rest,
   }));
   const [only] = single;
-  if (only !== undefined && step.startsWith('alone')) return [only];
+  if (only !== undefined && isAlone) return [only];
   const shares = Object.fromEntries(requests.map((each) => [each.name, each.share]));
   const whole = { task: { ...WHOLE_TRAFFIC, shares }, ...rest };
   return step === 'warm-up' ? [whole] : [whole, ...single];
@@ -194,31 +246,11 @@ const usedUpError = (what: string, all: number) =>
     `The benchmark ran out of ${what}: all ${all} have been used. Raise their number in scripts/shop/measure.ts.`,
   );
 
-interface MeasureStepsOptions {
-  readonly client: Client;
-  readonly shop: ShopServer;
-  readonly fresh: FreshDatabase;
-  readonly database: MeasuredDatabase;
-  /** The path of the load generator, and the core on which it runs. */
-  readonly generator: string;
-  readonly loadCore: number;
-  readonly plan: Plan;
-  /** The id of the run, from which the random traffic follows. */
-  readonly id: string;
-}
-
-export async function measureSteps(setting: MeasureStepsOptions): Promise<Measurement[]> {
-  const { client, shop, fresh, database, generator, loadCore, plan, id } = setting;
-  if (!isRunning(shop.pid)) throw new ToolFailed(await shop.howItEnded());
-  await fresh.database.query('create extension pg_stat_statements');
-  await trackStatements(fresh.database, 'none');
-  await fresh.database.query('checkpoint');
-  const readServer = cpuReaderOf(shop.pid);
-  const readDatabase = cpuReaderOf(database.pid);
-  const { size } = plan;
+/** Hands out each cart and each open order once. */
+function stockOf(size: Size): Stock {
   let carts = 0;
   let packed = 0;
-  const stock = {
+  return {
     size,
     nextCart() {
       if (carts === size.cartsToCheckOut) throw usedUpError('carts', size.cartsToCheckOut);
@@ -229,17 +261,53 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
       packed++;
     },
   };
+}
+
+interface MeasureStepsOptions {
+  readonly client: Client;
+  readonly shop: ShopServer;
+  readonly grown: FreshDatabase;
+  readonly withYoung: WithFreshDatabase;
+  readonly database: MeasuredDatabase;
+  /** The path of the load generator, and the core on which it runs. */
+  readonly generator: string;
+  readonly loadCore: number;
+  readonly plan: Plan;
+  /** The id of the run, from which the random traffic follows. */
+  readonly id: string;
+}
+
+export async function measureSteps(setting: MeasureStepsOptions): Promise<Measurement[]> {
+  const { client, shop, grown, withYoung, database, generator, loadCore, plan, id } = setting;
+  if (!isRunning(shop.pid)) throw new ToolFailed(await shop.howItEnded());
+  const readServer = cpuReaderOf(shop.pid);
+  const readDatabase = cpuReaderOf(database.pid);
+  const open = async ({ database }: FreshDatabase, name: ShopName) => {
+    await database.query('create extension pg_stat_statements');
+    await trackStatements(database, 'none');
+    await database.query('checkpoint');
+    const server = name === 'young' ? youngShopOf(shop) : shop;
+    return { rows: database, server, stock: stockOf(plan.sizes[name]) };
+  };
+  const shops: Partial<Record<ShopName, Awaited<ReturnType<typeof open>>>> = {
+    grown: await open(grown, 'grown'),
+  };
 
   /** Sends the traffic of a step, and returns the figures of its first measurement, and all answers. */
   async function measure(planned: PlannedStep, load: Load): Promise<[Figures, LoadResult]> {
     const { step, requests, seconds, roundTripMs } = planned;
-    // Else a tool would leave the more work to its next step, the more orders it has changed in earlier ones.
-    await fresh.database.query('vacuum');
+    const { server, stock, rows } = shops[planned.shopName] ?? {};
+    if (!server || !stock || !rows)
+      throw new Error(`The ${planned.shopName} shop is not open yet.`);
+    // Cleans up what earlier steps left behind of the orders and products that they changed. Else a faster tool,
+    // which changes more of them, would slow down its own next steps. Without `index_cleanup on`, a vacuum
+    // leaves the indexes as they are when few pages have changed.
+    await rows.query('vacuum (index_cleanup on)');
     database.network.setRoundTrip(roundTripMs);
     const withStatements = step === 'alone, little traffic';
-    if (withStatements) await trackStatements(fresh.database, 'top');
-    const before = await measureRoundTrip(fresh.database);
-    if (withStatements) await fresh.database.query('select pg_stat_statements_reset()');
+    if (withStatements) await trackStatements(rows, 'top');
+    const before = await measureRoundTrip(rows);
+    if (withStatements) await rows.query('select pg_stat_statements_reset()');
 
     const read = () => ({
       ...{ at: Date.now(), server: readServer(), database: readDatabase() },
@@ -252,15 +320,22 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
     }, COURSE_EVERY_MS);
     // Every client gets the same requests at the same moments.
     const random = randomOf(
-      [id, step, JSON.stringify(load), roundTripMs, ...requests.map(({ name }) => name)].join(),
+      [
+        id,
+        planned.shopName,
+        step,
+        JSON.stringify(load),
+        roundTripMs,
+        ...requests.map(({ name }) => name),
+      ].join(),
     );
     const traffic = trafficOf(requests, load, seconds, stock, random);
-    const states = step.endsWith('maximum') ? watchPool(shop) : undefined;
+    const states = step.endsWith('maximum') ? watchPool(server) : undefined;
     const stopWatching = () => {
       clearInterval(timer);
       states?.stop();
     };
-    const sent = await send(generator, [loadCore], shop.url, traffic, load, seconds).finally(() =>
+    const sent = await send(generator, [loadCore], server.url, traffic, load, seconds).finally(() =>
       stopWatching(),
     );
     if (!isRunning(shop.pid)) throw new ToolFailed(await shop.howItEnded());
@@ -268,11 +343,11 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
     const connections = await states?.counts();
     const [first, last] = [course[0] ?? read(), read()];
 
-    const databaseMs = withStatements ? await statementTime(fresh.database) : undefined;
+    const databaseMs = withStatements ? await statementTime(rows) : undefined;
     if (databaseMs === 0)
       throw new Error('PostgreSQL recorded no statement in this step, so its time is not known.');
-    if (withStatements) await trackStatements(fresh.database, 'none');
-    const after = await measureRoundTrip(fresh.database);
+    if (withStatements) await trackStatements(rows, 'none');
+    const after = await measureRoundTrip(rows);
     const answers = sent.end.length;
     if (answers === 0) throw new Error('No request was sent.');
 
@@ -315,60 +390,83 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
 
   const measurements: Measurement[] = [];
   let maximum: number | undefined;
-  for (const planned of stepsOf(plan)) {
-    const load = loadOf(planned, maximum);
-    const [whole, ...within] = describe(planned, load, client, plan, database.version);
-    const skip = (missing: Missing) =>
-      measurements.push(...[whole, ...within].map((each) => ({ ...each, missing })));
-    const isIdle = await waitUntilIdle(shop);
-    if (!isRunning(shop.pid)) {
-      skip({ reason: 'not measured', details: 'The server had ended in an earlier step.' });
-      continue;
-    }
-    if (!isIdle) {
-      skip({
-        reason: 'not measured',
-        details: 'The server was still busy with the requests of an earlier step.',
-      });
-      continue;
-    }
-    if (!isKnown(load)) {
-      skip({
-        reason: 'not measured',
-        details: 'The maximum is not known, so neither is 80% of it.',
-      });
-      continue;
-    }
-    if (isAboveLimit(load, maximum)) {
-      const details = `The maximum was ${Math.round(maximum ?? 0)} requests per second.`;
-      skip({ reason: 'above 80% of the maximum', details });
-      continue;
-    }
-    const start = new Date().toISOString();
-    try {
-      const [figures, sent] = await measure(planned, load);
-      if (planned.step === 'whole traffic, maximum' && planned.roundTripMs === 1) {
-        maximum = figures.perSecond;
+  const oldWorkIsDone = async () =>
+    isRunning(shop.pid) && (await waitUntilIdle(Object.values(shops).map(({ server }) => server)));
+  const measureAll = async (steps: readonly PlannedStep[]) => {
+    for (const planned of steps) {
+      const load = loadOf(planned, maximum);
+      const [whole, ...within] = describe(planned, load, client, plan, database.version);
+      const skip = (missing: Missing) =>
+        measurements.push(...[whole, ...within].map((each) => ({ ...each, missing })));
+      if (planned.leftOut !== undefined) {
+        skip(leftOutBecause(planned.leftOut));
+        continue;
       }
-      measurements.push({ ...whole, start, figures });
-      for (const [kind, each] of within.entries()) {
-        measurements.push({
-          ...each,
-          start,
-          ...figuresOfKind(sent, kind, load, figures.perSecond),
+      const isIdle = await oldWorkIsDone();
+      if (planned.onlyPrepares) {
+        // If the tool fails here, it fails in the next steps, too, and they say so.
+        if (isKnown(load) && isRunning(shop.pid))
+          await measure(planned, load).catch(ignoreToolFailed);
+        continue;
+      }
+      if (!isRunning(shop.pid)) {
+        skip({ reason: 'not measured', details: 'The server had ended in an earlier step.' });
+        continue;
+      }
+      if (!isIdle) {
+        skip({
+          reason: 'not measured',
+          details: 'The server was still busy with the requests of an earlier step.',
         });
+        continue;
       }
-    } catch (error) {
-      const missing = missingAfter(error);
-      console.error(
-        `  ${whole.task.name}, ${planned.step}, ${JSON.stringify(load)}: ${missing.details}`,
-      );
-      measurements.push({ ...whole, start, missing });
-      for (const [kind, each] of within.entries()) {
-        measurements.push({ ...each, start, missing: missingForKind(error, kind) });
+      if (!isKnown(load)) {
+        skip({
+          reason: 'not measured',
+          details: 'The maximum is not known, so neither is 80% of it.',
+        });
+        continue;
+      }
+      if (isAboveLimit(load, maximum)) {
+        const details = `The maximum was ${Math.round(maximum ?? 0)} requests per second.`;
+        skip({ reason: 'above 80% of the maximum', details });
+        continue;
+      }
+      const start = new Date().toISOString();
+      try {
+        const [figures, sent] = await measure(planned, load);
+        if (planned.step === 'whole traffic, maximum' && planned.roundTripMs === 1) {
+          maximum = figures.perSecond;
+        }
+        measurements.push({ ...whole, start, figures });
+        for (const [kind, each] of within.entries()) {
+          measurements.push({
+            ...each,
+            start,
+            ...figuresOfKind(sent, kind, load, figures.perSecond),
+          });
+        }
+      } catch (error) {
+        const missing = missingAfter(error);
+        console.error(
+          `  ${whole.task.name}, ${planned.step}, ${JSON.stringify(load)}: ${missing.details}`,
+        );
+        measurements.push({ ...whole, start, missing });
+        for (const [kind, each] of within.entries()) {
+          measurements.push({ ...each, start, missing: missingForKind(error, kind) });
+        }
       }
     }
-  }
+  };
+  const steps = stepsOf(plan, client);
+  const firstInYoung = steps.findIndex(({ shopName }) => shopName === 'young');
+  await measureAll(steps.slice(0, firstInYoung));
+  // `withYoung` asks the server questions first, and it could answer them too late while it is busy.
+  await oldWorkIsDone();
+  await withYoung(async (young) => {
+    shops.young = await open(young, 'young');
+    await measureAll(steps.slice(firstInYoung));
+  });
   return measurements;
 }
 
@@ -380,18 +478,22 @@ function ignoreToolFailed(error: unknown): undefined {
 /**
  * Waits until the server has no more work with the database, and returns whether that came. After a step with
  * more requests than it could answer, it goes on with those that nobody waits for any more, and the next step
- * would be measured beside them.
+ * would be measured beside them. Each shop has connections of its own, so all that are open are asked.
  */
 export async function waitUntilIdle(
-  shop: Pick<ShopServer, 'ask'>,
+  shops: readonly Pick<ShopServer, 'ask'>[],
   { seconds = 60, everyMs = 50 } = {},
 ): Promise<boolean> {
   const end = Date.now() + seconds * 1000;
   let timesIdle = 0;
   while (Date.now() < end) {
-    const reply = await shop.ask('GET', '/pool').catch(ignoreToolFailed);
-    const state = reply?.body as { inUse: number; waiting: number } | null | undefined;
-    const isBusy = reply === undefined || (state && state.inUse + state.waiting > 0);
+    const replies = await Promise.all(
+      shops.map((shop) => shop.ask('GET', '/pool').catch(ignoreToolFailed)),
+    );
+    const isBusy = replies.some((reply) => {
+      const state = reply?.body as { inUse: number; waiting: number } | null | undefined;
+      return reply === undefined || (state && state.inUse + state.waiting > 0);
+    });
     timesIdle = isBusy ? 0 : timesIdle + 1;
     // One request may be between two queries.
     if (timesIdle === 5) return true;
@@ -413,7 +515,7 @@ function watchPool(shop: ShopServer) {
       const { body } = reply;
       if (body === null)
         throw new Error(
-          'The number of connections in use is not known, because the app must have exactly one pool of `pg`, and has none or several.',
+          'The number of connections in use is not known, because for each shop, the app must open exactly one pool of `pg`, with the address that it was given as `connectionString`. For this shop, it has opened none or several.',
         );
       const { inUse, waiting } = body as { inUse: number; waiting: number };
       counts.timesAsked++;
@@ -508,16 +610,19 @@ export const measurementsWithoutFigures = (
   database: string,
   missing: Missing,
 ): Measurement[] =>
-  stepsOf(plan).flatMap((planned) =>
-    describe(planned, loadOf(planned, undefined), client, plan, database).map((each) => ({
-      ...each,
-      missing,
-    })),
-  );
+  stepsOf(plan, client)
+    .filter(({ onlyPrepares }) => !onlyPrepares)
+    .flatMap((planned) =>
+      describe(planned, loadOf(planned, undefined), client, plan, database).map((each) => ({
+        ...each,
+        missing: planned.leftOut === undefined ? missing : leftOutBecause(planned.leftOut),
+      })),
+    );
 
-/** Takes the figures from every request that wasn't answered rightly, and from the whole traffic. */
+/** Removes the figures of every request that a shop didn't answer rightly, and those of its whole traffic. */
 export function withoutWrongFigures(
   measurements: readonly Measurement[],
+  shopName: ShopName,
   problems: readonly Problem[],
 ): Measurement[] {
   const missing = new Map<string, Missing>();
@@ -534,8 +639,8 @@ export function withoutWrongFigures(
     }
   }
   return measurements.map((each) => {
-    const problem = missing.get(each.task.name);
-    if (problem === undefined) return each;
+    const problem = each.conditions.shop.name === shopName && missing.get(each.task.name);
+    if (!problem || each.missing?.reason === 'left out on purpose') return each;
     const { figures: _figures, missing: _missing, ...about } = each;
     return { ...about, missing: problem };
   });

@@ -1,9 +1,13 @@
 import http from 'node:http';
 import { poolState } from './pool.ts';
 
-export const databaseUrl = process.env['SHOP_DATABASE_URL'] ?? '';
+const { SHOP_DATABASE_URL: databaseUrl = '', SHOP_YOUNG_DATABASE_URL: youngDatabaseUrl = '' } =
+  process.env;
 
 export const CATEGORY_PAGE_SIZE = 20;
+
+/** Opens the database at an address, and returns the calls to it. */
+export type OpenCalls = (databaseUrl: string) => Calls | Promise<Calls>;
 
 /** What each tool has to do. The answers of all tools have the same fields. */
 export interface Calls {
@@ -24,6 +28,8 @@ export interface Calls {
   customersWithSpending(after: number): PromiseLike<object[]>;
   /** Marks the oldest open order that nobody else is taking as being packed, and returns it. */
   takeOrderToPack(): PromiseLike<object | null>;
+  /** The same with its query prepared. Only Prisma 8's prepared-queries.ts has it, and says why. */
+  takeOrderToPackPrepared?(): PromiseLike<object | null>;
   /** The latest 20 orders, or those before an order, each with its customer. */
   allOrders(before?: number): PromiseLike<object[]>;
   orderWithTrackingNumber(trackingNumber: string): PromiseLike<object | null>;
@@ -66,22 +72,33 @@ async function sessionOf(calls: Calls, { authorization }: ShopRequest) {
   return session !== null && session.expiresAt > new Date() ? session : undefined;
 }
 
+/** The path below which the young shop is, if there is one beside the main shop. */
+const YOUNG_PATH = '/young';
+
+interface Shops {
+  readonly main: Calls;
+  /** Opens the young shop with the first request to it. */
+  young(): Calls | Promise<Calls>;
+}
+
 type Answer = readonly [status: number, body: unknown];
 
 const foundOr404 = (body: object | null, ifNone: string): Answer =>
   body === null ? [404, ifNone] : [200, body];
 
-async function route(calls: Calls, request: ShopRequest): Promise<Answer> {
+async function route(shops: Shops, request: ShopRequest): Promise<Answer> {
   const { pathname, searchParams } = new URL(request.url ?? '/', 'http://localhost');
-  const [, kind, id = ''] = pathname.split('/');
+  const isYoung = pathname.startsWith(`${YOUNG_PATH}/`);
+  const [, kind, id = ''] = (isYoung ? pathname.slice(YOUNG_PATH.length) : pathname).split('/');
   const numberOf = (name: string) => Number(searchParams.get(name) ?? undefined);
   const page = `${request.method} ${kind}`;
+  const calls = await (isYoung ? shops.young() : shops.main);
 
   if (page === 'GET products')
     return foundOr404(await calls.product(Number(id)), 'No such product');
   if (page === 'GET categories')
     return [200, await calls.productsInCategory(Number(id), numberOf('page'))];
-  if (page === 'GET pool') return [200, poolState()];
+  if (page === 'GET pool') return [200, poolState(isYoung ? youngDatabaseUrl : databaseUrl)];
 
   const session = await sessionOf(calls, request);
   if (session === undefined) return [401, 'Not logged in'];
@@ -98,8 +115,11 @@ async function route(calls: Calls, request: ShopRequest): Promise<Answer> {
       return [200, await calls.customerList(numberOf('after'))];
     case 'GET spending':
       return [200, await calls.customersWithSpending(numberOf('after'))];
-    case 'POST packing':
-      return foundOr404(await calls.takeOrderToPack(), 'No open order is free to pack');
+    case 'POST packing': {
+      const take = id === 'prepared' ? calls.takeOrderToPackPrepared : calls.takeOrderToPack;
+      if (take === undefined) return [404, 'No such page'];
+      return foundOr404(await take(), 'No open order is free to pack');
+    }
     case 'GET all-orders':
       return [
         200,
@@ -115,9 +135,9 @@ async function route(calls: Calls, request: ShopRequest): Promise<Answer> {
   }
 }
 
-async function answer(calls: Calls, request: ShopRequest): Promise<Answer> {
+async function answer(shops: Shops, request: ShopRequest): Promise<Answer> {
   try {
-    return await route(calls, request);
+    return await route(shops, request);
   } catch (error) {
     if (error instanceof CheckoutRefused) return [409, 'This cart is empty or has changed'];
     console.error(error);
@@ -127,10 +147,10 @@ async function answer(calls: Calls, request: ShopRequest): Promise<Answer> {
 
 const hostname = '127.0.0.1';
 
-function serveOnNode(calls: Calls): void {
+function serveOnNode(shops: Shops): void {
   const server = http.createServer(async ({ method, url, headers }, response) => {
     const { authorization } = headers;
-    const [status, body] = await answer(calls, { method, url, authorization });
+    const [status, body] = await answer(shops, { method, url, authorization });
     response.writeHead(status, { 'content-type': 'application/json' });
     response.end(JSON.stringify(body));
   });
@@ -147,13 +167,13 @@ interface Bun {
   };
 }
 
-function serveOnBun(calls: Calls, bun: Bun): void {
+function serveOnBun(shops: Shops, bun: Bun): void {
   const { port } = bun.serve({
     port: 0,
     hostname,
     async fetch({ method, url, headers }) {
       const authorization = headers.get('authorization');
-      const [status, body] = await answer(calls, { method, url, authorization });
+      const [status, body] = await answer(shops, { method, url, authorization });
       return Response.json(body, { status });
     },
   });
@@ -167,12 +187,24 @@ function serveOnBun(calls: Calls, bun: Bun): void {
  *   and for the staff GET /customers?after=<id>, GET /spending?after=<id>, POST /packing,
  *   GET /all-orders?before=<id> and GET /tracking/<tracking number>.
  * All but the first two need a session, as `authorization: Bearer <token>`. Who belongs to the staff isn't checked.
+ * POST /packing/prepared does the same as POST /packing, and is there for Prisma 8 with prepared queries.
  * GET /pool isn't part of the shop: it tells the measurement how busy the connections are.
+ * The shop is in the database at SHOP_DATABASE_URL. All of this is also there below /young, from the
+ * database at SHOP_YOUNG_DATABASE_URL.
  */
-export function serve(calls: Calls): void {
+export async function serve(openCalls: OpenCalls): Promise<void> {
+  const main = await openCalls(databaseUrl);
+  let young: ReturnType<OpenCalls> | undefined;
+  const shops: Shops = {
+    main,
+    young() {
+      young ??= openCalls(youngDatabaseUrl);
+      return young;
+    },
+  };
   // The command that started this app holds its stdin open, so the app ends with it.
   process.stdin.resume().on('end', () => process.exit());
   const { Bun: bun } = globalThis as { Bun?: Bun };
-  if (bun === undefined) serveOnNode(calls);
-  else serveOnBun(calls, bun);
+  if (bun === undefined) serveOnNode(shops);
+  else serveOnBun(shops, bun);
 }

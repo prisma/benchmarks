@@ -36,7 +36,7 @@ const PLANTED = [
         (select max(id) from "Order" where "customerId" = 100);
       update "Order" set "totalCents" = "totalCents" + 1 where id =
         (select min(id) from "Order" where "customerId" = 2510);
-      update "Order" set "placedAt" = now() where id in (${lastSent - 1}, ${lastSent}, ${lastSent + 5});
+      update "Order" set "placedAt" = now() where id in (${lastSent - 1}, ${lastSent}, ${lastSent + 5}, ${lastSent + 25});
       ${trigger(
         'planted',
         'before insert on "Order"',
@@ -54,6 +54,7 @@ const PLANTED = [
       `POST /cart/${firstAdded} for customer ${CUSTOMER}`,
       `POST /cart/${secondAdded} for customer ${CUSTOMER}`,
       'POST /packing many times at once: the orders',
+      'POST /packing as measured alone, many times at once: the orders',
       "the stored orders with the status 'packing', and how many have each status",
       `POST /checkout/${CUSTOMER}`,
       'stored orders',

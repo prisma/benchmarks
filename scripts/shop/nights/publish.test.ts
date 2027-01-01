@@ -16,7 +16,7 @@ import { type Run, writeRun } from '../results.ts';
 import { clients, measured, missing, night, without } from './example.ts';
 
 const [latest, dev] = clients;
-const good = [...measured(latest), ...measured(dev)];
+const good = clients.flatMap(measured);
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
 const fileOf = ({ start }: Run) => `${start.replace(/[:.]/g, '-')}.json`;
 
@@ -98,7 +98,7 @@ test('a night that ended early is published, and an issue says so, with a commen
   add(night(measured(latest), hoursAgo(33)));
   assert.match(publish().changes, /No results have come since/);
   add(night(measured(latest), hoursAgo(9)));
-  assert.match(publish().changes, /comments .*1 of 2 servers/);
+  assert.match(publish().changes, /comments .*1 of 3 servers/);
   add(night(measured(latest), hoursAgo(8)));
   assert.doesNotMatch(publish().changes, /comments/);
 });

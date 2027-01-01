@@ -1,4 +1,4 @@
-import { type Measurement, type Run, toolNameOf } from '../results.ts';
+import { clientNameOf, type Run } from '../results.ts';
 import { tablesOf } from '../tables.ts';
 import { quoted } from './untrusted-run.ts';
 
@@ -8,10 +8,10 @@ const LATE_AFTER_HOURS = 30;
 export const hoursSince = ({ start }: Run, now: Date) =>
   (now.getTime() - Date.parse(start)) / 3_600_000;
 
-const clientNameOf = ({ tool, conditions }: Measurement) =>
-  `${toolNameOf(tool)} on ${conditions.runtime}`;
-
-const byClientOf = ({ measurements }: Run) => Map.groupBy(measurements, clientNameOf);
+const byClientOf = ({ measurements }: Run) =>
+  Map.groupBy(measurements, ({ tool, way, conditions }) =>
+    clientNameOf(tool, way, conditions.runtime),
+  );
 
 /** Whether every server had its turn. */
 export const isComplete = (run: Run) => byClientOf(run).size === run.clientOrder.length;
