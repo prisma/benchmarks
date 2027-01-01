@@ -5,10 +5,12 @@ import type { RecordCounts } from './records.ts';
 import {
   DATABASE_CORES,
   type Figures,
+  hasOwnServers,
   isSingleCall,
   isSlowCase,
   isWayOfOneRequest,
   type Measurement,
+  type MemoryAt,
   type Missing,
   plainTextOf,
   type Queries,
@@ -68,6 +70,7 @@ const NO_FIGURES: Record<Missing['reason'], string> = {
   'above 80% of the maximum': 'not measured: above 80% of its maximum',
   'wrong answers': 'wrong answers',
   'the tool failed': 'the tool failed',
+  'ran out of memory': 'ran out of memory',
   'the test failed': 'the benchmark itself failed',
   'not measured': 'not measured',
   'left out on purpose': 'left out on purpose',
@@ -618,17 +621,102 @@ function timedTablesOf(run: Run): string[] {
 export const tablesWithMachineOf = (run: Run): string =>
   `${plainTextOf(run.machine.processor)}, ${plainTextOf(run.machine.system)}\n\n${tablesOf(run)}`;
 
+/**
+ * The median of what was seen around the end of a quarter of the step, counted from 1. A single value would depend on
+ * when the last garbage collection was.
+ */
+export function memoryAtQuarter(
+  over: readonly MemoryAt[],
+  quarter: number,
+  seconds: number,
+): number | undefined {
+  const [from, until] = [quarter - 0.5, quarter].map((each) => (each * seconds) / 4) as [
+    number,
+    number,
+  ];
+  const last = over.filter(({ second }) => second > from && second <= until + 1);
+  return last.length > 0
+    ? quantile(
+        last.map(({ mb }) => mb),
+        0.5,
+      )
+    : undefined;
+}
+
+function memoryTablesOf({ measurements }: Run): string[] {
+  const all = measurements.filter(hasOwnServers);
+  const show = (
+    title: string,
+    some: readonly Measurement[],
+    labelOf: (each: Measurement) => string,
+    figuresOf: (figures: Figures, each: Measurement) => string | undefined,
+  ) => (some.length === 0 ? [] : [tableOf(title, some, labelOf, figuresOf)]);
+  const ofTraffic = all.filter(({ step, task }) => step === 'memory' && task.shares);
+  const isSteady = ({ load }: Measurement) => 'perSecond' in load && load.perSecond === 100;
+  const grown = (over: readonly MemoryAt[] | undefined, seconds: number) => {
+    const [half, end] = [2, 4].map((quarter) => memoryAtQuarter(over ?? [], quarter, seconds));
+    return half === undefined || end === undefined
+      ? undefined
+      : `${half.toFixed(0)} → ${end.toFixed(0)}`;
+  };
+  const minutesOf = ({ seconds }: Measurement) => `${digits(seconds / 60)} minutes`;
+  return [
+    ...show(
+      'New servers: median ms from starting the runtime to the first answer that needed the database, and the shortest and the longest. The app is one file',
+      all.filter(({ step }) => step === 'cold start'),
+      ({ task }) => task.name,
+      ({ firstAnswersMs: times }) =>
+        times?.length
+          ? `${quantile(times, 0.5).toFixed(0)} (${Math.min(...times).toFixed(0)} to ${Math.max(...times).toFixed(0)})`
+          : undefined,
+    ),
+    ...show(
+      'Memory of an export of 100,000 order items, in MB: of the new server before it → the most until its end',
+      all.filter(({ task }) => task.name === 'export'),
+      (each) => requestOptionOf(each) ?? '',
+      ({ memoryMb: before, highestMemoryMb: most }) =>
+        before === undefined || most === undefined
+          ? undefined
+          : `${before.toFixed(0)} → ${most.toFixed(0)}`,
+    ),
+    ...show(
+      'Memory of a server with little traffic, in MB',
+      ofTraffic.filter((each) => !isSteady(each)),
+      (each) => `after ${minutesOf(each)} at 10 per second`,
+      ({ memoryMb }) => memoryMb?.toFixed(0),
+    ),
+    ...show(
+      'Memory during steady traffic, in MB: at the end of the second quarter → at the end of the last. This shows a fast leak, and no slow one',
+      ofTraffic.filter(isSteady),
+      (each) => `${minutesOf(each)} at 100 per second`,
+      ({ memoryOverTime }, { seconds }) => grown(memoryOverTime, seconds),
+    ),
+    ...show(
+      'Of that, what was still in use right after full garbage collections, in MB, in the same two moments. Only Node says it',
+      ofTraffic.filter((each) => isSteady(each) && each.conditions.runtime.startsWith('Node')),
+      (each) => `${minutesOf(each)} at 100 per second`,
+      ({ memoryInUse }, { seconds }) => grown(memoryInUse, seconds) ?? 'too few collections',
+    ),
+  ];
+}
+
 export function tablesOf(run: Run): string {
   const isLate = run.measurements.some(({ figures }) => figures && lateNote(figures) !== '');
   return [
     `Run ${run.id}, on ${run.machine.cores} cores with ${run.machine.memoryGb} GB of memory`,
-    ...(run.measurements.every(isCounting) ? [] : timedTablesOf(run)),
+    ...(run.measurements.every(isCounting)
+      ? []
+      : timedTablesOf({
+          ...run,
+          measurements: run.measurements.filter((each) => !hasOwnServers(each)),
+        })),
     ...(run.measurements.some(({ conditions }) => conditions.shop.name === 'young')
       ? [shopsNoteOf(run)]
       : []),
     ...queryTablesOf(run),
     ...slowQueryTablesOf(run),
     ...singleCallTablesOf(run),
+    ...memoryTablesOf(run),
     ...(isLate
       ? [
           `"Sent late" means that the load generator sent at least 5% of these requests over ${LATE_MS} ms after they were due. The response times include that.`,

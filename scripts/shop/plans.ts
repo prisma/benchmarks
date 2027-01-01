@@ -18,6 +18,8 @@ export const PLANS = {
       singleWarmUpSeconds: 120,
       singleSeconds: 5,
     },
+    ...{ memoryLittleSeconds: 600, memorySteadySeconds: 3600, memoryEverySeconds: 10 },
+    coldStarts: 20,
     // Calculated from a short run, a full one uses up at most about 102,000 carts, with `pg` on Bun, and 118,000 open
     // orders, with Prisma 7 on Bun. In each step that sends as many as possible, up to 4,800 of them are for requests
     // that the load generator has read ahead and never sends.
@@ -38,6 +40,8 @@ export const PLANS = {
       singleWarmUpSeconds: 3,
       singleSeconds: 0.25,
     },
+    ...{ memoryLittleSeconds: 3, memorySteadySeconds: 20, memoryEverySeconds: 2 },
+    coldStarts: 3,
     // A short run uses up about 20,000 carts and 27,000 open orders, most of them for requests that were read ahead.
     sizes: {
       grown: { ...GROWN, openCarts: 50_000, cartsToCheckOut: 50_000, openOrders: 50_000 },

@@ -16,17 +16,26 @@ import {
 } from './answers.ts';
 import { withoutWrongCases } from './cases.ts';
 import {
+  bundleClients,
   type Client,
   prepareClients,
   readPreparedClients,
   type ShopServer,
   startShop,
-  withMemoryLimit,
   writePreparedClients,
   youngShopOf,
 } from './clients.ts';
+import { coldStartStep, measureColdStarts } from './cold-starts.ts';
 import { ordersIn, prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator } from './load.ts';
+import {
+  exportStepsOf,
+  mainClientsOf,
+  measureExports,
+  measureMemory,
+  memoryStepsOf,
+  withoutPart,
+} from './memory.ts';
 import { PLANS } from './plans.ts';
 import { postgresFromParent, rerunInNetworkOf, startMeasuredPostgres } from './postgres.ts';
 import { measureQueries } from './queries.ts';
@@ -34,6 +43,7 @@ import {
   clientNameOf,
   type ForeignText,
   foreignText,
+  hasOwnServers,
   isSingleCall,
   type Measurement,
   type Missing,
@@ -42,6 +52,7 @@ import {
   type SuppliesUsed,
   writeRun,
 } from './results.ts';
+import { withMemoryLimit } from './server-slice.ts';
 import {
   countSingleCalls,
   measureSingleCalls,
@@ -117,7 +128,9 @@ await main(async () => {
   if (values.offline || fromParent) await requireNoInternet();
   const generator = await prepareLoadGenerator();
   if (!values.offline && fromParent === undefined) {
-    writePreparedClients(await prepareClients(positionals.length > 0 ? positionals : ['latest']));
+    writePreparedClients(
+      await bundleClients(await prepareClients(positionals.length > 0 ? positionals : ['latest'])),
+    );
   }
   const all = readPreparedClients();
   // A short run measures the faster options and the slow queries only on Node. Their code is the same on Bun, and
@@ -342,6 +355,34 @@ await main(async () => {
     }
     writeRun(file, { ...about, sqlTexts, suppliesUsed, measurements });
   }
+  // After all others, so that a night that is stopped early loses none of their steps.
+  const setting = { clients: mainClientsOf(order), database, limits, plan };
+  for (const { what, stepsOf, measure } of [
+    {
+      what: `New servers, each started ${plan.coldStarts} times`,
+      stepsOf: () => [coldStartStep],
+      measure: () => measureColdStarts(setting),
+    },
+    {
+      what: 'The memory of an export, in each way',
+      stepsOf: exportStepsOf,
+      measure: () => measureExports(setting),
+    },
+    {
+      what: `The memory of all servers at the same time, about ${Math.ceil((plan.memoryLittleSeconds + plan.memorySteadySeconds) / 60)} min`,
+      stepsOf: () => memoryStepsOf(plan),
+      measure: () => measureMemory({ ...setting, generator, loadCore, id: about.id }),
+    },
+  ]) {
+    console.error(what);
+    measurements.push(
+      ...(await measure().catch((error: unknown) => {
+        console.error(`  ${error instanceof Error ? error.message : String(error)}`);
+        return withoutPart(setting, stepsOf, error);
+      })),
+    );
+    writeRun(file, { ...about, sqlTexts, suppliesUsed, measurements });
+  }
   console.log(tablesWithMachineOf(readRun(file)));
   console.error(`The results are in ${file}`);
   // A tool that fails at some load is a result. One without any figures points to a mistake of ours.
@@ -351,7 +392,7 @@ await main(async () => {
         .filter((each) => each.figures && each.step !== 'counting queries' && which(each))
         .map(({ tool, way, conditions }) => clientNameOf(tool, way, conditions.runtime)),
     ).size;
-  const servers = withFigures((each) => !isSingleCall(each));
+  const servers = withFigures((each) => !isSingleCall(each) && !hasOwnServers(each));
   const ofCalls = order.filter(({ singleCalls }) => singleCalls).length;
   const callers = withFigures(isSingleCall);
   const refused = measurements.filter(

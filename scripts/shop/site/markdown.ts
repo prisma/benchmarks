@@ -26,6 +26,7 @@ export const WORDS: Readonly<Record<string, string>> = {
   'its server did not run': 'its server never started, or ended in its warm-up',
   'no result': 'no result',
   'the tool failed': 'failed',
+  'ran out of memory': 'its server ran out of memory',
   'above 80% of the maximum': "the load was above 80% of the tool's maximum",
   'the test failed': 'the test itself failed',
   'wrong answers': 'its answers were wrong',

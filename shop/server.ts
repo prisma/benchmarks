@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { pipeline } from 'node:stream/promises';
 import { setTimeout } from 'node:timers/promises';
 import { poolState } from './pool.ts';
 
@@ -37,8 +38,22 @@ export interface Calls {
   allOrdersOnPage?(page: number): PromiseLike<object[]>;
   orderWithTrackingNumber(trackingNumber: string): PromiseLike<object | null>;
   /** Other ways to do some of these tasks, with the same results. A request names the one that it wants. */
-  readonly otherWays?: Readonly<Record<string, Partial<Calls & MoreCalls>>>;
+  readonly otherWays?: Readonly<Record<string, Partial<Calls & MoreCalls & Exports>>>;
 }
+
+/** Only for the memory that an export takes. Each of its ways is one of several, and none is the usual one. */
+export interface Exports {
+  /** The first order items by their id. Whether it holds all of them at once is what its ways differ in. */
+  orderItems(count: number): AsyncIterable<OrderItem>;
+}
+interface OrderItem {
+  readonly id: number;
+  readonly orderId: number;
+  readonly productId: number;
+  readonly quantity: number;
+  readonly priceCents: number;
+}
+export const EXPORT_PAGE_SIZE = 1000;
 
 /** What each tool does only to show a pattern that makes an app slow. */
 export interface MoreCalls {
@@ -223,6 +238,27 @@ interface Shops {
   young(): OpenedCalls | Promise<OpenedCalls>;
 }
 
+/** An answer that is sent while it is made. */
+class TextInParts {
+  readonly parts: AsyncGenerator<string>;
+  constructor(parts: AsyncGenerator<string>) {
+    this.parts = parts;
+  }
+}
+
+const PART_LENGTH = 16_384;
+async function* linesOf(items: AsyncIterable<OrderItem>): AsyncGenerator<string> {
+  let part = '';
+  for await (const { id, orderId, productId, quantity, priceCents } of items) {
+    part += `${id},${orderId},${productId},${quantity},${priceCents}\n`;
+    if (part.length >= PART_LENGTH) {
+      yield part;
+      part = '';
+    }
+  }
+  yield part;
+}
+
 type Answer = readonly [status: number, body: unknown];
 
 const foundOr404 = (body: object | null, ifNone: string): Answer =>
@@ -242,7 +278,7 @@ async function route(shops: Shops, request: ShopRequest): Promise<Answer> {
     return [404, `This server has no way named "${way}". It has: ${known}`];
   }
   // Without the usual calls, so that a way fails for a task that it doesn't have, and isn't taken for the usual one.
-  const calls = { session: usual.session, ...other } as Calls & MoreCalls;
+  const calls = { session: usual.session, ...other } as Calls & MoreCalls & Exports;
 
   if (page === 'GET products')
     return foundOr404(await calls.product(Number(id)), 'No such product');
@@ -296,6 +332,8 @@ async function route(shops: Shops, request: ShopRequest): Promise<Answer> {
         await calls.orderWithTrackingNumber(id),
         'No order has this tracking number',
       );
+    case 'GET order-items':
+      return [200, new TextInParts(linesOf(calls.orderItems(numberOf('count'))))];
     default:
       return [404, 'No such page'];
   }
@@ -318,6 +356,12 @@ function serveOnNode(shops: Shops): void {
   const server = http.createServer(async ({ method, url, headers }, response) => {
     const { authorization } = headers;
     const [status, body] = await answer(shops, { method, url, authorization });
+    if (body instanceof TextInParts) {
+      response.writeHead(status, { 'content-type': 'text/csv' });
+      // Waits while the connection is full. After an error, whoever asked gets no end of the answer.
+      await pipeline(body.parts, response).catch(console.error);
+      return;
+    }
     response.writeHead(status, { 'content-type': 'application/json' });
     response.end(JSON.stringify(body));
   });
@@ -334,6 +378,20 @@ interface Bun {
   };
 }
 
+const streamOf = (parts: AsyncGenerator<string>) =>
+  new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { value, done } = await parts.next();
+        if (done) controller.close();
+        else if (value !== '') controller.enqueue(new TextEncoder().encode(value));
+      } catch (error) {
+        console.error(error);
+        controller.error(error);
+      }
+    },
+  });
+
 function serveOnBun(shops: Shops, bun: Bun): void {
   const { port } = bun.serve({
     port: 0,
@@ -341,6 +399,7 @@ function serveOnBun(shops: Shops, bun: Bun): void {
     async fetch({ method, url, headers }) {
       const authorization = headers.get('authorization');
       const [status, body] = await answer(shops, { method, url, authorization });
+      if (body instanceof TextInParts) return new Response(streamOf(body.parts), { status });
       return Response.json(body, { status });
     },
   });
@@ -357,6 +416,7 @@ function serveOnBun(shops: Shops, bun: Bun): void {
  *   POST /products?count=<number>&batch=<number>, POST /price-list?count=<number>&batch=<number>,
  *   POST /customers?count=<number of orders>&batch=<number>, GET /sales?days=<number>&until=<day>,
  *   and POST /paid-checkout/<cart id>, with `card=refused` for a payment that fails.
+ * Only for the memory that an export takes, in the apps called exports-app.ts: GET /order-items?count=<number>&way=<name>.
  * All but the first two need a session, as `authorization: Bearer <token>`. Who belongs to the staff isn't checked.
  * With `way=<name>` in the query of its URL, a request is done in another way, if the tool has one with this name.
  * GET /pool isn't part of the shop: it tells the measurement how busy the connections are.

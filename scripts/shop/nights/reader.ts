@@ -9,6 +9,7 @@ import {
   foreignText,
   INDEXES,
   type Measurement,
+  type MemoryAt,
   type Missing,
   type Observed,
   type Queries,
@@ -185,6 +186,7 @@ const queries = object<Queries>({
 });
 
 type Machine = NonNullable<Figures['machine']>;
+const memoryOverTime = list(object<MemoryAt>({ second: number, mb: number }));
 /** Also for a step in which too many requests failed. */
 const observedFields: Fields<Observed> = {
   responseTimes: optional(counts),
@@ -210,6 +212,8 @@ const observedFields: Fields<Observed> = {
       measuredRoundTripMs: pair(number),
     }),
   ),
+  memoryOverTime: optional(memoryOverTime),
+  memoryInUse: optional(memoryOverTime),
 };
 const figures = object<Figures>({
   perSecond: optional(number),
@@ -227,6 +231,8 @@ const figures = object<Figures>({
   ),
   databaseMsPerRequest: optional(number),
   highestMemoryMb: optional(number),
+  memoryMb: optional(number),
+  firstAnswersMs: optional(list(number)),
 });
 
 type Conditions = Measurement['conditions'];

@@ -11,10 +11,12 @@ import { startApp } from '../clients.ts';
 import { quantile } from '../report.ts';
 import { allowedCores, requireOnlyRun } from '../tools.ts';
 import { CHECK_SIZE } from './answers.ts';
-import { type Client, type ShopServer, startShop, withMemoryLimit } from './clients.ts';
+import { type Client, type ShopServer, startShop } from './clients.ts';
+import { timeOfColdStart } from './cold-starts.ts';
 import { countsOf, quantileOf, sizeOf } from './counts.ts';
 import { type FreshDatabase, prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator, send } from './load.ts';
+import { measureMemory } from './memory.ts';
 import { measureRoundTrip } from './network.ts';
 import { pausesOf } from './pauses.ts';
 import { PLANS } from './plans.ts';
@@ -22,7 +24,9 @@ import { postgresFromParent, rerunInNetworkOf, startMeasuredPostgres } from './p
 import { type CountedCase, countQueries, prepareToCount } from './queries.ts';
 import { type QueryLog, startQueryLog } from './query-log.ts';
 import type { Measurement } from './results.ts';
+import { withMemoryLimit } from './server-slice.ts';
 import { measureSlowQueries } from './steps.ts';
+import { memoryAtQuarter } from './tables.ts';
 import {
   type Load,
   type RequestKind,
@@ -221,6 +225,95 @@ test('a step in which half of the requests fail says what was seen all the same'
     isBetween(machine.busyCores.server, 0, 1.1, 'busy cores of the server');
     isBetween(machine.measuredRoundTripMs[0], 0.9, 6, 'round trip before the step');
   }
+});
+
+/** Each server keeps so many bytes of each product page and each page of a category. They run at the same time. */
+async function measureLeaks(
+  leaks: readonly number[],
+  {
+    seconds,
+    memoryGb = 2,
+    togetherGb,
+  }: { seconds: number; memoryGb?: number; togetherGb?: number },
+) {
+  const data = await database();
+  const code = 'scripts/shop/planted-memory-app.ts';
+  const clients = leaks.map(
+    (bytes): Client => ({
+      ...{ name: `pg that keeps ${bytes} bytes`, runtime: 'Node' },
+      tool: { name: 'pg', version: String(bytes), packages: [] },
+      ...{
+        way: { role: 'main', code },
+        command: [process.execPath, join(root, code), String(bytes)],
+      },
+    }),
+  );
+  const measurements = await measureMemory({
+    ...{ clients, generator, loadCore, id: 'known', ...(togetherGb && { togetherGb }) },
+    database: { ...data, shops: { grown: data.shops.shop, young: data.shops.other } },
+    limits: { cores: [serverCore], memoryGb },
+    plan: {
+      ...{ ...PLANS.short, memoryLittleSeconds: 2, memorySteadySeconds: seconds },
+      ...{ memoryEverySeconds: 1, sizes: { grown: CHECK_SIZE, young: CHECK_SIZE } },
+    },
+  });
+  return leaks.map((bytes) => {
+    const [little, steady] = measurements.filter(({ tool }) => tool.version === String(bytes));
+    assert.ok(little && steady);
+    return { little, steady };
+  });
+}
+
+test('a server that leaks is told from one that does not', async () => {
+  const seconds = 40;
+  // 80 of 100 requests per second leak, so in the second half, this is about 80 MB.
+  const [leaking, usual] = await measureLeaks([50_000, 0], { seconds });
+  const grownIn = (
+    measurement: Measurement | undefined,
+    figure: 'memoryOverTime' | 'memoryInUse',
+  ) => {
+    const over = measurement?.figures?.[figure] ?? [];
+    return (
+      (memoryAtQuarter(over, 4, seconds) ?? Number.NaN) -
+      (memoryAtQuarter(over, 2, seconds) ?? Number.NaN)
+    );
+  };
+  isBetween(grownIn(leaking?.steady, 'memoryOverTime'), 50, 130, 'MB more in the second half');
+  isBetween(grownIn(leaking?.steady, 'memoryInUse'), 50, 110, 'MB more in use');
+  isBetween(grownIn(usual?.steady, 'memoryOverTime'), -40, 30, 'MB more without the leak');
+  isBetween(usual?.little.figures?.memoryMb ?? 0, 50, 200, 'MB with little traffic');
+});
+
+test('a server that needs more than its memory has a reason of its own, and the other goes on', async () => {
+  const [leaking, usual] = await measureLeaks([500_000, 0], { seconds: 15, memoryGb: 0.3 });
+  const { missing } = leaking?.steady ?? {};
+  assert.equal(missing?.reason, 'ran out of memory');
+  assert.ok((missing?.observed?.memoryOverTime?.length ?? 0) > 1);
+  assert.ok(usual?.steady.figures?.memoryOverTime);
+});
+
+test('all servers together over their limit are a failure of the test, which says what each used', async () => {
+  const servers = await measureLeaks([500_000, 0], { seconds: 15, togetherGb: 0.5 });
+  for (const { steady } of servers) {
+    assert.equal(steady.missing?.reason, 'the test failed');
+    assert.ok(steady.missing.observed?.memoryOverTime?.length);
+  }
+});
+
+test('a cold start is timed from the start of the runtime', async () => {
+  const limits = { cores: [serverCore], memoryGb: 2 };
+  const code = `
+    const end = performance.now() + 300;
+    while (performance.now() < end);
+    const server = require('node:http').createServer((_, response) => response.end('{"id":7}'));
+    server.listen(0, '127.0.0.1', () => console.log(server.address().port));`;
+  const command = [process.execPath, '-e', code];
+  // Node itself needs some of it.
+  isBetween(await timeOfColdStart({ name: 'known', command }, 7, limits), 320, 500, 'ms');
+  await assert.rejects(
+    timeOfColdStart({ name: 'known', command }, 8, limits),
+    /The first answer had the status 200/,
+  );
 });
 
 test('planted queries, in a chain and side by side', async () => {

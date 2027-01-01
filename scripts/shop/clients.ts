@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   type Apps,
@@ -15,11 +15,13 @@ import { run } from '../processes.ts';
 import { pinnedVersion } from '../tools.ts';
 import {
   clientNameOf,
+  EXPORT_WAYS,
   type FailedRequests,
   type Measurement,
   type Task,
   type Way,
 } from './results.ts';
+import { sliceOfServers, withMemoryLimit } from './server-slice.ts';
 
 /** `pg`, Prisma 7, or a build of Prisma 8. */
 export interface Tool {
@@ -63,6 +65,10 @@ export interface Client {
   /** Its name and version. */
   readonly runtime: string;
   readonly command: string[];
+  /** Its server for the exports, and the ways that it has. Only the main way of a tool has one. */
+  readonly exports?: { readonly command: string[]; readonly ways: readonly Way[] };
+  /** Its server as one file, or why there is none. `bundleClients` adds it. */
+  readonly bundle?: { readonly command: string[] } | { readonly error: string };
   /** Why it can't be started: its build could not be installed. */
   readonly installError?: string;
 }
@@ -97,6 +103,9 @@ const fasterWaysFrom = (code: string): Record<string, Way> => ({
   checkout: { role: 'faster option', option: 'fewer calls', code },
   'next order to pack': { role: 'faster option', option: 'one statement', code },
 });
+
+const exportsIn = (code: string, options: readonly (typeof EXPORT_WAYS)[number][]): Way[] =>
+  options.map((option) => ({ role: 'one of several', option, code }));
 
 const idsFirstIn = (code: string): Way => ({ role: 'faster option', option: 'ids first', code });
 
@@ -136,9 +145,10 @@ export async function prepareClients(
   const packages = packagesIn(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8'));
   const pg = { name: 'pg' as const, version: dependencies.pg, packages };
   const prisma7 = { name: 'Prisma 7' as const, version: dependencies['@prisma/client'], packages };
-  const ways: (Omit<Client, 'name' | 'runtime' | 'command' | 'singleCalls'> & {
+  const ways: (Omit<Client, 'name' | 'runtime' | 'command' | 'singleCalls' | 'exports'> & {
     app: string;
     singleCallsApp?: string;
+    exports?: { readonly app: string; readonly ways: readonly Way[] };
   })[] = [
     {
       tool: pg,
@@ -158,6 +168,10 @@ export async function prepareClients(
       },
       app: join(root, 'shop/pg/app.ts'),
       singleCallsApp: join(root, 'shop/pg/single-calls-app.ts'),
+      exports: {
+        app: join(root, 'shop/pg/exports-app.ts'),
+        ways: exportsIn('shop/pg/exports.ts', ['all at once', 'page by page']),
+      },
     },
     {
       tool: pg,
@@ -181,6 +195,10 @@ export async function prepareClients(
       },
       app: join(root, 'shop/prisma7/app.ts'),
       singleCallsApp: join(root, 'shop/prisma7/single-calls-app.ts'),
+      exports: {
+        app: join(root, 'shop/prisma7/exports-app.ts'),
+        ways: exportsIn('shop/prisma7/exports.ts', ['all at once', 'page by page']),
+      },
     },
     {
       tool: prisma7,
@@ -237,6 +255,10 @@ export async function prepareClients(
       },
       app: join(folder, 'app.ts'),
       singleCallsApp: join(folder, 'single-calls-app.ts'),
+      exports: {
+        app: join(folder, 'exports-app.ts'),
+        ways: exportsIn('shop/prisma8/exports.ts', EXPORT_WAYS),
+      },
     });
     // Not the first that could be installed, or another build would have the option in such a night.
     if (about.tool.build !== builds[0]) continue;
@@ -255,14 +277,41 @@ export async function prepareClients(
     // Not `.bin/bun`: that is a script which starts Bun, and stopping it would leave Bun running.
     { name: `Bun ${pinnedVersion('bun')}`, program: join(root, 'node_modules/bun/bun') },
   ];
-  return ways.flatMap(({ app, singleCallsApp, ...about }) =>
+  return ways.flatMap(({ app, singleCallsApp, exports, ...about }) =>
     runtimes.map((runtime) => ({
       ...about,
       name: clientNameOf(about.tool, about.way, runtime.name),
       runtime: runtime.name,
       command: [runtime.program, app],
       ...(singleCallsApp && { singleCalls: { command: [runtime.program, singleCallsApp] } }),
+      ...(exports && {
+        exports: { command: [runtime.program, exports.app], ways: exports.ways },
+      }),
     })),
+  );
+}
+
+const BUNDLES = join(output, 'shop-bundles');
+
+/** For the cold starts: puts the server of each main way into one file, as an app for a serverless platform is. */
+export async function bundleClients(clients: readonly Client[]): Promise<Client[]> {
+  rmSync(BUNDLES, { recursive: true, force: true });
+  const bun = join(root, 'node_modules/bun/bun');
+  return Promise.all(
+    clients.map(async (client, i): Promise<Client> => {
+      const [program, app] = client.command;
+      if (client.way.role !== 'main' || client.installError || !program || !app) return client;
+      const folder = join(BUNDLES, String(i));
+      mkdirSync(folder, { recursive: true });
+      const file = join(folder, 'app.mjs');
+      const target = client.runtime.startsWith('Node') ? 'node' : 'bun';
+      // `pg` loads this package only if somebody asks for it, and it isn't installed.
+      const options = [`--target=${target}`, `--outfile=${file}`, '--external', 'pg-native'];
+      return run([bun, 'build', app, ...options], root).then(
+        () => ({ ...client, bundle: { command: [program, file] } }),
+        (error: Error) => ({ ...client, bundle: { error: error.message } }),
+      );
+    }),
   );
 }
 
@@ -272,16 +321,6 @@ export const writePreparedClients = (clients: Client[]): void =>
   writeFileSync(PREPARED, JSON.stringify(clients));
 
 export const readPreparedClients = (): Client[] => JSON.parse(readFileSync(PREPARED, 'utf8'));
-
-/**
- * Runs a command in a control group of its own. Both runtimes adapt their garbage collection to its
- * memory, and Linux counts the CPU time of all that runs in it. The command keeps its process id.
- */
-export const withMemoryLimit = (memoryGb: number): string[] => [
-  // The slice lets nights/run.sh find what an earlier run left behind.
-  ...['systemd-run', '--user', '--scope', '--quiet', '--collect', '--slice', 'shop-servers'],
-  ...['--property', `MemoryMax=${memoryGb}G`, '--property', 'MemorySwapMax=0'],
-];
 
 export interface Reply {
   readonly status: number;
@@ -294,11 +333,11 @@ export interface ShopServer {
   readonly pid: number;
   ask(method: 'GET' | 'POST', path: string, token?: string): Promise<Reply>;
   /** Waits until the server has ended, and says how, with the last that it wrote to stderr. */
-  howItEnded(): Promise<string>;
+  howItEnded(): Promise<ToolFailed>;
   stop(): void;
 }
 
-export const LONGEST_ERROR = 2000;
+export const LONGEST_ERROR = 8000;
 
 /**
  * A server didn't start or answer, or too many of its requests failed. Throw it only where that was seen:
@@ -312,10 +351,30 @@ export class ToolFailed extends Error {
   }
 }
 
+/** A server ended because it needed more memory than it has. */
+export class RanOutOfMemory extends ToolFailed {}
+
+/**
+ * Call it before a program is started. What it returns tells how the program ended, as an error. Linux ends one that
+ * needs more than its control group has, and V8 ends itself when its heap is full, which is smaller than that.
+ */
+export async function watchMemoryOf(limits: Limits | undefined) {
+  const slice = limits && (await sliceOfServers());
+  const before = slice?.timesOutOfMemory() ?? 0;
+  return (how: string, message: string): ToolFailed => {
+    const wasStopped =
+      how.includes('SIGKILL') && slice !== undefined && slice.timesOutOfMemory() > before;
+    const stoppedItself = how.includes('SIGABRT') && /heap out of memory/i.test(message);
+    return wasStopped || stoppedItself ? new RanOutOfMemory(message) : new ToolFailed(message);
+  };
+}
+
 /** The cores and the memory that a server may use. */
 export interface Limits {
   readonly cores: number[];
   readonly memoryGb: number;
+  /** If not that of all servers. */
+  readonly slice?: string;
 }
 
 /** A request that takes longer has failed, here and under load. */
@@ -325,18 +384,31 @@ export const REQUEST_TIMEOUT_SECONDS = 10;
 export async function startShop(
   client: Client,
   databaseUrl: string,
-  { limits, youngDatabaseUrl }: { limits?: Limits; youngDatabaseUrl?: string } = {},
+  {
+    limits,
+    youngDatabaseUrl,
+    onOutput,
+  }: {
+    limits?: Limits;
+    youngDatabaseUrl?: string;
+    /** Gets all that the server writes to stdout. */
+    onOutput?: (text: string) => void;
+  } = {},
 ): Promise<ShopServer> {
   const { name, command } = client;
   process.env['SHOP_DATABASE_URL'] = databaseUrl;
   if (youngDatabaseUrl !== undefined) process.env['SHOP_YOUNG_DATABASE_URL'] = youngDatabaseUrl;
-  const limited = limits ? [...withMemoryLimit(limits.memoryGb), ...command] : command;
+  const limited = limits
+    ? [...withMemoryLimit(limits.memoryGb, limits.slice), ...command]
+    : command;
+  const errorOf = await watchMemoryOf(limits);
   const { url, pid, ended, failure, stop } = await startApp(
     name,
     limits?.cores ?? [],
     limited,
+    onOutput,
   ).catch((error: Error) => {
-    throw new ToolFailed(error.message);
+    throw errorOf(error.message, error.message);
   });
   if (pid === undefined) throw failure('has no process');
   return {
@@ -344,7 +416,7 @@ export async function startShop(
     async howItEnded() {
       const how = `The server ${(await ended) ?? 'ended by itself'}`;
       const { message } = failure('');
-      return `${how}. Its last output:\n${message.slice(-LONGEST_ERROR)}`;
+      return errorOf(how, `${how}. Its last output:\n${message.slice(-LONGEST_ERROR)}`);
     },
     async ask(method, path, token) {
       try {

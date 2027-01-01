@@ -5,6 +5,7 @@
  */
 
 import {
+  hasOwnServers,
   isSingleCall,
   isSlowCase,
   type Measurement,
@@ -121,10 +122,15 @@ export interface Seen {
 
 const WORST: readonly Reason[] = [
   'the tool failed',
+  'ran out of memory',
   'its server did not run',
   'above 80% of the maximum',
 ];
-const FAILED: readonly Reason[] = ['the tool failed', 'its server did not run'];
+const FAILED: readonly Reason[] = [
+  'the tool failed',
+  'ran out of memory',
+  'its server did not run',
+];
 
 const serverOf = ({ tool, conditions }: Measurement, option: string | undefined) =>
   JSON.stringify([tool, conditions.runtime, option]);
@@ -146,10 +152,11 @@ const placeOf = ({ task, conditions, step, load }: Measurement) =>
     'shareOfMaximum' in load ? { shareOfMaximum: load.shareOfMaximum } : load,
   ]);
 
-/** The slow queries have a server of their own, and the single calls a process without one. */
+/** The slow queries, the memory and the cold starts have servers of their own, and the single calls a process without one. */
 const isOfMainServer = (each: Measurement) =>
   !isSlowCase(each) &&
   !isSingleCall(each) &&
+  !hasOwnServers(each) &&
   each.step !== 'counting queries' &&
   each.step !== 'warm-up';
 
@@ -175,7 +182,11 @@ function findingsIn(run: Run): Findings {
     servers: new Set(warmUps.map(nameOf)),
     didNotRun: new Set(
       warmUps
-        .filter(({ missing }) => missing?.reason === 'the tool failed' && !missing.failedRequests)
+        .filter(
+          ({ missing }) =>
+            missing?.reason === 'ran out of memory' ||
+            (missing?.reason === 'the tool failed' && !missing.failedRequests),
+        )
         .map(nameOf),
     ),
   };

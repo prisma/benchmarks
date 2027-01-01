@@ -306,7 +306,7 @@ In a request, the work of the web server hides what a call of the tool costs. So
 ### Measure it
 
 ```bash
-pnpm shop:measure            # by calculation, about 6 1/2 hours: 46 to 51 minutes for each tool on each runtime, and 16 to 17 for its faster option, without the second or so between two steps. A night also has the newest build of Prisma 8, and so takes about 9
+pnpm shop:measure            # by calculation, about 8 hours: 46 to 51 minutes for each tool on each runtime, and 16 to 17 for its faster option, without the second or so between two steps, and about 80 minutes for the memory and the new servers. A night also has the newest build of Prisma 8, and so takes about 10 1/2
 pnpm shop:measure --short    # short steps, fewer carts, and the faster options and slow queries only on Node: to try it out, and not for its numbers
 pnpm shop:show <file>        # the tables of an earlier run
 ```
@@ -336,6 +336,19 @@ One server after the other, in random order, goes through these steps, in the gr
 | Payments beside product pages | 10 product pages per second, and meanwhile 10 or 50 checkouts with a payment per second, in both ways. The times of both stand in a table of their own | 30 each |
 | Single calls | on a copy of the grown shop of their own, without a server: all [twelve kinds](#single-calls) in turn as a warm-up for 120 seconds, and then each in random order, one call at a time and with ten under way. Deleting a product and taking the next open order end after 5,000 calls in each way, creating 100 products after 1,000, and creating or upserting one after 100,000, if the seconds aren't over before | 5 each |
 
+**After all of them, three measurements follow,** for `pg`, both versions of Prisma and each build, in their usual way, on both runtimes:
+
+| Measurement | How | Minutes |
+|---|---|---:|
+| New servers | each is started 20 times, in rounds, with its app bundled into one file by `bun build`. The time counts from the start of the runtime until the answer to the first product page is complete. All 20 times are stored. An earlier round reads the files from the disk, and doesn't count | 5 |
+| Exports | a new server sends the first 100,000 order items as lines of text, and waits while the connection is full. We store its memory before, after one product page, and the highest until the end. `pg` and Prisma 7 read all at once and page by page, 1,000 rows each. Prisma 8 also reads in a loop (`for await`), and in the same loop with its option `cursor` | 3 |
+| Memory | the whole traffic for all servers at the same time, on one shop: 10 requests per second each for ten minutes, and then 100 for an hour. The memory of each process is read every 10 seconds. Node also says what its heap held right after each full garbage collection | 70 |
+
+- **The hour shows a fast leak, and doesn't prove anything about days.** 1 KB that is lost in each request is about 350 MB after the hour. Compare the end of the second quarter with that of the last one: a server first grows to its usual size.
+- **Their response times aren't stored,** because all servers share one core in that hour.
+- **"Ran out of memory"** is a reason of its own. A server gets it if Linux ended it at its limit of 2 GB, or if V8 ended itself because its heap was full, which is smaller than these 2 GB. All servers together may use 4.5 GB in that hour, so that they fit into a machine with 12 GB. If that isn't enough, the test itself has failed, and the results say what each of them used.
+- **Prisma 8 finds no contract signature in our database,** unlike in a real app, and writes a warning with its first query. In 21 starts each, that made no measurable difference: 431 ms without a signature and 435 with one on Node, and 396 and 397 on Bun.
+
 The slow queries and the payments run on fresh copies of both shops, so that every tool meets the same orders, however many it has placed before. Each case first gets 5 seconds of its own that don't count. One that writes gets a number of requests instead, 100 to 500 by its size, and the payments 150, so that a fast tool doesn't store more rows than a slow one and then work in larger tables. An index that a case adds or drops is as before for the next one. Those with many queries, such as the loops and the lookups, also run with 5 ms to the database, with the larger size.
 
 A faster option of a whole server goes through all but the step "Traffic". Another way to do a request is measured where that request is measured alone, on the same server. What the whole traffic doesn't send, the warm-up doesn't prepare either: these other ways, "All orders", "Order by tracking number", and a prepared query that the traffic leaves out. So each of them gets 5 seconds of its own in each shop, which don't count: in the grown shop directly before its maximum, and in the young shop before "Little traffic". The server opens the young shop only just before "Little traffic". Before all steps, another server of the same tool has [its queries counted](#count-the-queries), which takes some seconds.
@@ -350,7 +363,7 @@ A faster option of a whole server goes through all but the step "Traffic". Anoth
 - **The results** are in `.builds/shop-results`, one file for each run. `scripts/shop/results.ts` says what they hold. All response times are kept as counts for ranges of 1%, so that any percentile can be worked out later.
 - **The young shop** is on the same server, below the path `/young`. So the same process answers for both shops, and only the data differ.
 - **The requests and their shares of the traffic** are in `scripts/shop/traffic.ts`, and nowhere else.
-- **`pnpm shop:test-measure`** shows that the numbers are true. It measures a server whose delay, stops and CPU time are known, and a known round trip, and counts queries that we planted. Run it when you change how something is measured.
+- **`pnpm shop:test-measure`** shows that the numbers are true. It measures a server whose delay, stops, CPU time and leak are known, and a known round trip, and counts queries that we planted. Run it when you change how something is measured.
 
 ### Its nights
 
@@ -358,7 +371,7 @@ A faster option of a whole server goes through all but the step "Traffic". Anoth
 
 - **`set-up.sh`** sets up an Ubuntu machine that measures what is on the branch `performance-site` every night, with the last release of Prisma 8 and its newest unreleased build. A build that can't be installed gets no figures, and the others are measured all the same.
 - **Nothing that is installed or measured in a night runs as root,** because it runs the newest builds of many packages. All of it belongs to a user without sudo and without Docker: installing, the servers, and PostgreSQL in Podman. While it measures, this user has no internet.
-- **`publish.ts`** runs on another machine. It has to be started there every morning, when the night has ended: with the time for installing, a night takes up to 14 hours from 21:00 UTC before systemd ends it, and by calculation about 9. It fetches the new results, writes the page, and pushes both to the branch `shop-nights`. The machine that measures runs many packages by others, so it has no key and can't publish. This script needs none of the repository's packages, so none has to be installed where it runs.
+- **`publish.ts`** runs on another machine. It has to be started there every morning, when the night has ended: with the time for installing, a night takes up to 14 hours from 21:00 UTC before systemd ends it, and by calculation about 10 1/2. It fetches the new results, writes the page, and pushes both to the branch `shop-nights`. The machine that measures runs many packages by others, so it has no key and can't publish. This script needs none of the repository's packages, so none has to be installed where it runs.
 - **Nothing that this machine sends is published as it came,** because one of these packages could have changed it. `reader.ts` builds the results anew from the fields, names and forms that it knows, and refuses a file with anything else. So a new field of the results needs a line there, without which the code doesn't compile. A release with another form of version, such as `8.2.0-beta.1`, is refused, too, until `reader.ts` knows it.
 - **After a merge that adds a field or a name, the next night is refused until `publish.ts` has the same code.** The machine that measures fetches the newest code before every night, and the one that publishes doesn't. An issue then says that the results were refused. They stay on the machine that measures, and are published after the update.
 - **A few texts in the published data are by others:** error messages, SQL, and the names of the processor, the system and the packages. They have a limited length, and none of them is on the page or in an issue.

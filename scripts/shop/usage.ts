@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 
 /** The folder in which Linux counts what a process, and all that it starts, uses. */
-function cgroupPathOf(pid: number): string {
+export function cgroupPathOf(pid: number): string {
   const path = /^0::(.*)$/m.exec(readFileSync(`/proc/${pid}/cgroup`, 'utf8'))?.[1];
   if (path === undefined) throw new Error('The measurement needs a Linux with cgroups v2.');
   return `/sys/fs/cgroup${path}`;
@@ -36,8 +36,11 @@ export function coreBusyMs(core: number): number {
   );
 }
 
-/** The most memory that a process has had so far, in MB: its resident set. */
-export function highestMemoryOf(pid: number): number {
+const memoryFrom = (field: 'VmHWM' | 'VmRSS') => (pid: number) => {
   const status = readFileSync(`/proc/${pid}/status`, 'utf8');
-  return Number(/^VmHWM:\s*(\d+) kB$/m.exec(status)?.[1]) / 1024;
-}
+  return Number(new RegExp(`^${field}:\\s*(\\d+) kB$`, 'm').exec(status)?.[1]) / 1024;
+};
+/** The memory of a process in MB: its resident set. */
+export const memoryOf = memoryFrom('VmRSS');
+/** The most that it has had so far. */
+export const highestMemoryOf = memoryFrom('VmHWM');
