@@ -81,7 +81,7 @@ We made these calls once on 31 December 2026 on PostgreSQL 18, with Prisma 7.10.
 | The same list with the sum of all orders | 3 statements, 350 rows read | 1 statement, 50 rows read. Same data, also with SQL |
 | Loop over 10,010 rows that stops after the first | no such call | all 10,010 read by default, 100 with the option `cursor` |
 
-"Rows read" here means rows that the database sent to the tool. The tests also record how many rows the database itself had to look at.
+"Rows read" here means rows that the database sent to the tool. Related records that it packed as JSON into the row of their parent don't count as rows: in the customer list, the 50 rows also hold the orders. So these numbers don't show by themselves how much more one tool reads than another ([more](#queries-and-where-the-time-goes)). The tests also record the bytes of the rows, and how many rows the database itself had to look at.
 
 **From the documentation only, not tried:** `nativeDistinct` moves `distinct` into the database, and Prisma 7 has no sum or average inside `include`. In Prisma 8, `groupBy` of the ORM takes only fields, and the SQL query builder can group by a raw expression such as `date_trunc`. By the documentation, the day has the type `pg/timestamptz-date@1`. The query also needs an order by day, and `'UTC'` as the third argument of `date_trunc`, or the day depends on the session. That isn't tried. The ten everyday tasks exist in all three tools. The five tasks that are only cases don't yet.
 
@@ -115,6 +115,7 @@ The spec compares Prisma's SQL with SQL that a developer would write to return e
 | Total of a list filtered by a many-to-many relation | yes, for a single call: counting the links reads 3 pages of the database and not over 80 | yes, a count of the links, unless the relation is implicit in Prisma 7 | Prisma is inefficient |
 | Prepared query with a constant for which there is a partial index, Prisma 8 | yes, for a single call: with the constant in the SQL, PostgreSQL can use the index | yes, the same call without preparing | Prisma 8 is inefficient |
 | Checkout: an update for each product in a loop | no, the calls come one after the other | no. No call takes another amount for each product, so it takes a query in SQL | Prisma lacks a feature |
+| Checkout: getting the whole product back from `update()`, Prisma 7 | no, the call asks for all columns if it has no `select` | yes, the same call with `select`, or `updateMany` | the app |
 | Checkout: reading the cart with three statements, and the new order again, Prisma 7 | yes, for single calls | | Prisma 7 is inefficient |
 | Checkout: a savepoint around the nested create, Prisma 8 | yes, for a single call: one statement can store the order and its items, and leaves nothing if it fails | yes, two creates | Prisma 8 is inefficient. The savepoint is there by design |
 | Checkout: steps instead of one statement | no, the calls come one after the other | no call writes to several tables in one statement | Prisma lacks a feature |
@@ -226,6 +227,7 @@ await db.transaction(async (tx) => {
 
 - **Checked:** both gave the right order, items, total, stock and cart, one after the other and with 170 checkouts of 5 products each from the same 12, 10 at once. Nothing blocked for good, and no stock fell below zero. Of 8 checkouts of the same cart at once, one succeeded. An empty cart, another customer's cart and a product without stock were refused, and changed nothing.
 - **If a price changes meanwhile,** both sell at the old one, as the shop's code does.
+- **What Prisma 7's `update()` returns:** by default, [all columns of the record](https://www.prisma.io/docs/orm/v7/prisma-client/queries/select-fields). We tried the shop's loop with `select: { id: true }`, and with `updateMany` for one id, which returns only a number. Both send as many statements, and passed the same checks. For 3 items at a round trip of 1 ms, they took 18.0 and 17.8 ms, and the shop's way 18.2 in the same try, which is within the variation between the runs. Without an added round trip, it was 5.2 and 5.1 instead of 5.5. So the additional bytes cost at most a few tenths of a millisecond here. In Prisma 8, the shop uses `updateAndCount()`, which returns only the number.
 - **One `updateMany` for each quantity,** the only way without raw SQL in Prisma 7, makes checkouts fail: 37 and 50 of 170 in two tries, by a deadlock or the limit of 5 seconds. It locks the products in another order than their ids.
 - **How many a second,** with 10 checkouts at once, a round trip of 1 ms and no web server, as the median of 5 rounds in each try:
 
@@ -471,9 +473,51 @@ One process per client and runtime makes the calls through the same functions as
 
 ## Queries, and where the time goes
 
-A separate pass without timing records what PostgreSQL received for each task, each case and each single call, on each size of the data. Only one runs at a time. We keep the SQL, the number of statements, how many stand in the longest chain in which each waits for the one before, and how many rows the database looked at and returned. Every statement counts, also `BEGIN`, `COMMIT`, savepoints and the login check. That check reads the session by its token, in one query with every tool.
+A separate pass without timing records what PostgreSQL received for each task, each case and each single call, on each size of the data. Only one runs at a time. We keep the SQL, the number of statements, how many stand in the longest chain in which each waits for the one before, how many rows the database looked at, and how many rows and bytes it returned. In a night, this takes about 100 seconds for the ten everyday tasks (calculated). Every statement counts, also `BEGIN`, `COMMIT`, savepoints and the login check. That check reads the session by its token, in one query with every tool.
 
-At 10 requests per second, we divide each request's time into three measured parts: the distance (the longest chain of statements that wait for each other, times the round trip), the database (the time that PostgreSQL reports for them), and the app's process (its CPU time). This comes from the step in which each request runs alone. **What Prisma adds** is the difference from `pg` in all three, so statements that it sends in addition count as Prisma's. We store all three parts and the response time. What the parts don't explain is shown as the rest.
+**How we find the longest chain:** in this pass, a small program of ours stands between the server and PostgreSQL, and holds each answer back for 10 ms. A statement that needs an earlier answer can only be sent after that one has arrived. One that doesn't is sent before. So a chain can't be found too short. It could be too long if the app stood still for 10 ms between two independent statements. So each request is counted twice, and the shorter chain is taken. A round trip that only prepares a statement isn't in the chain, and would show in the rest of the time. With 20 ms instead of 10, all chains were the same. In every run, PostgreSQL counts the statements, too, and if the two numbers differ, there is no figure.
+
+**What is counted:** every task. If the number of statements depends on the size of the task, which is what its definition leaves open, each size is counted by itself. For the checkout, that is a cart with 1, 2, 3, 4 and 5 items. For "add to cart", it is a product that is not yet in the cart and one that is, because Prisma 8 then sends one statement more. "My orders" is counted only for a customer with about the average number of orders. For a customer without any, Prisma 7 sends fewer statements. In the young shop, that is one customer in ten, so there the distance of Prisma 7 comes out a little too long, by about 0.2 ms of 8 (calculated). In the grown shop, hardly any customer is without orders by then, because the checkouts of the steps before have given them some. Each record names the request that was counted, because another one can give other rows: the category is counted at page 3, for example, and [the figures of the category page in the spec](spec.md#3-pg-and-prisma-7-beside-every-result) are for page 1.
+
+**To compare what tools load, take the bytes returned, and not the rows.** `pg`, Prisma 8 and Prisma 7 with `relationJoins` can get related records as JSON within the row of their parent, and plain Prisma 7 gets each as a row of its own. With the data of a full run, in the grown shop:
+
+| Returned: rows, bytes | `pg` | Plain Prisma 7 | Prisma 7 with `relationJoins` | Prisma 8 |
+|---|---:|---:|---:|---:|
+| Product page | 1, 2,778 | 8, 2,425 | 1, 2,861 | 1, 2,896 |
+| My orders | 11, 3,976 | 74, 3,331 | 12, 3,774 | 12, 3,991 |
+| Customers with their latest orders | 51, 25,098 | 2,551, 234,886 | 51, 26,403 | 51, 26,808 |
+| Checkout of 3 items | 2, 164 | 13, 2,351 | 7, 2,457 | 3, 482 |
+
+In all but the product page, one row is the login check. In my orders, Prisma 8 and `relationJoins` have one row more than `pg` for the total number of orders, which `pg` returns within each row.
+
+- **Compared with `pg`, a difference of up to about a quarter says nothing.** In six tasks, each tool gets the same records: the product page, the category, my orders, all orders, an order by its tracking number, and customers with what they spent. There, the bytes lay between 24% below those of `pg` and 17% above, in both shops. One reason is that JSON repeats the name of each field for each record. So somewhat fewer bytes don't show that a tool loads less, either.
+- **A larger difference is a reason to look at the SQL.** It can have two causes:
+  - **The tool loads what the task doesn't need.** For the customers, Prisma 7 gets all 2,500 orders of the 50, to show 150: 9 times the bytes of `pg` in the grown shop, and 2.2 times in the young one. In the checkout, it gets each product back from `update()`, with its description. Those are 1,979 of its 2,351 bytes, and the shop never uses them.
+  - **It works something out in the app that another does in the database.** In the checkout, Prisma 8 gets 3 times the bytes of `pg`, because the app reads the cart to work out the order. `pg` does that within its one statement. That can be right, as here, or a mistake, as adding up all orders for the sales by day.
+- **Which bytes:** those of each row as PostgreSQL sends it. These are its values, and a few bytes for the row (7) and for each value (4). The description of the columns doesn't count.
+
+**Planned:** counting the records returned, those within JSON included, beside the number that the task needs. How they can be counted reliably hasn't been tried.
+
+**What a reader may rely on:**
+
+- **The SQL, the number of statements, the longest chain, and the rows and bytes returned** follow from the code, the data and the versions, and not from how fast a machine is. They were the same each time that we counted, on one machine, with two exceptions: statements that are sent at the same moment can swap places, and the bytes of a checkout differ by one or two, because the time of the new order isn't always equally long. A short run has other data, so its bytes differ by up to about 5%. Only the chain can come out too long, if the app stands still at the wrong moment in both counts.
+- **The rows looked at** hold only for these data and for the plan that PostgreSQL chose. It chooses by statistics from a random sample, so it can take another plan in another run. They also depend on how many open orders the shop was filled with, which differs between a full and a short run: the next order to pack, prepared, looked at 400,015 rows with the data of a full run, and at 525,015 with those of a short one. So each record has that number. Rows that a filter removes count, too, and what a foreign key checks inside PostgreSQL doesn't. Each request is sent 12 times before it is counted, because PostgreSQL may change the plan of a prepared statement from the sixth time on.
+- **The division of the time,** described next, is rough if it comes from a short run with about 15 answers for each request.
+
+**At 10 requests per second, we divide the response time of each request** into three parts and a rest. This comes from the step in which each request runs alone:
+
+| Part | How it is worked out |
+|---|---|
+| Distance | the longest chain, times the round trip that we measured before and after the step (the mean of both). If a task is counted in several sizes, the mean of their chains, each counted by its share of these requests |
+| Database | the time that PostgreSQL reports for planning and running the statements |
+| App | the CPU time of the server's process |
+| Rest | what these three don't explain |
+
+- **All are means,** because medians don't add up. So the whole differs from the median that other results show.
+- **The distance uses the measured round trip,** and not the 1 ms that we add, because a statement really waits that long. In a short run, the median was 1.22 ms. It is the time of the smallest query, so up to 0.3 ms of it are the work of PostgreSQL and of our own program, and the distance is somewhat too long. With 13 statements in a chain, the additional 0.2 ms alone make about 3 ms. So a small rest doesn't prove that nothing is missing.
+- **The rest** was about 0.8 ms for each request in that run, such as for its way to the server and back. It can be less than zero, because the other parts also count work that no answer waits for, such as collecting garbage between two requests, and the database's time counts twice while two statements run at once.
+
+**What Prisma adds** is the difference from `pg` in all three parts, so statements that it sends in addition count as Prisma's. We store what the parts are worked out from, and the response time.
 
 ## Pauses
 
@@ -487,7 +531,7 @@ Every client's answers, and the rows that it stored, are compared with those of 
 
 Every client does the same work: in all tests but that of memory, each has its own copy of the database, each checkout takes a cart that hasn't been used, stock never runs out, and an empty cart counts as a failed request.
 
-**Carts have 1 to 5 products, 3 on average,** because a tool may keep something for each new size of a write, and with 3 items every time, such a memory leak would stay unseen. The number follows from the cart's own number. So the same checkout has the same items with every client and in every run, and the answers can be compared. Queries are counted for carts with 1, 3 and 5 products, and each number is stored. The calculation of the shares uses the average.
+**Carts have 1 to 5 products, 3 on average,** because a tool may keep something for each new size of a write, and with 3 items every time, such a memory leak would stay unseen. The number follows from the cart's own number. So the same checkout has the same items with every client and in every run, and the answers can be compared. Queries are counted for carts with 1, 2, 3, 4 and 5 products, and each number is stored. Each size is a fifth of the checkouts, and [the division of the time](#queries-and-where-the-time-goes) uses these shares.
 
 ## When a test has no result
 
@@ -532,7 +576,7 @@ The program that publishes runs every morning on another machine, because the on
 | Single calls | 35 min |
 | Cases and new servers | 2 h 30 min |
 | Memory, all at once, and the exports | 1 h 30 min |
-| Installing, seeding, checking | 25 min |
+| Installing, seeding, checking, counting queries | 25 min |
 | **All** | **about 9 h 45 min** |
 
 **Nothing else runs in the virtual machine beside the tests,** and updates of the system are made by hand, one at a time. The chart marks each. Each result names the processor, kernel, runtime, PostgreSQL, its settings, and the engine and network of its container.

@@ -9,8 +9,8 @@ The results feed the page that replaces [benchmarks.prisma.io](https://benchmark
 | Test | What we measure | What a developer learns |
 |---|---|---|
 | The shop under load | response time, maximum throughput, CPU time, memory, cold start | what to expect from an app with similar tasks |
-| Thirteen patterns that make an app slow, such as N+1 queries | response time, number of queries and their time, rows that the database scans and sends | what each costs, how to recognise it, what to write instead, and whether the app or Prisma causes it |
-| Single calls without a web server | CPU time, duration, number of queries and rows | how much of a request's time a call takes |
+| Thirteen patterns that make an app slow, such as N+1 queries | response time, number of queries and their time, rows that the database scans, rows and bytes that it sends | what each costs, how to recognise it, what to write instead, and whether the app or Prisma causes it |
+| Single calls without a web server | CPU time, duration, number of queries, rows and bytes | how much of a request's time a call takes |
 
 ## 1. An online shop under load
 
@@ -82,7 +82,7 @@ We measure each pattern beside the better way, most of them on small and on larg
 |---|---|---|---|---|
 | List customers with their latest orders | **N+1 queries in a loop:** one for the orders of each of 50 customers, 51 in both versions | the query log repeats a statement for each record | the app | one call that includes the orders, with a limit |
 | | **No limit:** all orders of each customer are read, or all products of a category | a statement without `LIMIT`; answers grow with the data | the app | a limit |
-| | **The latest 3 orders in one call,** of customers who have 1,000 each: the database sends all 50,000 orders to Prisma 7, and only 150 to Prisma 8 | the statement for the orders has no limit, although the call has | Prisma 7 is inefficient | in Prisma 7, the preview feature `relationJoins`, but only with an index on customer and order id |
+| | **The latest 3 orders in one call,** of customers who have 1,000 each: the database sends all 50,000 orders to Prisma 7, and only 150 to Prisma 8, as JSON within the rows of the 50 customers | the statement for the orders has no limit, although the call has | Prisma 7 is inefficient | in Prisma 7, the preview feature `relationJoins`, but only with an index on customer and order id |
 | List all orders | **Offset pagination:** for a later page, the database reads all rows before that page, too | a large `OFFSET`; later pages take longer | the app | cursor pagination: the page after the last row seen |
 | | **50 concurrent lookups,** of the customer of each order: 50 queries in Prisma 8. Prisma 7 batches them into one | the log shows the same statement many times at one moment | Prisma 8 lacks batching, which Prisma 7 has | one call that includes the customers |
 | Find an order by its tracking number | **Missing index:** the database scans the whole table | `EXPLAIN` shows a sequential scan of a large table | the database schema | an index |
@@ -93,6 +93,10 @@ We measure each pattern beside the better way, most of them on small and on larg
 | Load a supplier's price list | **Bulk upsert,** creating or updating 100 products in a transaction: 102 queries in both | the log repeats an `INSERT ... ON CONFLICT` | Prisma 7 and 8 lack a call for it | no call in Prisma yet. One SQL statement, sent through Prisma |
 | Import a customer with 20 orders of one item each | **Nested create,** in one call: a query for each order and item, 44 in Prisma 7, 43 in Prisma 8, 5 with `pg` | one `INSERT` for each order and item | Prisma 7 and 8 are inefficient | one create and two bulk creates |
 | Sales by day: the number and sum of the orders of each of the last 30 days, as for a chart | **Adding up in the app:** all 14,400 orders of these days are read, for 30 rows | a statement that returns thousands of rows for a small answer | the app. Prisma 7 also lacks a call that groups by day, which Prisma 8 has in its SQL query builder | group in the database: Prisma 8's SQL query builder with a raw expression for the day, raw SQL in Prisma 7 |
+
+**To see whether a tool loads too much, we compare the bytes that the database sends, and not the rows.** `pg`, Prisma 8 and Prisma 7 with `relationJoins` can get related records as JSON within the row of their parent. Plain Prisma 7 gets each as a row of its own. So a product page comes as 8 rows in Prisma 7 and as one in the others, with the same records. Compared with `pg`, a difference in bytes of up to about a quarter says nothing. A larger one is a reason to look at the SQL: for the customers with their latest orders, Prisma 7 gets 9 times as many bytes as `pg`, because it loads all their orders ([more](architecture.md#queries-and-where-the-time-goes)). We also plan to count the records themselves, wherever they stand, beside those that the task needs.
+
+**In your own app,** the query log shows no bytes. Look there for a statement without a limit, or one that returns columns that your code never reads.
 
 **Who causes it?** Developers may expect an ORM to choose an efficient query for their call. So we compare the SQL that Prisma sends with SQL that an experienced developer would write to return exactly what the call asks for. For the nested create, that is 5 queries instead of 43, so the cause is Prisma.
 
@@ -208,6 +212,7 @@ await tx.execute(
 - **How to recognise it in your own app:** let PostgreSQL log every statement (`log_statement = 'all'`), send one request, and count them. Multiply that by the time that a `SELECT 1` takes from your app. If this is most of the response time, fewer statements help. `EXPLAIN` shows nothing, because each statement is fast, and no index helps.
 - **Cause of the loop:** both versions lack a feature. They have no call that takes another amount for each record, so the developer has to write a query in SQL.
 - **Cause of the other statements:** Prisma 7 is inefficient, because it reads the cart with three statements and the new order a second time. Prisma 8 is inefficient, too, because it puts a savepoint around a nested create. That is [by design](https://www.prisma.io/docs/orm/fundamentals/transactions): if the create fails, it leaves no rows, although the transaction goes on. Two separate creates avoid its two statements. For what remains, both lack a feature: a call that writes to several tables in one statement.
+- **Prisma 7's `update()` also returns the whole product,** with its description, which the checkout never uses. With 3 items, that is five sixths of all bytes that it gets. `select: { id: true }` avoids it, and so does the one update above. But it gained hardly anything measurable here. With large columns, such as long texts, it can matter more. Cause: the app, because the call can leave these columns out.
 - **What doesn't help:** `Promise.all` in the transaction, because one connection runs one statement at a time. Prisma 8 even tells you to await each call. Nor does one `updateMany` in Prisma 7 for all products with the same quantity: it locks them in another order, and with 10 checkouts at once, more than a fifth failed.
 - **When it gains little:** if the database is right beside the app, or if many buy the same product at once. Then each waits until the other's `COMMIT`. In tries, fewer calls sometimes helped there and sometimes not.
 - **What it costs:** the loop is easier to read, and the SQL needs a comment on the locks. TypeScript doesn't check the names in it.
@@ -216,7 +221,7 @@ await tx.execute(
 
 **The next order to pack has the same cause.** As the documentation leads to it, both versions of Prisma send four statements: `BEGIN`, a query that locks the oldest open order, an update, and `COMMIT`. One update with that query in its condition is enough. In the same tries, this took 2.3 ms instead of 6.6 with Prisma 7, and 3.0 instead of 7.3 with Prisma 8. `pg` took 2.0, and 5.6 in four steps. The cause is that Prisma lacks a feature: for the one update, the developer has to write the query that locks in SQL, in Prisma 8 as [a part of the call](architecture.md#a-transaction-with-several-statements). We measure this way beside the usual one, too.
 
-**For each task alone at 10 requests per second, the response time is divided** between the network, the database, the app's process, and a rest that these don't explain.
+**For each task alone at 10 requests per second, the response time is divided** between the network, the database, the app's process, and a rest that these don't explain. [The architecture](architecture.md#queries-and-where-the-time-goes) says how, and what the division can't show.
 
 **What limits the maximum of the whole shop isn't settled yet.** At a round trip of 5 ms, it was the 10 connections for every tool in all measurements so far. At 1 ms, when the shop had only three tasks, it was the app for both versions of Prisma, with few exceptions. In a short run of the grown shop with all tasks, it was mostly the connections, and for the category page the database. That run had steps of only 2 seconds, on a shared machine, so it doesn't prove what the limit is. It only shows that the result with three tasks can't be assumed for the whole shop. A full measurement has to settle it.
 
