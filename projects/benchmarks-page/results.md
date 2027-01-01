@@ -105,17 +105,46 @@ These are the thirteen slow patterns, and how each is stored:
 | Which part of the checkout's distance from `pg` comes from doing it in steps, and which from Prisma? | the way of `pg`: the slow way, in the same steps as Prisma, stands between its main way and Prisma's main way | everything else, and the nights |
 | Does a tool load more than another for the same task? | the tool, and with it the code. Compare the records loaded, beside those in the answer, and not the rows. A tool with more may load what the task doesn't need, or [work something out in the app](architecture.md#queries-and-where-the-time-goes) that another does in the database. If the records are the same, compare the bytes: a difference from `pg` of up to about a quarter says nothing, and a larger one is a reason to look at the columns in the SQL | the role, the size of the task, the request that was counted, and the size of the shop with its open orders. One night is enough, unless a version changes |
 | Does it get slow as the data or the traffic grows? | the young or the grown shop, the size of the task with the length of the histories in it, or the load | everything else, and the nights |
-| Has Prisma 8 become faster? | the run and the version | everything else. `pg` and Prisma 7 in the same runs show whether the machine changed |
+| Has Prisma 8 become faster? | the run and the version | everything else. `pg` and Prisma 7 in the same runs show whether the machine changed, and [the limits](#when-a-tool-counts-as-faster-or-slower) say from when on it is a change |
 
 - **Milliseconds are approximate,** because other programs use the same machine, and because users have other processors. Comparisons between the tools can be relied on from as many nights as [they need](architecture.md#where-the-tests-run).
 - **What is compared is the median of the last seven nights for each tool, and never a single night.** Within a night, one tool can meet a busy neighbour that another doesn't. Over several nights, that evens out, more or less, and each answer says how far its nights vary. A night without a valid figure is left out. After a release, its median begins anew.
 - **Our runs with different container engines or networks never go into one median or one line of a chart.** The network can slow down the connections to PostgreSQL, and [not for all tools alike](architecture.md#where-the-tests-run). If it changes, every median begins anew. Somebody else's run may have another engine: it is compared with ours only by [the number of queries and the ratio of Prisma 8 to Prisma 7](architecture.md#files).
-- **At the maximum and at 80% of it, each tool has another load.** So response times from these steps aren't compared between tools. The requests per second are.
+- **At the maximum and at 80% of it, each tool has another load.** So response times from these steps aren't compared between tools. The requests per second at the maximum are.
+- **From the step at 80%, a page shows two things:** on how many of the last seven nights the server held this load, and the median response time over the nights. It shows no p95 or p99. The load was *not held* on a night if over 1% of the requests failed, if the server ended, or if answers were delayed for over 2 seconds without a break, which the stored pauses show. A night with over 1% failed requests has no response time, so the number of nights always stands beside the median. The reason for this is that [a disturbance of the machine can be enough here](architecture.md#the-apps-test), with every tool.
 - **If the definition of a task changes, its line in the charts ends, and a new one begins.** If only the shares of the requests change, that is true for everything measured in the whole traffic, and not for the requests alone.
+
+## When a tool counts as faster or slower
+
+**A page calls a tool faster or slower only if the difference is larger than the limit for this kind of figure.** Otherwise it shows the figures and makes no claim. If it says "about the same", that means: no difference that we can rely on. A smaller one can still exist.
+
+| Figure | Limit | And at least |
+| --- | --- | --- |
+| Median response time, alone at 10 requests per second | 15% | 0.3 ms |
+| CPU time of a request | 30% | 0.3 ms |
+| Maximum throughput | 15% | |
+| p95 | no verdict | |
+
+A verdict is reached in this way:
+
+1. Take the median of the last seven nights for each of the two, from the same nights. The limits are worked out for seven. With fewer, such as in the first days after a release, there is no verdict yet.
+2. Divide the larger by the smaller. With a limit of 15%, the result has to be over 1.15.
+3. For a time, the difference must also be over 0.3 ms. For a task of 2 ms or more, the 15% say that already. For a shorter one, chance alone can move the difference by nearly as much.
+
+**The same limits hold for a change over time or between two releases.** There, the two medians come from different nights, and a busier week of the machine looks like a slower tool. So the ratio to `pg` in the same nights must have changed by more than the limit in percent, too.
+
+**Where the limits stand:** in the table above and, for all pages, in one place in the code, which works out the verdict. No page has a limit of its own. That code doesn't exist yet.
+
+**Figures that aren't in the table,** such as memory or the response times at 100 requests per second, have no limit yet, and so no verdict. The numbers of queries and records need none, because they don't vary with the machine. For the bytes, [a quarter](architecture.md#queries-and-where-the-time-goes) is the limit.
+
+**The limits are provisional.** They come from [seven full runs with an earlier set-up](architecture.md#where-the-tests-run), which had three of the tasks, and only a round trip of 1 ms for the tasks alone. They are worked out again when there are seven real nights.
+
+- **Why the CPU time has a wider limit:** it varied two to four times as much as the median response time.
+- **Why the p95 has no verdict:** it rests on the 13 to 15 slowest answers of a night, and its limit would have to be about 50%. That would hide almost every difference between the two versions of Prisma.
 
 ## What was observed is stored, and what follows from it isn't
 
-A rule may change later, and must then hold for past nights, too. Ratios, medians, the p95, how much results vary from night to night, what limited a server, and whether something is fast enough are therefore worked out when somebody asks. The one exception is pauses: what counts as one is decided on the night. This has to be stored, because nobody can measure a past night again:
+A rule may change later, and must then hold for past nights, too. Ratios, medians, the p95, how much results vary from night to night, what limited a server, whether it held a load, whether a tool counts as faster, and whether something is fast enough are therefore worked out when somebody asks. The one exception is pauses: what counts as one is decided on the night. This has to be stored, because nobody can measure a past night again:
 
 - **All response times as a count for narrow ranges,** each at most 1% wide, such as 4.00 to 4.04 ms. Any median or percentile follows from that.
 - **Each single value,** where something is measured several times in a run, such as 20 cold starts.
@@ -123,7 +152,7 @@ A rule may change later, and must then hold for past nights, too. Ratios, median
 - **The load that was reached:** requests per second, how many failed and why, and how late they were sent. At the maximum, how many were under way instead.
 - **The state of the machine in each step:** how busy the server's core, the database's cores and the sender of the requests were, how busy the sender's core was with everything that ran on it, and the round trip before and after. Whatever runs on that core can hold a tool back when it is full. At the maximum, also how often all connections were in use, and how often a query waited for one. With little traffic, asking the server for that would change its result.
 - **The time in the database and the CPU time of the app,** for each request alone with little traffic, and for slow queries. The time on the network isn't measured by itself. It follows from the round trip that was measured before and after the step, and the longest chain of queries. If a task is counted in several sizes, each chain counts by its share. For a request, [the three stand beside the mean response time](architecture.md#queries-and-where-the-time-goes), with the rest that they don't explain. They are means, because medians don't add up. For slow queries, the response time isn't divided.
-- **The reason for each missing figure.**
+- **The reason for each missing figure.** If over 1% of the requests of a step failed, its record will also have the state of the machine and the response times, which show where the failures came from. So far, it has neither. These response times are never shown as a result of the tool.
 
 **What limited a maximum** follows from the state of the machine, by [the rule in the architecture](architecture.md#the-apps-test).
 
@@ -144,7 +173,7 @@ A rule may change later, and must then hold for past nights, too. Ratios, median
 | The load is above 80% of the tool's maximum, so it wasn't measured | With this tool, a server is nearly full or too small for this load |
 | The server needed more than its memory | This task needs a larger server |
 | The tool returned wrong data | Don't rely on this version for the task |
-| Over 1% of the tool's requests failed, or its server ended | The tool fails at this load: how many requests failed, and on how many of the last seven nights. This is a result, and is shown where the figure would be |
+| Over 1% of the tool's requests failed, or its server ended | The tool fails at this load: how many requests failed, and on how many of the last seven nights. This is a result, and is shown where the figure would be. **At 80% of the tool's maximum,** only the number of nights on which the load was held is shown, and "fails" is said only if this happened on at least four of the seven |
 | Not installed: this build of Prisma couldn't be installed that night, while the others were measured | Nothing about its speed. The median leaves this night out |
 | The test itself failed: every tool failed, or `pg` answered wrongly | Nothing about the tool. The median leaves this night out. After seven such nights there is no figure |
 | Fewer than 200 answers in a night, too few for a p95, as for a slow query, or at 100 requests per second for a task with a share of 2% | Only the median is reliable |

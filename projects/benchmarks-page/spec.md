@@ -37,9 +37,10 @@ The shop's traffic consists of eight tasks. From "Add to cart" on, each also che
 
 **For each everyday task, and for the traffic as a whole, we measure:**
 
-- **Response time:** the median and the 95th percentile (p95, the time that 95% of the answers stay under). At 100 requests per second, tasks with a share of 2% show only the median. For the traffic as a whole at 10, it is worked out from the tasks.
+- **Response time:** the median and the 95th percentile (p95, the time that 95% of the answers stay under). At 100 requests per second, tasks with a share of 2% show only the median. For the traffic as a whole at 10, it is worked out from the tasks. At 80% of a tool's maximum, we show only the median.
 - **Maximum throughput:** the requests per second that one server answers at saturation, without those that failed. Each result names what limited it: the app's CPU core, the database, the number of connections, or that we don't know.
 - **Failed requests,** as a result of the tool. If over 1% fail at a load, the result shows that and no response time, because the answers that did arrive would flatter the tool.
+- **Whether the server held 80% of its maximum:** on how many of the last seven nights it did. It didn't if over 1% of the requests failed, or if answers were delayed for over 2 seconds without a break. A short disturbance of our machine can be enough for that, because a server has little reserve so near its maximum. So the result says that a tool fails at this load only if over 1% of its requests failed, or its server ended, on at least four of the seven nights.
 - **CPU time and number of queries,** because they say where Prisma's time goes. We count every statement that reaches the database, `BEGIN`, `COMMIT` and the login check included.
 
 **For the app as a whole, we measure:**
@@ -261,9 +262,9 @@ Our [present nightly check](../../README.md#every-night) of single calls stays a
 
 Each chart shows one runtime and has four lines: `pg`, Prisma 7, the last release of Prisma 8 at that time, and the newest unreleased build, which is drawn differently. The days of releases are marked. The faster options stand beside the chart.
 
-**Each point is the median of the last seven nights,** so that one busy night doesn't move the line much. After a release, its line begins anew, with the nights that it has. The line of the unreleased build mixes up to seven builds, so a change shows some days late. A night in which a tool failed is marked as such. A night in which the test itself failed is left out, and after seven of them, the line has a gap.
+**Each point is the median of the last seven nights,** so that one busy night doesn't move the line much. After a release, its line begins anew, with the nights that it has. The line of the unreleased build mixes up to seven builds, so a change shows some days late. A night in which a tool failed is marked as such, and at 80% of its maximum, a night in which the server didn't hold the load. A night in which the test itself failed is left out, and after seven of them, the line has a gap.
 
-**Milliseconds are approximate, and a comparison needs several nights.** Other programs use the same server as our machine, so a single night can be far off: in two full runs, one after the other, half of the maximum throughputs differed by up to 19%. How many nights are needed follows from versions that haven't changed: we work out how far the median of several nights still varies. The site shows a difference between tools as one only if it is larger than that, and each result shows how far it varies. In the charts, the ups and downs of unchanged versions are chance, and we don't call a change within them progress. If all lines move together, the machine has changed, and not Prisma.
+**Milliseconds are approximate, and a comparison needs several nights.** Other programs use the same server as our machine, so a single night can be far off: in two full runs, one after the other, half of the maximum throughputs differed by up to 19%. How many nights are needed follows from versions that haven't changed: we work out how far the median of several nights still varies. By a first estimate, medians of seven nights show large differences, and not changes of around 10% ([more](architecture.md#where-the-tests-run)). So the site calls a tool faster or slower only if the difference is larger than [the limit for this kind of figure](results.md#when-a-tool-counts-as-faster-or-slower), such as 15% for the maximum throughput. Below it, the site shows the figures and makes no claim, also about a change over time or between two releases. Each result shows how far it varies. In the charts, the ups and downs of unchanged versions are chance, and we don't call a change within them progress. If all lines move together, the machine has changed, and not Prisma.
 
 ## 6. Every result is public, can be shared and read by agents, and can be repeated
 
@@ -296,7 +297,7 @@ These problems that users report aren't measured either: a new connection for ea
 - **Open to change** is everything else, such as the loads, the other patterns and the acceptance limits.
 - **Decided later:** before the new page goes live, its name and address, and where links to the old results lead. Whether anything changes about the old results is decided only after our own measurements.
 - **The assumption that would sink the work** is that an app with similar queries under similar conditions performs similarly. We don't test it. Developers who measure their own app will show it.
-- **Not known yet:** how many nights a comparison needs. Nothing waits for that.
+- **Provisional:** how many nights a comparison needs, and [the limits](results.md#when-a-tool-counts-as-faster-or-slower) from which a tool counts as faster or slower. Both rest on seven runs within 13 hours, with an earlier set-up, and are worked out again from seven real nights.
 
 ## 10. Acceptance criteria
 
