@@ -121,9 +121,10 @@ test('the round trip to the database', async () => {
     const without = await measureRoundTrip(database);
     for (const ms of [1, 5]) {
       network.setRoundTrip(ms);
+      // It can be a little below, because the time without the delay is a measured one, too, and varies.
       isBetween(
         (await measureRoundTrip(database)) - without,
-        ms,
+        ms - 0.1,
         ms * 1.1 + 0.3,
         `added for ${ms} ms`,
       );
