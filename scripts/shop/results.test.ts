@@ -18,9 +18,11 @@ import {
 import {
   cpuOverTimeOf,
   failuresIn,
+  lastStepsOf,
   measurementsWithoutFigures,
   missingAfter,
   missingForKind,
+  type PlannedStep,
   stepsOf,
   stockOf,
   TooManyFailed,
@@ -370,6 +372,35 @@ test('only what the whole traffic does not send is warmed up by itself, directly
   assert.deepEqual(warmUpsOf(prepared).sort(), inBothShops(PACKING, ...withoutShare));
   // It leaves both requests out.
   assert.deepEqual(warmUpsOf(faster), []);
+});
+
+test('the ways that came later are measured after everything else, and change none of the steps before', () => {
+  const option = 'no lookup';
+  const withLastWay: Client = {
+    ...withOtherWay,
+    otherWays: {
+      ...withOtherWay.otherWays,
+      'add to cart': { role: 'faster option', option, code: 'x.ts' },
+    },
+  };
+  const shown = (steps: readonly PlannedStep[]) =>
+    steps.map(
+      ({ step, shopName, requests, way, seconds }) =>
+        `${step}, ${shopName}, ${requests.map(({ name }) => name)}, ${way?.option}, ${seconds}`,
+    );
+  assert.deepEqual(
+    shown(stepsOf(plan, withLastWay)).sort(),
+    shown(stepsOf(plan, withOtherWay)).sort(),
+  );
+  assert.deepEqual(lastStepsOf(plan, withOtherWay), []);
+  const [warmUp, maximum, inYoung, ...others] = shown(lastStepsOf(plan, withLastWay));
+  assert.deepEqual(
+    [warmUp, maximum, inYoung, ...others.sort()],
+    [
+      ...['warm-up, grown', 'alone, maximum, grown', 'warm-up, young'],
+      ...['alone, little traffic, grown', 'alone, little traffic, young'],
+    ].map((step) => `${step}, add to cart, ${option}, 1`),
+  );
 });
 
 test('another way of a request is measured alone beside the usual one, and a mistake in it takes only its figures', () => {

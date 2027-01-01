@@ -90,7 +90,13 @@ const SLOWER_WHEN_PREPARED: Task[] = [
   'next order to pack',
 ];
 
+const ordersInSql: Way = {
+  ...{ role: 'faster option', option: 'orders in raw SQL' },
+  code: 'shop/prisma7/other-ways.ts',
+};
+
 const fasterWaysFrom = (code: string): Record<string, Way> => ({
+  'add to cart': { role: 'faster option', option: 'no lookup', code },
   category: { role: 'faster option', option: 'links counted', code },
   checkout: { role: 'faster option', option: 'fewer calls', code },
   'next order to pack': { role: 'faster option', option: 'one statement', code },
@@ -164,13 +170,17 @@ export async function prepareClients(
     {
       tool: prisma7,
       way: { role: 'main', code: 'shop/prisma7/calls.ts' },
-      otherWays: fasterWaysFrom('shop/prisma7/other-ways.ts'),
-      slowQueries: {
-        slowWaysIn: 'shop/prisma7/slow-ways.ts',
-        ordersInSql: {
-          ...{ role: 'faster option', option: 'orders in raw SQL' },
+      otherWays: {
+        ...fasterWaysFrom('shop/prisma7/other-ways.ts'),
+        'customers with their latest orders': ordersInSql,
+        'product page': {
+          ...{ role: 'faster option', option: 'three reads at once' },
           code: 'shop/prisma7/other-ways.ts',
         },
+      },
+      slowQueries: {
+        slowWaysIn: 'shop/prisma7/slow-ways.ts',
+        ordersInSql,
         fasterWritesIn: 'shop/prisma7/other-ways.ts',
       },
       app: join(root, 'shop/prisma7/app.ts'),

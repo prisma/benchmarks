@@ -1,9 +1,48 @@
 import { CATEGORY_PAGE_SIZE, type Calls, CheckoutRefused, newOrderOf } from '../server.ts';
-import type { Order, PrismaClient } from './client/client.ts';
+import { type Order, Prisma, type PrismaClient } from './client/client.ts';
 
 /** Faster ways to do some of the tasks in calls.ts and more-calls.ts. */
 export const otherWaysOf = (prisma: PrismaClient) =>
   ({
+    /** The id is known, so no read has to wait for another. It takes three connections at the same moment. */
+    'three-reads-at-once': {
+      async product(id) {
+        const [product, pictures, reviews] = await Promise.all([
+          prisma.product.findUnique({ where: { id } }),
+          prisma.picture.findMany({ where: { productId: id }, orderBy: { position: 'asc' } }),
+          prisma.review.findMany({ where: { productId: id }, orderBy: { id: 'desc' }, take: 5 }),
+        ]);
+        return product && { ...product, pictures, reviews };
+      },
+    },
+
+    /**
+     * Doesn't ask first whether the product exists, because the foreign key refuses one that doesn't. Not inside a
+     * transaction: there, PostgreSQL refuses everything after the failed statement. A cart that doesn't exist would
+     * give the same error, but this one comes from the session.
+     */
+    'no-lookup': {
+      async addToCart(cartId, productId) {
+        try {
+          await prisma.cartItem.upsert({
+            where: { cartId_productId: { cartId, productId } },
+            create: { cartId, productId, quantity: 1 },
+            update: { quantity: { increment: 1 } },
+          });
+        } catch (error) {
+          if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+            return null;
+          }
+          throw error;
+        }
+        return prisma.cartItem.findMany({
+          where: { cartId },
+          orderBy: { productId: 'asc' },
+          include: { product: { select: { name: true, priceCents: true } } },
+        });
+      },
+    },
+
     /**
      * The total of a category counts the links between products and categories, and doesn't read the products.
      * Only for a list without any other condition on the product. Otherwise, the total is wrong.
@@ -90,8 +129,8 @@ export const otherWaysOf = (prisma: PrismaClient) =>
     },
 
     /**
-     * The latest orders of these customers in SQL. For customers with many orders, because one call with a limit
-     * loads them all into the app. It needs an index on customer and order id.
+     * The latest orders of these customers in SQL, because one call with a limit loads all their orders into the app.
+     * If customers have many, it needs an index on customer and order id.
      */
     'orders-in-raw-SQL': {
       async customerList(after, limit) {

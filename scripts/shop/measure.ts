@@ -42,10 +42,12 @@ import {
   writeRun,
 } from './results.ts';
 import {
+  lastStepsOf,
+  measureInFreshShops,
   measurementsWithoutFigures,
-  measureSlowQueries,
   measureSteps,
   missingAfter,
+  type PlannedStep,
   SERVER_MEMORY_GB,
   slowStepsOf,
   stepsOf,
@@ -212,18 +214,28 @@ await main(async () => {
     await ask('grown');
     await ask('young');
     await askSlow();
-    const slow = await shops
-      .grown((grown) => shops.young((young) => measureSlowQueries({ ...setting, grown, young })))
-      .catch((error: unknown) => {
-        // The figures of the other steps stay.
-        const missing = missingAfter(error);
-        console.error(`  The slow queries could not be measured: ${plainTextOf(missing.details)}`);
-        const steps = slowStepsOf(plan, client);
-        return measurementsWithoutFigures(client, plan, database.version, missing, steps);
-      });
+    const measureInCopies = async (what: string, steps: readonly PlannedStep[]) =>
+      steps.length === 0
+        ? []
+        : shops
+            .grown((grown) =>
+              shops.young((young) => measureInFreshShops({ ...setting, grown, young, steps })),
+            )
+            .catch((error: unknown) => {
+              // The figures of the other steps stay.
+              const missing = missingAfter(error);
+              console.error(`  ${what} could not be measured: ${plainTextOf(missing.details)}`);
+              return measurementsWithoutFigures(client, plan, database.version, missing, steps);
+            });
+    const slow = await measureInCopies('The slow queries', slowStepsOf(plan, client));
     await askSlow();
+    const last = await measureInCopies('The last better ways', lastStepsOf(plan, client));
+    if (last.length > 0) {
+      await ask('grown');
+      await ask('young');
+    }
     for (const { details } of slowProblems) console.error(`  ${details}`);
-    const all = withoutWrongCases([...counted, ...measured, ...slow], slowProblems);
+    const all = withoutWrongCases([...counted, ...measured, ...slow, ...last], slowProblems);
     return found.reduce((rest, { problems, ...how }) => {
       const where = [
         how.shopName === 'young' && 'In the young shop: ',
@@ -238,7 +250,7 @@ await main(async () => {
 
   const minutesOf = (client: Client) =>
     Math.ceil(
-      [...stepsOf(plan, client), ...slowStepsOf(plan, client)].reduce(
+      [...stepsOf(plan, client), ...slowStepsOf(plan, client), ...lastStepsOf(plan, client)].reduce(
         (sum, { seconds, leftOut }) => sum + (leftOut ? 0 : seconds),
         0,
       ) / 60,

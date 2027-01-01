@@ -22,7 +22,7 @@ import { postgresFromParent, rerunInNetworkOf, startMeasuredPostgres } from './p
 import { type CountedCase, countQueries, prepareToCount } from './queries.ts';
 import { type QueryLog, startQueryLog } from './query-log.ts';
 import type { Measurement } from './results.ts';
-import { measureSlowQueries } from './steps.ts';
+import { measureInFreshShops, slowStepsOf } from './steps.ts';
 import {
   type Load,
   type RequestKind,
@@ -178,9 +178,9 @@ async function measureCases(
         ...{ limits: { cores: [serverCore], memoryGb: 2 }, youngDatabaseUrl: young.url },
       });
       try {
-        return await measureSlowQueries({
+        return await measureInFreshShops({
           ...{ client, shop, database: both, generator, loadCore, plan, id: 'known' },
-          ...{ grown, young },
+          ...{ grown, young, steps: slowStepsOf(plan, client) },
         });
       } finally {
         shop.stop();

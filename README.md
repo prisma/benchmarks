@@ -238,7 +238,7 @@ The cause is that Prisma 8 sends the `'open'` in this query as a parameter. From
 
 ### Other ways to do a request
 
-For three tasks, a server with the plain calls also has another way, which gives the same result. We measure it alone, beside the usual one, to show what the better code gains. The traffic keeps the usual one, because the documentation of the tool leads to it.
+For six tasks, a server with the plain calls also has another way, which gives the same result. We measure it alone, beside the usual one, to show what the better code gains. The traffic keeps the usual one, because the documentation of the tool leads to it.
 
 | Task | Tool | Way | What is different | The code |
 |---|---|---|---|---|
@@ -246,6 +246,11 @@ For three tasks, a server with the plain calls also has another way, which gives
 | Checkout | Prisma 7 and 8 | fewer calls | Two creates instead of a nested one, and one update in SQL instead of one for each product | the same files |
 | Checkout | `pg` | same steps as Prisma | Each step is a statement of its own. This is slower, and shows how much of Prisma's distance from `pg` comes from the steps | `shop/pg/other-ways.ts` |
 | Next order to pack | Prisma 7 and 8 | one statement | One statement locks the order and changes it, without a transaction | `shop/prisma7/other-ways.ts`, `shop/prisma8/other-ways.ts` |
+| Add to cart | Prisma 7 and 8 | no lookup | It adds the product without asking first whether it exists, because the foreign key refuses one that doesn't | the same files |
+| Product page | Prisma 7 | three reads at once | The product, its pictures and its reviews are read at the same time, because the id is known | `shop/prisma7/other-ways.ts` |
+| Customers with their latest orders | Prisma 7 | orders in raw SQL | The database picks the latest 3 orders of each customer, and the app doesn't load them all. The [slow queries](#slow-queries) have it for customers with 1,000 orders each | `shop/prisma7/other-ways.ts` |
+
+**In "add to cart", the foreign key answers for the lookup.** Inside a transaction, this way doesn't fit, because PostgreSQL refuses everything after the failed statement. `pnpm shop:check` also adds a product while the same cart is checked out, and finds it in the order or in the cart.
 
 A request asks for such a way by its name, as in `POST /checkout/31?way=fewer-calls`. To add one, write it into `other-ways.ts`, and name it in `scripts/shop/results.ts` and `scripts/shop/clients.ts`.
 
@@ -314,10 +319,11 @@ One server after the other, in random order, goes through these steps, in the gr
 | Little traffic | each request alone, 10 times per second, in the grown and in the young shop, all in random order. Before that, the whole traffic goes to the young shop for 10 seconds, which don't count | 30 each |
 | Slow queries | each case of the [slow queries](#slow-queries) alone, in random order, but those that write after those that only read: 50 requests, 10 per second. Without the index on the customer and for the customers with 1,000 orders each, it is 1 per second, both ways and with every tool, because the slowest of them takes half a second. The moments are random, but at least half a second apart then, so that hardly any request waits for the one before. 100 products are added or loaded, and the sales of 30 days read, 5 times per second. The usual way of the five tasks that are there only for a pattern gets 250 requests | 5 to 50 |
 | Payments beside product pages | 10 product pages per second, and meanwhile 10 or 50 checkouts with a payment per second, in both ways. The times of both stand in a table of their own | 30 each |
+| The last other ways | "add to cart", the product page and the customers with their latest orders in their [other way](#other-ways-to-do-a-request), as in "Maximum" and "Little traffic", on fresh copies of both shops | 12 and 30 each |
 
 The slow queries and the payments run on fresh copies of both shops, so that every tool meets the same orders, however many it has placed before. Each case first gets 5 seconds of its own that don't count. One that writes gets a number of requests instead, 100 to 500 by its size, and the payments 150, so that a fast tool doesn't store more rows than a slow one and then work in larger tables. An index that a case adds or drops is as before for the next one. Those with many queries, such as the loops and the lookups, also run with 5 ms to the database, with the larger size.
 
-A faster option of a whole server goes through all but the step "Traffic". Another way to do a request is measured where that request is measured alone, on the same server. What the whole traffic doesn't send, the warm-up doesn't prepare either: these other ways, "All orders", "Order by tracking number", and a prepared query that the traffic leaves out. So each of them gets 5 seconds of its own in each shop, which don't count: in the grown shop directly before its maximum, and in the young shop before "Little traffic". The server opens the young shop only just before "Little traffic". Before all steps, another server of the same tool has [its queries counted](#count-the-queries), which takes some seconds.
+A faster option of a whole server goes through all but the step "Traffic". Another way to do a request is measured where that request is measured alone, on the same server. Three of them came later and run after all other steps, so that they change nothing for those. What the whole traffic doesn't send, the warm-up doesn't prepare either: these other ways, "All orders", "Order by tracking number", and a prepared query that the traffic leaves out. So each of them gets 5 seconds of its own in each shop, which don't count: in the grown shop directly before its maximum, and in the young shop before "Little traffic". The server opens the young shop only just before "Little traffic". Before all steps, another server of the same tool has [its queries counted](#count-the-queries), which takes some seconds.
 
 - **Requests arrive at random moments and don't wait for slow answers,** as with real users, and an answer's time counts from the moment when its request was due. If a server stands still for 300 ms, a program that waited for it would send nothing meanwhile, and its numbers would hide the stop. Only for the maximum are there always 32 requests under way.
 - **A server has one core and 2 GB of memory,** PostgreSQL has two cores, keeps its files in memory, and vacuums only before each step, so that no tool is slowed by the rows that it changed in earlier ones (`POSTGRES_SETTINGS` in `scripts/shop/database.ts`), and what sends the requests has the fourth core. The round trip is 1 ms unless a step says otherwise.

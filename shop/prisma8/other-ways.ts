@@ -4,8 +4,45 @@ import type { openDatabase } from './calls.ts';
 
 /** Faster ways to do some of the tasks in calls.ts and more-calls.ts. */
 export function otherWaysOf(db: ReturnType<typeof openDatabase>) {
-  const { Order, Product, ProductCategory } = db.orm.public;
+  const { CartItem, Order, Product, ProductCategory } = db.orm.public;
   return {
+    /**
+     * Doesn't ask first whether the product exists, because the foreign key refuses one that doesn't. Not inside a
+     * transaction: there, PostgreSQL refuses everything after the failed statement. A cart that doesn't exist would
+     * give the same error, but this one comes from the session.
+     */
+    'no-lookup': {
+      async addToCart(cartId, productId) {
+        try {
+          // `upsert()` can't add to the quantity that a line has. A checkout may delete the line between these two
+          // calls, so they are repeated until one of them has counted the product. Without `conflictOn`, a line that
+          // breaks another unique constraint would be skipped, too, and this would go on for ever.
+          let counted = 0;
+          while (counted === 0) {
+            counted = await CartItem.createAndCount([{ cartId, productId, quantity: 1 }], {
+              onConflict: 'skip',
+              conflictOn: ['cartId', 'productId'],
+            });
+            if (counted === 0) {
+              counted = await CartItem.where({ cartId, productId }).updateAndCount(
+                (i, { fns }) => ({ quantity: fns.add(i.quantity, 1) }),
+              );
+            }
+          }
+        } catch (error) {
+          // PostgreSQL's code for a foreign key that refuses.
+          if (error instanceof Error && 'sqlState' in error && error.sqlState === '23503') {
+            return null;
+          }
+          throw error;
+        }
+        return CartItem.where({ cartId })
+          .orderBy((i) => i.productId.asc())
+          .include('product', (product) => product.select('name', 'priceCents'))
+          .all();
+      },
+    },
+
     /**
      * The total of a category counts the links between products and categories, and doesn't read the products.
      * Only for a list without any other condition on the product. Otherwise, the total is wrong.
