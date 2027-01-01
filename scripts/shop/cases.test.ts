@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { indexesOf, slowCasesOf, slowQuestionsOf, withoutWrongCases } from './cases.ts';
 import type { Client } from './clients.ts';
 import { PLANS } from './plans.ts';
-import { type Measurement, plainTextOf } from './results.ts';
+import { type Measurement, plainTextOf, type Way } from './results.ts';
 import { describe, type PlannedStep, seedOf, slowStepsOf } from './steps.ts';
 import { type Load, type RequestKind, randomOf, type Stock, trafficOf } from './traffic.ts';
 
@@ -17,27 +17,32 @@ const client: Client = {
 };
 const plan = PLANS.full;
 const size = plan.sizes.grown;
-const stock: Stock = { size, nextCart: () => 1, useOpenOrder() {} };
+const stock: Stock = { size, nextCart: () => 1, useOpenOrder() {}, nextBatch: () => 1 };
 const trafficIn = (step: PlannedStep) => {
   const load = step.load as Load;
   const random = randomOf(seedOf('a run', step, load));
   return [...trafficOf(step.requests, load, step.seconds, stock, random, step.answers)];
 };
+const isMainWay = ({ way }: { readonly way?: Way }) => way === undefined || way.role === 'main';
+const isPayment = (requests: readonly RequestKind[]) =>
+  requests.some(({ name }) => name === 'check out with a payment');
+const READS = /^(customers|category|all orders|order by|sales)/;
+const WRITES = /^(add new|load a|import a)/;
 const pathOf = (next: RequestKind['next'] | undefined) => next?.(stock, randomOf('one')).path;
 
 test('each slow way has the better one beside it, in the same size and under the same conditions', () => {
   const all = slowCasesOf(client);
   const slow = all.filter(({ way }) => way?.role === 'slow way');
-  assert.equal(slow.length, 12);
-  for (const { request, taskSize, roundTripMs, perSecond, way } of slow) {
+  assert.equal(slow.length, 20);
+  for (const { request, taskSize, roundTripMs, perSecond, way, indexes } of slow) {
     const beside = all.filter(
       (each) =>
-        each.way === undefined &&
+        isMainWay(each) &&
         each.request.name === request.name &&
         each.taskSize.name === taskSize.name &&
         each.roundTripMs === roundTripMs &&
         each.perSecond === perSecond &&
-        each.indexes === 'those of the shop',
+        each.indexes === indexes,
     );
     assert.equal(beside.length, 1, `${way?.option}, ${taskSize.name}`);
   }
@@ -45,7 +50,7 @@ test('each slow way has the better one beside it, in the same size and under the
 
 test('each missing or better index has the same request beside it, with the indexes of the shop', () => {
   const all = slowCasesOf(client);
-  const others = all.filter(({ indexes }) => indexes !== 'those of the shop');
+  const others = all.filter((each) => isMainWay(each) && each.indexes !== 'those of the shop');
   assert.equal(others.length, 5);
   for (const other of others) {
     const beside = all.filter(
@@ -86,38 +91,68 @@ test('a server with a faster option does only the cases of the latest orders', (
 });
 
 test('the first client is asked for the right answer in the main way, unless the slow way returns more', () => {
-  for (const { asked, rightAnswer, way } of slowQuestionsOf(client, size)) {
+  const questions = slowQuestionsOf(client, size);
+  for (const { asked, rightAnswer, way } of questions) {
     const isOwn = way.option === 'no limit';
     assert.equal(rightAnswer.path.includes('way='), isOwn, asked.path);
-    assert.equal(rightAnswer.token, asked.token);
+    // Each payment has a cart of its own, and so a customer of its own.
+    if (!asked.path.startsWith('/paid-checkout')) assert.equal(rightAnswer.token, asked.token);
   }
+  const numbers = questions.flatMap(({ asked, rightAnswer }) =>
+    [asked, rightAnswer].flatMap(({ path }) => /(batch=|paid-checkout\/)\d+/.exec(path)?.[0] ?? []),
+  );
+  assert(numbers.length >= 20);
+  assert.equal(new Set(numbers).size, numbers.length);
+  const firstWrite = questions.findIndex(({ asked }) => asked.method === 'POST');
+  assert(questions.slice(firstWrite).every(({ asked }) => asked.method === 'POST'));
 });
 
 test('a case warms up first, and then gets its number of answers, none of which is due soon after another', () => {
-  const steps = slowStepsOf(plan, client);
+  const steps = slowStepsOf(plan, client).filter(({ requests }) => !isPayment(requests));
   for (const [i, step] of steps.entries()) {
     assert.equal(step.step, i % 2 === 0 ? 'warm-up' : 'slow queries');
     if (i % 2 === 0) assert.equal(steps[i + 1]?.requests[0], step.requests[0]);
     else {
       const moments = trafficIn(step).map(({ due }) => due / 1e6);
-      assert.equal(moments.length, 50);
+      const isUsualWayOfNewTask = step.way?.role === 'main' && step.roundTripMs === 1;
+      assert.equal(moments.length, isUsualWayOfNewTask ? 250 : 50);
       assert((moments.at(-1) ?? 0) < step.seconds);
-      const part = step.seconds / 50;
+      const part = step.seconds / moments.length;
       assert(moments.every((due, j) => j === 0 || due - (moments[j - 1] ?? 0) > part / 2 - 1e-5));
     }
   }
 });
 
+test('the payments come last, each beside product pages', () => {
+  const steps = slowStepsOf(plan, client);
+  const first = steps.findIndex(({ requests }) => isPayment(requests));
+  assert.equal(steps.length - first, 8);
+  const beside = steps.slice(first).filter(({ step }) => step !== 'warm-up');
+  assert.deepEqual(
+    beside.map(({ load }) => 'perSecond' in load && load.perSecond).sort(),
+    [20, 20, 60, 60],
+  );
+  for (const step of beside) {
+    const pages = trafficIn(step).filter(({ request }) => request.path.startsWith('/products/'));
+    assert(pages.length > 200 && pages.length < 400, String(pages.length));
+  }
+  const writes = steps.findIndex(({ requests }) => WRITES.test(requests[0]?.name ?? ''));
+  const reads = steps.findLastIndex(({ requests }) => READS.test(requests[0]?.name ?? ''));
+  assert(reads < writes && writes < first);
+});
+
 test('both ways of a case get the same requests at the same moments', () => {
   const steps = slowStepsOf(plan, client).filter(({ step }) => step === 'slow queries');
   const inSlowWay = steps.filter(({ way }) => way?.role === 'slow way');
-  assert.equal(inSlowWay.length, 12);
+  assert.equal(inSlowWay.length, 18);
   for (const slow of inSlowWay) {
     const better = steps.find(
       (each) =>
-        each.way === undefined &&
+        isMainWay(each) &&
         each.indexes === slow.indexes &&
-        each.seconds === slow.seconds &&
+        'perSecond' in each.load &&
+        'perSecond' in slow.load &&
+        each.load.perSecond === slow.load.perSecond &&
         each.roundTripMs === slow.roundTripMs &&
         each.requests[0]?.name === slow.requests[0]?.name &&
         each.taskSize?.name === slow.taskSize?.name,
@@ -126,8 +161,15 @@ test('both ways of a case get the same requests at the same moments', () => {
     const [one, other] = [slow, better].map(trafficIn);
     const label = `${slow.way?.option}, ${slow.taskSize?.name}`;
     assert.deepEqual(
-      one?.map(({ due, request }) => [due, request.token]),
-      other?.map(({ due, request }) => [due, request.token]),
+      one?.map(({ due }) => Math.round(due / 1000)),
+      // The usual way of a task that exists only for a pattern gets more of them.
+      other?.slice(0, one?.length).map(({ due }) => Math.round(due / 1000)),
+      label,
+    );
+    if (other?.length !== one?.length) continue;
+    assert.deepEqual(
+      one?.map(({ request }) => request.token),
+      other?.map(({ request }) => request.token),
       label,
     );
     // The others name a page in another way.
@@ -177,7 +219,7 @@ test('a wrong answer takes the figures of that way in all sizes, and no others',
     { question, reason: 'wrong answers', details: 'so and so' },
   ]);
   const without = left.filter(({ missing }) => missing);
-  assert.equal(without.length, 3);
+  assert.equal(without.length, 4);
   for (const { way, missing, figures } of without) {
     assert.equal(way.option, 'queries in a loop');
     assert.equal(figures, undefined);

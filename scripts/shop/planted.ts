@@ -18,13 +18,16 @@ import {
   slowProblemsOf,
 } from './answers.ts';
 import { type Client, prepareClients, type ShopServer, startShop, youngShopOf } from './clients.ts';
-import { ordersIn, prepareDatabase } from './database.ts';
+import { type FreshDatabase, ordersIn, prepareDatabase } from './database.ts';
+import type { Way } from './results.ts';
 import { productInOpenCart, tokenOf, trackingNumberOf } from './traffic.ts';
 
 const CUSTOMER = 3;
 const [firstAdded, secondAdded] = [1, 5].map((line) =>
   productInOpenCart(CHECK_SIZE, CUSTOMER, line),
 );
+/** Those of the large category come first. */
+const productOf = (n: number) => CHECK_SIZE.largeCategory + n;
 const lastSent = ordersIn(CHECK_SIZE) - CHECK_SIZE.openOrders;
 
 const trigger = (name: string, event: string, when: string, action: string) => `
@@ -36,7 +39,7 @@ const PLANTED = [
   {
     what: 'a wrong answer to each request',
     sql: `
-      update "Product" set description = 'planted' where id = 499;
+      update "Product" set description = 'planted' where id = ${productOf(499)};
       update "Picture" set alt = 'planted' where position = 1 and "productId" =
         (select max("productId") from "ProductCategory" where "categoryId" = 1);
       update "Product" set name = 'planted' where id = ${firstAdded};
@@ -54,7 +57,7 @@ const PLANTED = [
         'new."totalCents" = new."totalCents" + 1',
       )}`,
     expectedProblems: [
-      'GET /products/499',
+      `GET /products/${productOf(499)}`,
       'GET /categories/1?page=1',
       `GET /orders with the session token ${tokenOf(10)}`,
       `GET /customers?after=77 with the session token ${tokenOf(1)}`,
@@ -87,7 +90,7 @@ const PLANTED = [
       ${trigger(
         'planted_order',
         'before insert on "OrderItem"',
-        'new."productId" = 35',
+        `new."productId" = ${productOf(35)}`,
         'new."priceCents" = new."priceCents" + 1',
       )}`,
     expectedProblems: [
@@ -98,7 +101,12 @@ const PLANTED = [
   },
   {
     what: 'a failed checkout of a cart that changes meanwhile',
-    sql: trigger('planted', 'after update on "Product"', 'new.id = 872', `raise 'planted'`),
+    sql: trigger(
+      'planted',
+      'after update on "Product"',
+      `new.id = ${productOf(872)}`,
+      `raise 'planted'`,
+    ),
     expectedProblems: [
       'a product added to a cart during its checkout: all lines then in the order or the cart',
     ],
@@ -164,6 +172,9 @@ const clientWithWrongWays: Client = {
   slowQueries: {
     slowWaysIn: 'scripts/shop/planted-ways-app.ts',
     withoutCustomerIndex: { role: 'main', option: 'orders in a second statement', code: '' },
+    idsFirst: { role: 'faster option', option: 'ids first', code: '' },
+    ordersInSql: { role: 'faster option', option: 'orders in raw SQL', code: '' },
+    fasterWritesIn: 'scripts/shop/planted-ways-app.ts',
   },
   command: [process.execPath, join(root, 'scripts/shop/planted-ways-app.ts')],
 };
@@ -191,39 +202,63 @@ for (const [where, shopOf] of [
 }
 
 test('wrong slow ways are refused, each in every size, and the main ways beside them are not', async () => {
-  const withServerOf = <T>(client: Client, use: (shop: ShopServer) => Promise<T>) =>
-    withFreshDatabase(async ({ url }) => {
-      const shop = await startShop(client, url);
+  const withServerOf = <T>(
+    client: Client,
+    use: (shop: ShopServer, fresh: FreshDatabase) => Promise<T>,
+  ) =>
+    withFreshDatabase(async (fresh) => {
+      const shop = await startShop(client, fresh.url);
       try {
-        return await use(shop);
+        return await use(shop, fresh);
       } finally {
         shop.stop();
       }
     });
   const right = requireNoneUnexpected(
-    await withServerOf(reference, (shop) => slowAnswersOf(shop, CHECK_SIZE, 'rightAnswer')),
+    await withServerOf(reference, (shop, fresh) => slowAnswersOf(shop, fresh, 'rightAnswer')),
   );
   assert.deepEqual(
-    await withServerOf(reference, (shop) => slowProblemsOf(shop, CHECK_SIZE, right)),
+    await withServerOf(reference, (shop, fresh) => slowProblemsOf(shop, fresh, right)),
     [],
   );
-  const problems = await withServerOf(clientWithWrongWays, (shop) =>
-    slowProblemsOf(shop, CHECK_SIZE, right),
+  const problems = await withServerOf(clientWithWrongWays, (shop, fresh) =>
+    slowProblemsOf(shop, fresh, right),
   );
   const found = new Set(
     problems.map(({ question: { task, way }, reason }) => `${task}, ${way.option}, ${reason}`),
   );
   assert.deepEqual([...found].sort(), [
+    'add new products, creates in a loop, wrong answers',
     'all orders, concurrent lookups, wrong answers',
+    'all orders, ids first, wrong answers',
     'all orders, offset, wrong answers',
     'category, no limit, wrong answers',
+    'check out with a payment, payment in the transaction, wrong answers',
     'customers with their latest orders, no limit, wrong answers',
     'customers with their latest orders, orders in a second statement, wrong answers',
+    'customers with their latest orders, orders in raw SQL, wrong answers',
     'customers with their latest orders, queries in a loop, wrong answers',
+    'import a customer, three creates, wrong answers',
+    'load a price list, one SQL statement, wrong answers',
+    'sales by day, adding up in the app, wrong answers',
   ]);
-  const sizesOfLoop = problems.filter(
-    ({ question }) => question.way.option === 'queries in a loop',
-  );
-  assert(sizesOfLoop.some(({ answerName }) => answerName.includes('limit=10&')));
-  assert(sizesOfLoop.some(({ answerName }) => answerName.includes('limit=50&')));
+  const sizesFoundOf = (option: Way['option']) =>
+    problems
+      .filter(({ question }) => question.way.option === option)
+      .map(({ answerName }) => answerName);
+  const ofLongHistories = `after=${CHECK_SIZE.customers}&`;
+  const withLoop = sizesFoundOf('queries in a loop');
+  for (const size of ['limit=10&', 'limit=50&', ofLongHistories]) {
+    assert(
+      withLoop.some((name) => name.includes(size)),
+      size,
+    );
+  }
+  const withoutLimit = sizesFoundOf('no limit');
+  for (const size of ['/categories/21', ofLongHistories]) {
+    assert(
+      withoutLimit.some((name) => name.includes(size)),
+      size,
+    );
+  }
 });

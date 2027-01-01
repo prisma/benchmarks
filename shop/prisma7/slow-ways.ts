@@ -1,5 +1,6 @@
-import type { Calls } from '../server.ts';
+import { addUpByDay, type Calls, PaymentRefused } from '../server.ts';
 import type { PrismaClient } from './client/client.ts';
+import { placeOrder } from './more-calls.ts';
 
 /** Ways to do some of the tasks in calls.ts that make an app slow. */
 export const slowWaysOf = (prisma: PrismaClient) =>
@@ -81,5 +82,36 @@ export const slowWaysOf = (prisma: PrismaClient) =>
           })),
         );
       },
+    },
+
+    /** One create for each product. */
+    'creates-in-a-loop': {
+      async addProducts(products) {
+        for (const product of products) {
+          await prisma.product.create({ data: product });
+        }
+        return products.length;
+      },
+    },
+
+    /** Reads all orders of these days, and adds them up in the app. */
+    'adding-up-in-the-app': {
+      async salesByDay(from, until) {
+        const orders = await prisma.order.findMany({
+          where: { placedAt: { gte: from, lt: until } },
+          select: { placedAt: true, totalCents: true },
+        });
+        return addUpByDay(orders);
+      },
+    },
+
+    /** The transaction stays open, and keeps its connection, until the payment service has answered. */
+    'payment-in-the-transaction': {
+      checkoutWithPayment: (customerId, cartId, pay) =>
+        prisma.$transaction(async (tx) => {
+          const { order } = await placeOrder(tx, customerId, cartId, 'open');
+          if (!(await pay(order.totalCents))) throw new PaymentRefused();
+          return order;
+        }),
     },
   }) satisfies Calls['otherWays'];

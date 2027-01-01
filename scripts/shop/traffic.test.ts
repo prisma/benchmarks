@@ -19,7 +19,7 @@ const size: Size = {
   cartsToCheckOut: 2000,
   openOrders: 100,
 };
-const stock = { size, nextCart: () => 1, useOpenOrder() {} };
+const stock = { size, nextCart: () => 1, useOpenOrder() {}, nextBatch: () => 1 };
 const traffic = (seed: string) => [
   ...trafficOf(requests, { perSecond: 100 }, 1000, stock, randomOf(seed)),
 ];

@@ -97,7 +97,7 @@ with ordinary as (
 ), long_history as (
   -- All older than 30 days, so that what the shop sold in the last 30 days doesn't depend on long histories.
   select customers + customer as customer,
-    opened + (n * long_histories + customer) * (closed - interval '30 days' - opened) / ((1000 + 1) * long_histories) as at
+    opened + (n * long_histories + customer) * (closed - interval '30 days 1 minute' - opened) / ((1000 + 1) * long_histories) as at
   from size, generate_series(1, long_histories) customer, generate_series(1, 1000) n
 )
 select row_number() over (order by at, customer)::int as id, customer, at from (

@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { setTimeout } from 'node:timers/promises';
 import { poolState } from './pool.ts';
 
 const { SHOP_DATABASE_URL: databaseUrl = '', SHOP_YOUNG_DATABASE_URL: youngDatabaseUrl = '' } =
@@ -7,7 +8,9 @@ const { SHOP_DATABASE_URL: databaseUrl = '', SHOP_YOUNG_DATABASE_URL: youngDatab
 export const CATEGORY_PAGE_SIZE = 20;
 
 /** Opens the database at an address, and returns the calls to it. */
-export type OpenCalls = (databaseUrl: string) => Calls | Promise<Calls>;
+export type OpenCalls = (databaseUrl: string) => OpenedCalls | Promise<OpenedCalls>;
+/** Only the server with the main ways of a tool has the calls that are there for a pattern. */
+type OpenedCalls = Calls & Partial<MoreCalls>;
 
 /** What each tool has to do. The answers of all tools have the same fields. */
 export interface Calls {
@@ -30,12 +33,67 @@ export interface Calls {
   takeOrderToPack(): PromiseLike<object | null>;
   /** The latest orders, or those before an order, 20 if nothing else is asked for, each with its customer. */
   allOrders(before: number | undefined, limit: number): PromiseLike<object[]>;
-  /** The same by the number of the page. Only a slow way has it. */
+  /** The same by the number of the page. Only other ways have it. */
   allOrdersOnPage?(page: number): PromiseLike<object[]>;
   orderWithTrackingNumber(trackingNumber: string): PromiseLike<object | null>;
   /** Other ways to do some of these tasks, with the same results. A request names the one that it wants. */
-  readonly otherWays?: Readonly<Record<string, Partial<Calls>>>;
+  readonly otherWays?: Readonly<Record<string, Partial<Calls & MoreCalls>>>;
 }
+
+/** What each tool does only to show a pattern that makes an app slow. */
+export interface MoreCalls {
+  /** Returns how many it added. */
+  addProducts(products: readonly NewProduct[]): PromiseLike<number>;
+  /** Changes the names and prices of the products that are there, and adds the others. Returns how many are on the list. */
+  loadPriceList(lines: readonly PriceLine[]): PromiseLike<number>;
+  /** Stores a customer with all orders and their items, and returns the customer. */
+  importCustomer(customer: NewCustomer): PromiseLike<object>;
+  /** The number of orders on each day, in UTC, and their sum. */
+  salesByDay(from: Date, until: Date): PromiseLike<DayOfSales[]>;
+  /** The checkout, with a service that takes the payment. Throws `CheckoutRefused` and `PaymentRefused`. */
+  checkoutWithPayment(customerId: number, cartId: number, pay: Pay): PromiseLike<object>;
+}
+
+export interface NewProduct {
+  readonly sku: string;
+  readonly name: string;
+  readonly description: string;
+  readonly priceCents: number;
+  readonly stock: number;
+  readonly attributes: { readonly colour: string };
+}
+
+export type PriceLine = Pick<NewProduct, 'sku' | 'name' | 'description' | 'priceCents'>;
+
+export interface NewCustomer {
+  readonly email: string;
+  readonly name: string;
+  readonly city: string;
+  readonly country: string;
+  readonly orders: readonly {
+    readonly placedAt: Date;
+    readonly status: string;
+    readonly totalCents: number;
+    readonly items: readonly {
+      readonly productId: number;
+      readonly quantity: number;
+      readonly priceCents: number;
+    }[];
+  }[];
+}
+
+export interface DayOfSales {
+  /** Such as `2026-12-30`. */
+  readonly day: string;
+  readonly count: number;
+  /** SQL allows for a sum of nothing. */
+  readonly salesCents: number | null;
+}
+
+/** Asks the payment service for an amount, and says whether it was paid. */
+export type Pay = (totalCents: number) => Promise<boolean>;
+
+export class PaymentRefused extends Error {}
 
 interface Session {
   customerId: number;
@@ -62,6 +120,72 @@ export function newOrderOf(cart: readonly Line[]) {
   return { totalCents, items };
 }
 
+const PAYMENT_MS = 300;
+/** Stands for a service on the internet. */
+const payWith =
+  (card: string | null): Pay =>
+  async () => {
+    await setTimeout(PAYMENT_MS);
+    return card !== 'refused';
+  };
+
+// A real app would get these rows with the request. Here they follow from two numbers in its URL, because the load
+// generator sends no body. So every tool gets the same ones.
+const numbersUpTo = (count: number) => Array.from({ length: count }, (_, i) => i + 1);
+const skuOf = (product: number) => `SKU-${String(product).padStart(8, '0')}`;
+
+const productsOf = (batch: number, count: number): NewProduct[] =>
+  numbersUpTo(count).map((n) => ({
+    ...{ sku: `NEW-${batch}-${n}`, name: `New product ${n} of batch ${batch}` },
+    description: `What a customer reads about this product. `.repeat(12),
+    ...{ priceCents: 100 + n, stock: 1000, attributes: { colour: 'red' } },
+  }));
+
+/** The smallest shop has so many products, whose numbers begin at 1. */
+const PRODUCTS_IN_EACH_SHOP = 1000;
+
+/**
+ * Every second line is a product that the shop has: with 100 lines, batch n has the 50 products from 50n + 1 on, and
+ * begins again at 1 after the last one.
+ */
+const priceListOf = (batch: number, count: number): PriceLine[] =>
+  numbersUpTo(count).map((n) => ({
+    sku:
+      n % 2 === 0
+        ? skuOf(1 + (((batch * count + n) / 2 - 1) % PRODUCTS_IN_EACH_SHOP))
+        : `LIST-${batch}-${n}`,
+    ...{ name: `Product ${n} of price list ${batch}`, description: 'From a supplier.' },
+    priceCents: 200 + n,
+  }));
+
+const customerOf = (batch: number, orders: number): NewCustomer => ({
+  ...{ email: `imported${batch}@example.com`, name: `Imported customer ${batch}` },
+  ...{ city: 'City', country: 'Country' },
+  orders: numbersUpTo(orders).map((n) => ({
+    ...{ placedAt: new Date(Date.UTC(2020, 0, n)), status: 'delivered', totalCents: 2 * (100 + n) },
+    items: [{ productId: n, quantity: 2, priceCents: 100 + n }],
+  })),
+});
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Adds up the orders of each day in the app, for the slow way of `salesByDay`. */
+export function addUpByDay(
+  orders: readonly { placedAt: Date; totalCents: number }[],
+): DayOfSales[] {
+  const days = new Map<string, { count: number; salesCents: number }>();
+  for (const { placedAt, totalCents } of orders) {
+    const day = placedAt.toISOString().slice(0, 10);
+    const sales = days.get(day) ?? { count: 0, salesCents: 0 };
+    sales.count++;
+    sales.salesCents += totalCents;
+    days.set(day, sales);
+  }
+  return [...days]
+    .map(([day, sales]) => ({ day, ...sales }))
+    .sort((a, b) => (a.day < b.day ? -1 : 1));
+}
+
 interface ShopRequest {
   readonly method: string | undefined;
   readonly url: string | undefined;
@@ -78,9 +202,9 @@ async function sessionOf(calls: Calls, { authorization }: ShopRequest) {
 const YOUNG_PATH = '/young';
 
 interface Shops {
-  readonly main: Calls;
+  readonly main: OpenedCalls;
   /** Opens the young shop with the first request to it. */
-  young(): Calls | Promise<Calls>;
+  young(): OpenedCalls | Promise<OpenedCalls>;
 }
 
 type Answer = readonly [status: number, body: unknown];
@@ -102,7 +226,7 @@ async function route(shops: Shops, request: ShopRequest): Promise<Answer> {
     return [404, `This server has no way named "${way}". It has: ${known}`];
   }
   // Without the usual calls, so that a way fails for a task that it doesn't have, and isn't taken for the usual one.
-  const calls = { session: usual.session, ...other } as Calls;
+  const calls = { session: usual.session, ...other } as Calls & MoreCalls;
 
   if (page === 'GET products')
     return foundOr404(await calls.product(Number(id)), 'No such product');
@@ -113,6 +237,7 @@ async function route(shops: Shops, request: ShopRequest): Promise<Answer> {
   const session = await sessionOf(calls, request);
   if (session === undefined) return [401, 'Not logged in'];
   const { customerId, cartId } = session;
+  const [batch, count] = [numberOf('batch'), numberOf('count')];
 
   switch (page) {
     case 'POST cart':
@@ -135,6 +260,21 @@ async function route(shops: Shops, request: ShopRequest): Promise<Answer> {
       const before = searchParams.has('before') ? numberOf('before') : undefined;
       return [200, await calls.allOrders(before, numberOf('limit', 20))];
     }
+    case 'POST products':
+      return [201, { count: await calls.addProducts(productsOf(batch, count)) }];
+    case 'POST price-list':
+      return [200, { count: await calls.loadPriceList(priceListOf(batch, count)) }];
+    case 'POST customers':
+      return [201, await calls.importCustomer(customerOf(batch, count))];
+    case 'GET sales': {
+      const until = new Date(searchParams.get('until') ?? Date.now());
+      const from = new Date(until.getTime() - numberOf('days') * DAY_MS);
+      return [200, await calls.salesByDay(from, until)];
+    }
+    case 'POST paid-checkout': {
+      const pay = payWith(searchParams.get('card'));
+      return [201, await calls.checkoutWithPayment(customerId, Number(id), pay)];
+    }
     case 'GET tracking':
       return foundOr404(
         await calls.orderWithTrackingNumber(id),
@@ -149,6 +289,7 @@ async function answer(shops: Shops, request: ShopRequest): Promise<Answer> {
   try {
     return await route(shops, request);
   } catch (error) {
+    if (error instanceof PaymentRefused) return [402, 'The payment was refused'];
     if (error instanceof CheckoutRefused) return [409, 'This cart is empty or has changed'];
     console.error(error);
     return [500, String(error)];
@@ -196,6 +337,10 @@ function serveOnBun(shops: Shops, bun: Bun): void {
  *   POST /cart/<product id>, GET /orders, POST /checkout/<cart id>,
  *   and for the staff GET /customers?after=<id>&limit=<number>, GET /spending?after=<id>, POST /packing,
  *   GET /all-orders?before=<id>&limit=<number> and GET /tracking/<tracking number>.
+ * Only for the patterns that make an app slow (see `MoreCalls`), with rows that follow from the numbers:
+ *   POST /products?count=<number>&batch=<number>, POST /price-list?count=<number>&batch=<number>,
+ *   POST /customers?count=<number of orders>&batch=<number>, GET /sales?days=<number>&until=<day>,
+ *   and POST /paid-checkout/<cart id>, with `card=refused` for a payment that fails.
  * All but the first two need a session, as `authorization: Bearer <token>`. Who belongs to the staff isn't checked.
  * With `way=<name>` in the query of its URL, a request is done in another way, if the tool has one with this name.
  * GET /pool isn't part of the shop: it tells the measurement how busy the connections are.

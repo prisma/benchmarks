@@ -72,7 +72,8 @@ const customerListOf = (limit: number) => `
 // One statement, so it is a transaction by itself. A second checkout of the same cart waits for the
 // first one's `delete`, and then finds nothing. The products are locked in the order of their ids,
 // because two checkouts that lock the same ones in different orders would wait for each other.
-const CHECKOUT = `
+/** With a status, the order gets that one instead of the usual `open`. */
+export const checkoutWith = (status?: 'unpaid') => `
   with bought as (
     delete from "CartItem" i using "Cart" c
     where i."cartId" = c.id and c.id = $1 and c."customerId" = $2
@@ -84,14 +85,15 @@ const CHECKOUT = `
   ), sold as (
     update "Product" p set stock = p.stock - line.quantity from line where p.id = line."productId"
   ), placed as (
-    insert into "Order" ("customerId", "totalCents")
-    select $2, sum(quantity * "priceCents") from line having count(*) > 0
+    insert into "Order" ("customerId", "totalCents"${status ? ', status' : ''})
+    select $2, sum(quantity * "priceCents")${status ? `, '${status}'` : ''} from line having count(*) > 0
     returning *
   ), items as (
     insert into "OrderItem" ("orderId", "productId", quantity, "priceCents")
     select placed.id, "productId", quantity, "priceCents" from placed, line
   )
   select * from placed`;
+const CHECKOUT = checkoutWith();
 
 const SPENDING = `
   select c.*, json_build_object('count', count, 'cents', cents) orders

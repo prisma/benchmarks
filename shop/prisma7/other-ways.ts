@@ -1,7 +1,7 @@
 import { CATEGORY_PAGE_SIZE, type Calls, CheckoutRefused, newOrderOf } from '../server.ts';
 import type { Order, PrismaClient } from './client/client.ts';
 
-/** Faster ways to do three of the tasks in calls.ts. */
+/** Faster ways to do some of the tasks in calls.ts and more-calls.ts. */
 export const otherWaysOf = (prisma: PrismaClient) =>
   ({
     /**
@@ -87,5 +87,60 @@ export const otherWaysOf = (prisma: PrismaClient) =>
           returning *`;
         return order ?? null;
       },
+    },
+
+    /**
+     * The latest orders of these customers in SQL. For customers with many orders, because one call with a limit
+     * loads them all into the app. It needs an index on customer and order id.
+     */
+    'orders-in-raw-SQL': {
+      async customerList(after, limit) {
+        const customers = await prisma.customer.findMany({
+          where: { id: { gt: after } },
+          orderBy: { id: 'asc' },
+          take: limit,
+        });
+        const orders = await prisma.$queryRaw<Order[]>`
+          select o.* from unnest(${customers.map(({ id }) => id)}::int[]) as c(id)
+          cross join lateral (
+            select * from "Order" where "customerId" = c.id order by id desc limit 3
+          ) o
+          order by o.id desc`;
+        return customers.map((customer) => ({
+          ...customer,
+          orders: orders.filter(({ customerId }) => customerId === customer.id),
+        }));
+      },
+    },
+
+    /** The whole price list in one SQL statement. */
+    'one-SQL-statement': {
+      async loadPriceList(lines) {
+        return prisma.$executeRaw`
+          insert into "Product" (sku, name, description, "priceCents", stock, attributes)
+          select sku, name, description, "priceCents", 0, '{}'
+          from jsonb_to_recordset(${JSON.stringify(lines)}::jsonb)
+            as line (sku text, name text, description text, "priceCents" integer)
+          on conflict (sku) do update set name = excluded.name, "priceCents" = excluded."priceCents"`;
+      },
+    },
+
+    /** One create for the customer, and a bulk create each for the orders and for their items. */
+    'three-creates': {
+      importCustomer: ({ orders, ...customer }) =>
+        prisma.$transaction(async (tx) => {
+          const stored = await tx.customer.create({ data: customer });
+          // It returns the orders in the order in which they were given.
+          const created = await tx.order.createManyAndReturn({
+            data: orders.map(({ items: _, ...order }) => ({ ...order, customerId: stored.id })),
+            select: { id: true },
+          });
+          await tx.orderItem.createMany({
+            data: created.flatMap(({ id }, i) =>
+              (orders[i]?.items ?? []).map((item) => ({ ...item, orderId: id })),
+            ),
+          });
+          return stored;
+        }),
     },
   }) satisfies Calls['otherWays'];

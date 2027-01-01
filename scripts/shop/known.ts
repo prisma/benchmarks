@@ -63,7 +63,7 @@ async function measure(
   try {
     const readCpu = cpuReaderOf(server.pid ?? 0);
     const before = readCpu();
-    const stock = { size: CHECK_SIZE, nextCart: () => 1, useOpenOrder() {} };
+    const stock = { size: CHECK_SIZE, nextCart: () => 1, useOpenOrder() {}, nextBatch: () => 1 };
     const traffic = trafficOf([request], load, seconds, stock, randomOf('known'));
     const sent = await send(generator, [loadCore], server.url, traffic, load, seconds);
     assert.equal(sent.failedKinds.length, 0, sent.firstFailure);

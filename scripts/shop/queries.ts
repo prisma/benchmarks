@@ -29,6 +29,7 @@ import {
   type RequestKind,
   randomOf,
   SHARE_ADDED_AGAIN,
+  type Stock,
   tokenOf,
 } from './traffic.ts';
 
@@ -44,6 +45,10 @@ const HOLD_MS = 10;
  */
 const TIMES_BEFORE = 12;
 const TURNS_PER_CASE = TIMES_BEFORE + 2;
+/** The other requests and the check of the answers use carts below it. */
+const FIRST_CART_OF_SLOW_CASES = 1203;
+/** The check of the answers uses lower ones. */
+const FIRST_BATCH_COUNTED = 1_000_000;
 
 type TaskSize = NonNullable<Measurement['conditions']['taskSize']>;
 
@@ -94,7 +99,7 @@ function casesOf(size: Size, client: Client): Case[] {
       { next: () => ({ method: 'GET', path: '/orders', token: tokenOf(7), status: 200 }) },
     ],
   };
-  const stock = { size, nextCart: () => 1, useOpenOrder() {} };
+  const stock = { size, nextCart: () => 1, useOpenOrder() {}, nextBatch: () => 1 };
   const everyday = REQUESTS.flatMap((request) => {
     const planned = request.next(stock, randomOf(request.name));
     const cases = (several[request.name] ?? [{ next: () => planned }]).map((each) => ({
@@ -129,10 +134,18 @@ function casesOf(size: Size, client: Client): Case[] {
   );
   return [
     ...everyday,
-    ...[...slow.values()].map(({ request, taskSize, way: slowWay, indexes }): Case => {
-      const planned = request.next(stock, randomOf([request.name, taskSize.name].join()));
+    ...[...slow.values()].map(({ request, taskSize, way: slowWay, indexes }, i): Case => {
+      const next = (turn: number) => {
+        // No other request has its cart and its batch. Every cart has three items.
+        const own = i * TURNS_PER_CASE + turn;
+        const ownStock: Stock = {
+          ...{ ...stock, nextCart: () => FIRST_CART_OF_SLOW_CASES + 5 * own },
+          nextBatch: () => FIRST_BATCH_COUNTED + own,
+        };
+        return request.next(ownStock, randomOf([request.name, taskSize.name].join()));
+      };
       return {
-        ...{ request, taskSize, indexes, next: () => planned },
+        ...{ request, taskSize, indexes, next },
         ...(slowWay && { way: slowWay }),
       };
     }),

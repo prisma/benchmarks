@@ -53,6 +53,7 @@ const POOL_EVERY_MS = 100;
  * Raise the version when the results before and after can't be compared, also when a request gets a new
  * version. Other requests or shares alone don't need it, because those are stored.
  */
+const PAYMENTS = 'payments beside product pages';
 const WHOLE_TRAFFIC = { name: 'whole traffic', version: 2 } as const;
 
 export function missingAfter(error: unknown): Missing {
@@ -77,11 +78,18 @@ function countFailed(
   return { failed, sent: failed + count(kind), firstFailure: foreignText(firstFailure) };
 }
 
-/** How many requests failed, of all or of one kind, or nothing if none did. Throws if more than 1% did. */
-export function requireFewFailed(result: Failures, wanted?: number): FailedRequests | undefined {
+/**
+ * How many requests failed, of all or of one kind, or nothing if none did. Throws if more than 1% did, unless the
+ * failures are what the step shows.
+ */
+export function requireFewFailed(
+  result: Failures,
+  wanted?: number,
+  { showsFailures = false } = {},
+): FailedRequests | undefined {
   const requests = countFailed(result, wanted);
   const { failed, sent, firstFailure } = requests;
-  if (failed > sent * HIGHEST_SHARE_OF_FAILED) {
+  if (failed > sent * HIGHEST_SHARE_OF_FAILED && !showsFailures) {
     const message = `${failed} of ${sent} requests failed. The first: ${plainTextOf(firstFailure)}`;
     throw new TooManyFailed(message, requests, result);
   }
@@ -128,6 +136,10 @@ export interface Plan {
   /** For each case of a slow query: its warm-up, and how many answers it gets after that. */
   readonly caseWarmUpSeconds: number;
   readonly caseAnswers: number;
+  /** The same for the cases that get enough answers for a p95. */
+  readonly manyCaseAnswers: number;
+  /** For the payments beside product pages. */
+  readonly paymentSeconds: number;
 }
 
 export interface PlannedStep {
@@ -153,25 +165,57 @@ export interface PlannedStep {
 
 /** So few at once in the warm-up of a case that takes long that none waits 10 seconds for its turn, and has then failed. */
 const FEW_AT_ONCE = { atOnce: 4 };
+const RATE_OF_SHORT_CASES = 5;
 
-/** The cases of the slow queries in a random order, each directly after its own warm-up. */
-export const slowStepsOf = (plan: Plan, client: Client): PlannedStep[] =>
-  shuffled(slowCasesOf(client)).flatMap(
-    ({ request, perSecond, sameAs: _, ...one }): PlannedStep[] => {
+/**
+ * The cases of the slow queries, each directly after its own warm-up: in a random order those that only read, then those
+ * that write, and then the payments, which may leave much work behind.
+ */
+export const slowStepsOf = (plan: Plan, client: Client): PlannedStep[] => {
+  const all = slowCasesOf(client);
+  const inOrder = [
+    all.filter(({ writes }) => !writes),
+    all.filter(({ writes, beside }) => writes && !beside),
+    all.filter(({ beside }) => beside),
+  ].flatMap(shuffled);
+  return inOrder.flatMap(
+    ({
+      request,
+      perSecond,
+      beside,
+      hasManyAnswers,
+      sameAs: _,
+      writes: __,
+      ...one
+    }): PlannedStep[] => {
       const planned = { ...one, requests: [request] };
+      const answers = hasManyAnswers ? plan.manyCaseAnswers : plan.caseAnswers;
       return [
         {
           ...{ ...planned, step: 'warm-up', seconds: plan.caseWarmUpSeconds },
           onlyPrepares: 'the next step',
-          load: perSecond < 10 ? FEW_AT_ONCE : AS_MANY_AS_POSSIBLE,
+          load: perSecond < RATE_OF_SHORT_CASES ? FEW_AT_ONCE : AS_MANY_AS_POSSIBLE,
         },
-        {
-          ...{ ...planned, step: 'slow queries', load: { perSecond } },
-          ...{ answers: plan.caseAnswers, seconds: plan.caseAnswers / perSecond },
-        },
+        beside
+          ? {
+              ...{ ...planned, step: PAYMENTS },
+              requests: [
+                { ...beside.request, share: beside.perSecond },
+                { ...request, share: perSecond },
+              ],
+              ...{
+                load: { perSecond: beside.perSecond + perSecond },
+                seconds: plan.paymentSeconds,
+              },
+            }
+          : {
+              ...{ ...planned, step: 'slow queries', load: { perSecond } },
+              ...{ answers, seconds: answers / perSecond },
+            },
       ];
     },
   );
+};
 
 export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
   const { way, requestsAlone, requestsWithOptionOnlyAlone = [], otherWays = {} } = client;
@@ -340,6 +384,7 @@ const usedUpError = (what: string, all: number) =>
 function stockOf(size: Size): Stock {
   let carts = 0;
   let packed = 0;
+  let batches = 0;
   return {
     size,
     nextCart() {
@@ -350,6 +395,7 @@ function stockOf(size: Size): Stock {
       if (packed === size.openOrders) throw usedUpError('open orders', size.openOrders);
       packed++;
     },
+    nextBatch: () => ++batches,
   };
 }
 
@@ -417,7 +463,9 @@ async function measuringOf(setting: MeasuringOptions) {
     // leaves the indexes as they are when few pages have changed.
     await rows.query('vacuum (index_cleanup on)');
     database.network.setRoundTrip(roundTripMs);
-    const withStatements = step === 'alone, little traffic' || step === 'slow queries';
+    const showsFailures = step === PAYMENTS;
+    const withStatements =
+      step === 'alone, little traffic' || step === 'slow queries' || showsFailures;
     if (withStatements) await trackStatements(rows, 'top');
     const before = await measureRoundTrip(rows);
     if (withStatements) await rows.query('select pg_stat_statements_reset()');
@@ -443,7 +491,7 @@ async function measuringOf(setting: MeasuringOptions) {
       stopWatching(),
     );
     if (!isRunning(shop.pid)) throw new ToolFailed(await shop.howItEnded());
-    const failedRequests = requireFewFailed(sent);
+    const failedRequests = requireFewFailed(sent, undefined, { showsFailures });
     const connections = await states?.counts();
     const [first, last] = [course[0] ?? read(), read()];
 
@@ -562,11 +610,12 @@ async function measuringOf(setting: MeasuringOptions) {
           maximum = figures.perSecond;
         }
         measurements.push({ ...whole, start, figures });
+        const showsFailures = planned.step === PAYMENTS;
         for (const [kind, each] of within.entries()) {
           measurements.push({
             ...each,
             start,
-            ...figuresOfKind(sent, kind, load, figures.perSecond),
+            ...figuresOfKind(sent, kind, load, figures.perSecond, showsFailures),
           });
         }
       } catch (error) {
@@ -714,9 +763,10 @@ function figuresOfKind(
   kind: number,
   load: Load,
   allPerSecond: number,
+  showsFailures: boolean,
 ): Pick<Measurement, 'figures' | 'missing'> {
   try {
-    const failedRequests = requireFewFailed(sent, kind);
+    const failedRequests = requireFewFailed(sent, kind, { showsFailures });
     const some = onlyKind(sent, kind);
     const perSecond = (allPerSecond * some.end.length) / sent.end.length;
     return {

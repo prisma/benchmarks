@@ -202,7 +202,7 @@ export function clientTable(
 export const numberAndChain = (queries: number, longestChain: number) =>
   `${queries}, ${longestChain}`;
 
-/** An option is that of a whole server or that of a single request. Each of these two knows only its own kind. */
+/** An option is that of a whole server or that of a single request. */
 const serverOptionOf = ({ way }: Measurement) => (isWayOfOneRequest(way) ? undefined : way.option);
 const requestOptionOf = ({ way }: Measurement) => (isWayOfOneRequest(way) ? way.option : undefined);
 
@@ -328,24 +328,40 @@ function slowQueryTablesOf({ measurements }: Run): string[] {
     ].join();
   };
   const all = measurements
-    .filter(isSlowCase)
+    // All requests of the payments together say nothing that their two kinds don't.
+    .filter((each) => isSlowCase(each) && each.task.shares === undefined)
     .sort((a, b) => placeOf(a).localeCompare(placeOf(b), 'en', { numeric: true }));
   const timed = all.filter((each) => !isCounting(each));
   const counted = all.filter(isCounting);
+  const besidePages = timed.filter(({ step }) => step !== 'slow queries');
   const labelOf = (each: Measurement) =>
     `${caseLabelOf(each)}, ${'perSecond' in each.load ? each.load.perSecond : '?'} per second, ${each.conditions.roundTripMs} ms to the database`;
   return [
-    ...(timed.length === 0
+    ...(timed.length === besidePages.length
       ? []
       : [
           tableOf(
             'Slow queries, each way alone: median response time, CPU time of the server and time in the database, in ms',
-            timed,
+            timed.filter(({ step }) => step === 'slow queries'),
             labelOf,
             ({ responseTimes, cpuMsPerRequest: cpu, databaseMsPerRequest: database }) =>
               responseTimes?.length && cpu !== undefined && database !== undefined
                 ? [quantileOf(responseTimes, 0.5), cpu, database].map(digits).join(', ')
                 : undefined,
+          ),
+        ]),
+    ...(besidePages.length === 0
+      ? []
+      : [
+          tableOf(
+            'Payments beside 10 product pages per second: median response time and p95 of each of the two, in ms. Here, the requests that fail are a result, too',
+            besidePages,
+            (each) =>
+              [each.task.name, requestOptionOf(each), each.conditions.taskSize?.name]
+                .filter(Boolean)
+                .join(', '),
+            ({ responseTimes }) =>
+              responseTimes?.length ? medianAndP95Of(responseTimes) : undefined,
           ),
         ]),
     ...(counted.length === 0
@@ -459,7 +475,8 @@ function shopsNoteOf({ measurements }: Run): string {
 }
 
 function timedTablesOf(run: Run): string[] {
-  const isWhole = ({ step, task }: Measurement) => task.shares !== undefined && step !== 'warm-up';
+  const isWhole = (each: Measurement) =>
+    each.task.shares !== undefined && each.step !== 'warm-up' && !isSlowCase(each);
   const isAlone = ({ step }: Measurement) => step.startsWith('alone');
   const isMaximum = ({ step }: Measurement) => step.endsWith('maximum');
   const isMaximumOfTable = (each: Measurement) =>

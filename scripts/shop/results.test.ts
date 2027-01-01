@@ -42,7 +42,7 @@ const plan = {
     trafficSeconds: 1,
   },
   aloneSeconds: 1,
-  ...{ caseWarmUpSeconds: 1, caseAnswers: 50 },
+  ...{ caseWarmUpSeconds: 1, caseAnswers: 50, manyCaseAnswers: 50, paymentSeconds: 1 },
 };
 /** As if every step had been measured, with a median of `ms`. */
 const measured = (one: Client, ms: number) =>
@@ -295,7 +295,10 @@ test('a request that has the option only alone is sent so only alone, and the re
       stepsOf(plan, prepared)
         .filter(({ step, onlyPrepares }) => !onlyPrepares && step.startsWith('alone') === isAlone)
         .flatMap(({ requests }) => requests.filter(({ name }) => name === PACKING))
-        .map(({ next }) => next({ size, nextCart: () => 1, useOpenOrder() {} }, () => 0).path),
+        .map(
+          ({ next }) =>
+            next({ size, nextCart: () => 1, useOpenOrder() {}, nextBatch: () => 1 }, () => 0).path,
+        ),
     );
   assert.deepEqual([...pathsIn(true)], ['/packing?way=prepared-queries']);
   assert.deepEqual([...pathsIn(false)], ['/packing']);
