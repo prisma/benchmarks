@@ -207,12 +207,12 @@ All but the first two also look up the session, in a query of its own. At the en
 pnpm shop:count              # the queries of each request, in the young and in the grown shop: about 3 minutes
 ```
 
-**This shows why a request takes its time:** how many queries a tool sends for it, how many of them wait for each other, and how many rows the database looks at. `pnpm shop:measure` counts them, too, so that they stand beside the times, and then `pnpm shop:show` also divides the time of each request. The command needs only Docker or Podman. What it counts doesn't depend on how fast a machine is, so you can compare your numbers with ours.
+**This shows why a request takes its time:** how many queries a tool sends for it, how many of them wait for each other, and how many rows the database looks at. `pnpm shop:measure` counts them, too, so that they stand beside the times, and then `pnpm shop:show` also divides the time of each request. The command needs Docker or Podman, and measures no time, so it needs no Linux, no free processor cores and no administrator rights. So far, we have run it only on Linux with Podman. What it counts doesn't depend on how fast a machine is, so you can compare your numbers with ours.
 
-- **Every statement counts** that reaches PostgreSQL, also `BEGIN`, `COMMIT`, savepoints, and the query that looks up the session. The checkout is counted for 1 to 5 items, and "Add to cart" for a product that is already in the cart and for a new one. "My orders" is counted for a customer with about as many orders as the average. Without any orders, Prisma 7 sends fewer queries.
+- **Every statement counts** that reaches PostgreSQL, also `BEGIN`, `COMMIT`, savepoints, and the query that looks up the session. The checkout is counted for 1 to 5 items, and "Add to cart" for a product that is already in the cart and for a new one. "My orders" is counted for a customer with about as many orders as the average. A new shop also has customers without orders, one in ten, and for them Prisma 7 sends fewer queries.
 - **The longest chain** is the number of statements of which each waits for the answer to the one before. An app waits for the network as many times. Two queries that are sent at the same moment wait only once.
 - **How we find it:** a small proxy, `scripts/shop/query-log.ts`, stands between the server and PostgreSQL, and holds each answer back for 10 ms. A statement that needs an earlier answer can only be sent after that one has arrived, and one that doesn't is sent before. If an app stood still for so long, we could find a chain that is too long, but never one that is too short. So each request is counted twice, and the shorter chain is taken.
-- **How we know that no query is missed:** PostgreSQL counts them, too, and the command fails if the two numbers differ.
+- **How we know that no query is missed:** PostgreSQL counts them, too, and a request for which the two numbers differ gets no figures.
 - **The rows that the database looked at** are those that its scans read in tables and indexes, also the ones that a filter removed. They follow from the plan that PostgreSQL chose, and it chooses by statistics from a random sample. So they can differ a little between two runs, or a lot, if it takes another plan. The number of queries, the chain and the rows returned don't change unless the code or the version does.
 - **The results** have the SQL of each statement, in the order in which they were sent. To find out what a new version changed, compare two files.
 
@@ -244,10 +244,10 @@ pnpm shop:show <file>        # the tables of an earlier run
 
 | Part | What it is |
 |---|---|
-| Distance | the longest chain of statements, times the round trip to the database, as measured before and after the step. We add 1 ms, and the way there takes some time by itself, so it was 1.2 ms in a short run |
+| Distance | the longest chain of statements, times the round trip to the database, as measured before and after the step. We add 1 ms. In a short run, it was 1.2 ms, because the smallest query also takes some time by itself, up to 0.3 ms, for the network's software, PostgreSQL and the program that measures it. For "My orders" with Prisma 7, it is a little too long in the young shop, because we take that of a customer who has orders. In the grown shop, nearly all have some by then, from the checkouts before |
 | Database | the time that PostgreSQL reports for planning and running them |
 | App | the CPU time of the server, which is the work of the tool, of the web server, and of JSON |
-| The rest | what these three don't explain: in that run, about 0.8 ms for each request, such as for its way to the server and back. The rest can be less than zero, because the other parts also count work that no answer waits for, such as collecting garbage between two requests, and both of two queries that run at the same moment |
+| The rest | what these three don't explain: in that run, about 0.8 ms for each request, such as for its way to the server and back. A small rest doesn't prove that nothing is missing, because the three are not exact. The rest can be less than zero, because the other parts also count work that no answer waits for, such as collecting garbage between two requests, and both of two queries that run at the same moment |
 
 **One run can't rank the tools.** On our test machine, half of the maximum throughputs differed by up to 19% between two full runs, and one by 82%. Compare the medians of several runs.
 

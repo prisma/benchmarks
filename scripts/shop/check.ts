@@ -4,7 +4,7 @@ import { answersOf, CHECK_SIZE, problemsOf, requireNoneUnexpected } from './answ
 import { prepareClients, startShop } from './clients.ts';
 import { prepareDatabase } from './database.ts';
 import { schemaDifferencesOf } from './descriptions.ts';
-import { countQueries, prepareToCount } from './queries.ts';
+import { caseNameOf, countQueries, prepareToCount } from './queries.ts';
 import { startQueryLog } from './query-log.ts';
 import { clientTable, numberAndChain } from './tables.ts';
 
@@ -37,14 +37,26 @@ await main(async () => {
       try {
         const answers = await answersOf(shop, fresh);
         expected ??= requireNoneUnexpected(answers);
-        const counted = await countQueries(shop, log, fresh);
+        const cases = await countQueries(shop, log, fresh);
+        const uncounted = cases.find(({ missing }) => missing);
+        if (uncounted) {
+          throw new Error(
+            `The queries of "${caseNameOf(uncounted)}" could not be counted: ${uncounted.missing?.details}`,
+          );
+        }
         columns.push({
           name: client.name.replace(/ on (\w+) .*/, ', $1'),
           cells: Object.fromEntries(
-            counted.map(({ request, taskSize, statements, longestChain }) => [
-              [request.name, taskSize?.name].filter(Boolean).join(', '),
-              numberAndChain(statements.length, longestChain),
-            ]),
+            cases.flatMap(({ counted, ...each }) =>
+              counted
+                ? [
+                    [
+                      caseNameOf(each),
+                      numberAndChain(counted.statements.length, counted.longestChain),
+                    ],
+                  ]
+                : [],
+            ),
           ),
         });
         return problemsOf(expected, answers).map(({ details }) => details);

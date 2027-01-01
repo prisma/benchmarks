@@ -34,6 +34,9 @@ export interface QueryLog {
   close(): void;
 }
 
+/** How long a statement may take to be answered after the app itself has answered. */
+const ANSWER_TIMEOUT_MS = 10_000;
+
 const startsWithType = (buffer: Buffer) => String.fromCharCode(buffer[0] ?? 0);
 
 /** Cuts a stream into the messages of the protocol. Each has a type, its length, and a body. */
@@ -71,7 +74,24 @@ const noticeIn = (body: Buffer) =>
     .find((field) => field.startsWith('M'))
     ?.slice(1) ?? '';
 
-export async function startQueryLog(databaseUrl: string): Promise<QueryLog> {
+/** What `auto_explain` reports in a notice, if it is one of its own. */
+function reportIn(body: Buffer): { sql: string; plan: PlanNode } | undefined {
+  const notice = noticeIn(body);
+  const start = notice.indexOf('plan:\n');
+  if (start < 0) return undefined;
+  try {
+    const { 'Query Text': sql, Plan: plan } = JSON.parse(notice.slice(start + 6));
+    return { sql, plan };
+  } catch {
+    // Its statement then has no plan, which `countQueries` refuses.
+    return undefined;
+  }
+}
+
+export async function startQueryLog(
+  databaseUrl: string,
+  timeoutMs = ANSWER_TIMEOUT_MS,
+): Promise<QueryLog> {
   const { hostname, port } = new URL(databaseUrl);
   let holdMs = 0;
   let noted: SentStatement[] = [];
@@ -116,19 +136,17 @@ export async function startQueryLog(databaseUrl: string): Promise<QueryLog> {
       'data',
       messagesOf((type, body, whole) => {
         if (type === 'N') {
-          const notice = noticeIn(body);
-          const start = notice.indexOf('plan:\n');
-          if (start >= 0) {
-            const { 'Query Text': sql, Plan } = JSON.parse(notice.slice(start + 6));
-            const i = withoutPlan.findIndex((each) => each.sql === sql);
+          const report = reportIn(body);
+          if (report) {
+            const i = withoutPlan.findIndex(({ sql }) => sql === report.sql);
             const [found] = i < 0 ? [] : withoutPlan.splice(0, i + 1).slice(-1);
-            if (found) found.plan = Plan;
+            if (found) found.plan = report.plan;
             return;
           }
         }
         if (type === 'D' && waiting[0]) waiting[0].rowsReturned++;
-        // Done, with an error, or empty.
-        if ('CEI'.includes(type)) done.push(...waiting.splice(0, 1));
+        // Done, with an error, empty, or with only the first rows, because the app asked for no more.
+        if ('CEIs'.includes(type)) done.push(...waiting.splice(0, 1));
         const answered = type === 'Z' ? done : [];
         if (type === 'Z') done = [];
         const copy = Buffer.from(whole);
@@ -149,11 +167,26 @@ export async function startQueryLog(databaseUrl: string): Promise<QueryLog> {
     through: (url) => Object.assign(new URL(url), { host: `127.0.0.1:${ownPort}` }).href,
     async record(ms, use) {
       holdMs = ms;
-      noted = [];
-      await use();
-      while (noted.some(({ answeredAt }) => answeredAt === undefined)) await sleep(1);
-      holdMs = 0;
-      return noted;
+      const statements: SentStatement[] = [];
+      noted = statements;
+      try {
+        await use();
+        const deadline = performance.now() + timeoutMs;
+        for (;;) {
+          const open = statements.find(({ answeredAt }) => answeredAt === undefined);
+          if (open === undefined) return statements;
+          if (performance.now() > deadline) {
+            throw new Error(
+              `PostgreSQL's answer to this statement didn't come within ${timeoutMs / 1000} seconds, or our query log doesn't know its kind: ${open.sql}`,
+            );
+          }
+          await sleep(1);
+        }
+      } finally {
+        holdMs = 0;
+        // What is still sent belongs to nobody.
+        noted = [];
+      }
     },
     close() {
       server.close();

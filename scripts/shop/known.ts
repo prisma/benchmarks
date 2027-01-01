@@ -17,7 +17,7 @@ import { type FreshDatabase, prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator, send } from './load.ts';
 import { measureRoundTrip } from './network.ts';
 import { pausesOf } from './pauses.ts';
-import { countQueries, prepareToCount } from './queries.ts';
+import { type CountedCase, countQueries, prepareToCount } from './queries.ts';
 import { type QueryLog, startQueryLog } from './query-log.ts';
 import {
   type Load,
@@ -169,15 +169,23 @@ test('planted queries, in a chain and side by side', async () => {
         log.close();
       }
     });
-  const numbersOf = async (app: string) =>
+  const numbersIn = (cases: readonly CountedCase[]) =>
     new Map(
-      (await withApp(app, countQueries)).map(({ request, statements, longestChain }) => [
+      cases.map(({ request, counted }) => [
         request.name,
-        [statements.length, longestChain],
+        [counted?.statements.length, counted?.longestChain],
       ]),
     );
-  const usual = await numbersOf('shop/pg/app.ts');
-  const planted = await numbersOf(PLANTED_APP);
+  const usual = numbersIn(await withApp('shop/pg/app.ts', countQueries));
+  const plantedCases = await withApp(PLANTED_APP, countQueries);
+  const planted = numbersIn(plantedCases);
+  // The request that fails has no numbers, and the one after it does.
+  assert.deepEqual(
+    plantedCases.flatMap(({ request, missing }) =>
+      missing ? [[request.name, missing.reason]] : [],
+    ),
+    [['all orders', 'the tool failed']],
+  );
   for (const { name, path, without, withPlanted } of [
     { name: 'product page', path: '/products/1', without: [1, 1], withPlanted: [2, 2] },
     { name: 'category', path: '/categories/1?page=1', without: [1, 1], withPlanted: [2, 1] },

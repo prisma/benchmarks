@@ -54,7 +54,7 @@ const SEED_TIMEOUT_MS = 10 * 60_000;
 /** Calls `use` with a fresh copy of the shop, so that every client finds the same rows and the same next ids. */
 export type WithFreshDatabase = <T>(use: (fresh: FreshDatabase) => Promise<T>) => Promise<T>;
 
-/** Starts PostgreSQL, so that it can count statements (see statements.ts), and fills the shop. */
+/** Starts PostgreSQL, so that it can count statements (see queries.ts), and fills the shop. */
 export const prepareDatabase = (size: Size): Promise<WithFreshDatabase> =>
   fill(
     startPostgres({
@@ -75,37 +75,60 @@ export const POSTGRES_SETTINGS = {
   'pg_stat_statements.track_planning': 'on',
 };
 
-export interface MeasuredDatabase<Name extends string = Size['name']> {
+const postgresWithSettings = [
+  'postgres',
+  ...Object.entries(POSTGRES_SETTINGS).flatMap((each) => ['-c', each.join('=')]),
+];
+
+/** Shops of several sizes in one PostgreSQL. */
+export interface FilledShops<Name extends string = Size['name']> {
   readonly shops: Record<Name, WithFreshDatabase>;
-  readonly network: Network;
-  readonly pid: number;
   /** Such as `PostgreSQL 18.7`. */
   readonly version: string;
   readonly container: Run['databaseContainer'];
 }
+
+export interface MeasuredDatabase<Name extends string = Size['name']> extends FilledShops<Name> {
+  readonly network: Network;
+  readonly pid: number;
+}
+
+/**
+ * With the settings of a measurement, but at the published port and on any core, so that it also works where no
+ * time can be measured, such as with Docker on a Mac.
+ */
+export const prepareShops = <Name extends string>(
+  sizes: Record<Name, Size>,
+): Promise<FilledShops<Name>> => fillAll(startPostgres({ command: postgresWithSettings }), sizes);
 
 /** Like `prepareDatabase`, but for measuring: with the files in memory, on the given cores, and on a network that can be delayed. */
 export async function prepareMeasuredDatabase<Name extends string>(
   sizes: Record<Name, Size>,
   cores: number[],
 ): Promise<MeasuredDatabase<Name>> {
-  const settings = Object.entries(POSTGRES_SETTINGS).flatMap((each) => ['-c', each.join('=')]);
   const url = new URL(
     startPostgres({
       runOptions: ['--tmpfs', '/var/lib/postgresql:rw,size=4g', '--entrypoint', 'taskset'],
-      command: ['--cpu-list', cores.join(), 'docker-entrypoint.sh', 'postgres', ...settings],
+      command: ['--cpu-list', cores.join(), 'docker-entrypoint.sh', ...postgresWithSettings],
     }),
   );
   const pid = Number(inspectPostgres('{{.State.Pid}}'));
   const network = networkOf(pid);
   if (network.address !== undefined) url.host = network.address;
-  const { rows } = await (await connectWhenReady(url.href)).query('show server_version');
+  return { ...(await fillAll(url.href, sizes)), network, pid };
+}
+
+async function fillAll<Name extends string>(
+  url: string,
+  sizes: Record<Name, Size>,
+): Promise<FilledShops<Name>> {
+  const { rows } = await (await connectWhenReady(url)).query('show server_version');
   const version = `PostgreSQL ${rows[0].server_version.split(' ')[0]}`;
   const shops: Record<string, WithFreshDatabase> = {};
   for (const [name, size] of Object.entries<Size>(sizes)) {
-    shops[name] = await fill(url.href, size, name);
+    shops[name] = await fill(url, size, name);
   }
-  return { shops, network, pid, version, container: containerOfPostgres() };
+  return { shops, version, container: containerOfPostgres() };
 }
 
 /** `name` tells the shops in one PostgreSQL apart. */

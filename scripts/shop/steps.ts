@@ -243,7 +243,7 @@ export async function trackStatements(database: pg.Client, track: 'top' | 'none'
 
 const usedUpError = (what: string, all: number) =>
   new Error(
-    `The benchmark ran out of ${what}: all ${all} have been used. Raise their number in scripts/shop/measure.ts.`,
+    `The benchmark ran out of ${what}: all ${all} have been used. Raise their number in scripts/shop/plans.ts.`,
   );
 
 /** Hands out each cart and each open order once. */

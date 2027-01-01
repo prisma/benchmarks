@@ -1,4 +1,4 @@
-/** The shop on `pg` with planted queries, whose number and longest chain `known.ts` expects. */
+/** The shop on `pg` with planted queries, whose number and longest chain `known.ts` expects, and a planted failure. */
 import { callsOf, openPool } from '../../shop/pg/calls.ts';
 import { serve } from '../../shop/server.ts';
 
@@ -22,6 +22,9 @@ await serve((databaseUrl) => {
       await query();
       await query();
       return found;
+    },
+    async allOrders() {
+      throw new Error('planted');
     },
     async orderWithTrackingNumber(trackingNumber) {
       for (let i = 0; i < 5; i++) await query();

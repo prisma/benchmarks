@@ -1,10 +1,10 @@
 /** Counts the queries of each request, as a full measurement does, but without the rest of it. */
 import { join } from 'node:path';
 import { output } from '../builds.ts';
-import { allowedCores, main, requireNode, requireOnlyRun } from '../tools.ts';
+import { main, requireNode, requireOnlyRun } from '../tools.ts';
 import { aboutRun } from './about.ts';
 import { prepareClients } from './clients.ts';
-import { prepareMeasuredDatabase } from './database.ts';
+import { prepareShops } from './database.ts';
 import { PLANS } from './plans.ts';
 import { measureQueries } from './queries.ts';
 import { type Measurement, readRun, writeRun } from './results.ts';
@@ -15,7 +15,7 @@ await main(async () => {
   await requireOnlyRun();
   const builds = process.argv.slice(2);
   const clients = await prepareClients(builds.length > 0 ? builds : ['latest']);
-  const database = await prepareMeasuredDatabase(PLANS.full.sizes, allowedCores.slice(0, 2));
+  const database = await prepareShops(PLANS.full.sizes);
   const about = await aboutRun(clients, database);
   const measurements: Measurement[] = [];
   const sqlTexts: Record<string, string> = {};

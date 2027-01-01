@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { type Client, type ShopServer, startShop, ToolFailed, youngShopOf } from './clients.ts';
-import type { FreshDatabase, MeasuredDatabase, Size } from './database.ts';
+import type { FilledShops, FreshDatabase, Size } from './database.ts';
 import {
   longestChainOf,
   type QueryLog,
@@ -10,7 +10,7 @@ import {
   startQueryLog,
 } from './query-log.ts';
 import type { Measurement, Missing, Queries } from './results.ts';
-import { describe, missingAfter, type Plan, trackStatements } from './steps.ts';
+import { describe, missingAfter, type Plan, trackStatements, waitUntilIdle } from './steps.ts';
 import {
   type PlannedRequest,
   productInOpenCart,
@@ -81,10 +81,19 @@ function casesOf(size: Size, pathsAlone: ShopServer['pathsAlone']): Case[] {
   });
 }
 
-export interface Counted extends Pick<Case, 'request' | 'taskSize'> {
+interface Counted {
   readonly statements: readonly SentStatement[];
   readonly longestChain: number;
 }
+
+/** Either what was counted, or why it couldn't be. */
+export interface CountedCase extends Pick<Case, 'request' | 'taskSize'> {
+  readonly counted?: Counted;
+  readonly missing?: Missing;
+}
+
+export const caseNameOf = ({ request, taskSize }: Pick<Case, 'request' | 'taskSize'>) =>
+  [request.name, taskSize?.name].filter(Boolean).join(', ');
 
 /** Lets PostgreSQL report what `countQueries` needs, to all servers that connect to this database later. */
 export async function prepareToCount({ url, database }: FreshDatabase): Promise<void> {
@@ -118,50 +127,75 @@ async function countedByPostgres(database: pg.Client): Promise<number> {
 const textsOf = (statements: readonly SentStatement[]) =>
   JSON.stringify(statements.map(({ sql }) => sql).sort());
 
-/** What a server that reaches its database through `log` sends for each request, one at a time. */
+/** What a server that reaches its database through `log` sends for a request, which is made one at a time. */
+async function countCase(
+  one: Case,
+  shop: ShopServer,
+  log: QueryLog,
+  database: pg.Client,
+): Promise<Counted> {
+  const name = caseNameOf(one);
+  const ask = async (turn: number) => {
+    const { method, path, token, status } = one.next(turn);
+    const reply = await shop.ask(method, path, token);
+    if (reply.status !== status) {
+      throw new ToolFailed(
+        `${method} ${path} answered with ${reply.status} instead of ${status} while its queries were counted: ${JSON.stringify(reply.body)}`,
+      );
+    }
+  };
+  const record = async (turn: number): Promise<Counted> => {
+    await database.query('select pg_stat_statements_reset()');
+    const statements = await log.record(HOLD_MS, () => ask(turn));
+    const expected = await countedByPostgres(database);
+    if (statements.length !== expected) {
+      throw new Error(
+        `"${name}" sent ${statements.length} statements by our query log, and ${expected} by PostgreSQL's own count.`,
+      );
+    }
+    const unexplained = statements.find(
+      ({ sql, plan }) => !plan && /^\s*(select|insert|update|delete|with)\b/i.test(sql),
+    );
+    if (unexplained) throw new Error(`PostgreSQL gave no plan for: ${unexplained.sql}`);
+    return { statements, longestChain: longestChainOf(statements) };
+  };
+  for (let turn = 0; turn < TIMES_BEFORE; turn++) await ask(turn);
+  const first = await record(TIMES_BEFORE);
+  const second = await record(TIMES_BEFORE + 1);
+  if (textsOf(first.statements) !== textsOf(second.statements)) {
+    throw new Error(`"${name}" sent other statements the second time, so they can't be counted.`);
+  }
+  // If the app stood still for a moment, a statement seems to have waited for another. So a chain can be found
+  // too long, but never too short.
+  return first.longestChain <= second.longestChain ? first : second;
+}
+
+/** Counts the queries of each request. One that fails doesn't keep the others from being counted. */
 export async function countQueries(
   shop: ShopServer,
   log: QueryLog,
   { database, size }: FreshDatabase,
-): Promise<Counted[]> {
-  const counted: Counted[] = [];
-  for (const { next, ...about } of casesOf(size, shop.pathsAlone)) {
-    const name = [about.request.name, about.taskSize?.name].filter(Boolean).join(', ');
-    const ask = async (turn: number) => {
-      const { method, path, token, status } = next(turn);
-      const reply = await shop.ask(method, path, token);
-      if (reply.status !== status) {
-        throw new ToolFailed(
-          `${method} ${path} answered with ${reply.status} instead of ${status} while its queries were counted: ${JSON.stringify(reply.body)}`,
-        );
-      }
-    };
-    const record = async (turn: number) => {
-      await database.query('select pg_stat_statements_reset()');
-      const statements = await log.record(HOLD_MS, () => ask(turn));
-      const expected = await countedByPostgres(database);
-      if (statements.length !== expected) {
-        throw new Error(
-          `"${name}" sent ${statements.length} statements by our query log, and ${expected} by PostgreSQL's own count.`,
-        );
-      }
-      const unexplained = statements.find(
-        ({ sql, plan }) => !plan && /^\s*(select|insert|update|delete|with)\b/i.test(sql),
-      );
-      if (unexplained) throw new Error(`PostgreSQL gave no plan for: ${unexplained.sql}`);
-      return { statements, longestChain: longestChainOf(statements) };
-    };
-    for (let turn = 0; turn < TIMES_BEFORE; turn++) await ask(turn);
-    const one = await record(TIMES_BEFORE);
-    const another = await record(TIMES_BEFORE + 1);
-    if (textsOf(one.statements) !== textsOf(another.statements)) {
-      throw new Error(`"${name}" sent other statements the second time, so they can't be counted.`);
+): Promise<CountedCase[]> {
+  const results: CountedCase[] = [];
+  /** Set once the server doesn't come to rest any more. Its late statements would be counted for the next request. */
+  let stuck: Missing | undefined;
+  for (const one of casesOf(size, shop.pathsAlone)) {
+    const { request, taskSize } = one;
+    const about = { request, ...(taskSize && { taskSize }) };
+    if (stuck) {
+      results.push({ ...about, missing: stuck });
+      continue;
     }
-    // If the app stood still for a moment, a statement seems to have waited for another. So a chain can be found
-    // too long, but never too short.
-    counted.push({ ...about, ...(one.longestChain <= another.longestChain ? one : another) });
+    try {
+      results.push({ ...about, counted: await countCase(one, shop, log, database) });
+    } catch (error) {
+      const missing = missingAfter(error);
+      console.error(`  ${caseNameOf(one)}: ${missing.details}`);
+      results.push({ ...about, missing });
+      if (!(await waitUntilIdle([shop], { seconds: 5 }))) stuck = missing;
+    }
   }
-  return counted;
+  return results;
 }
 
 const idOf = (sql: string) => createHash('sha256').update(sql).digest('hex').slice(0, 12);
@@ -185,7 +219,7 @@ interface CountedQueries {
 export async function measureQueries(
   client: Client,
   plan: Plan,
-  { shops, version }: MeasuredDatabase,
+  { shops, version }: FilledShops,
 ): Promise<CountedQueries> {
   const recordOf = (shopName: Size['name'], { request, taskSize }: Omit<Case, 'next'>) => {
     const load = { atOnce: 1 };
@@ -226,11 +260,14 @@ export async function measureQueries(
     const start = new Date().toISOString();
     return {
       measurements: (['grown', 'young'] as const).flatMap((name) =>
-        counted[name].map((each) => ({ ...recordOf(name, each), start, figures: figuresOf(each) })),
+        counted[name].map(({ counted: found, missing, ...each }) => ({
+          ...{ ...recordOf(name, each), start },
+          ...(found ? { figures: figuresOf(found) } : missing && { missing }),
+        })),
       ),
       sqlTexts: Object.fromEntries(
-        [...counted.grown, ...counted.young].flatMap(({ statements }) =>
-          statements.map(({ sql }) => [idOf(sql), sql]),
+        [...counted.grown, ...counted.young].flatMap(({ counted: found }) =>
+          (found?.statements ?? []).map(({ sql }) => [idOf(sql), sql]),
         ),
       ),
     };

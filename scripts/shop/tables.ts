@@ -263,10 +263,11 @@ function queryTablesOf({ measurements }: Run): string[] {
                 one.task.name === each.task.name &&
                 one.conditions.shop.name === each.conditions.shop.name,
             );
+            if (same.some(({ missing }) => missing)) return 'its queries were not counted';
             const parts = partsOf(each, same);
             if (parts === undefined) return undefined;
             const { all, distance, database, app, rest } = parts;
-            return `${digits(all)} = ${[distance, database, app].map(digits).join(' + ')} + ${rest.toFixed(2)}`;
+            return `${digits(all)} = ${[distance, database, app].map(digits).join(' + ')} ${rest < 0 ? '-' : '+'} ${Math.abs(rest).toFixed(2)}`;
           }),
         ];
   const numbersOf = ({ queries }: Figures) =>
