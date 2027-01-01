@@ -132,7 +132,7 @@ The rule doesn't fit the long-running transaction, because its SQL is fine. What
 - **For a busy server whose CPU core is the limit, the loop is cheaper from about 130 orders on,** because the call then needs more CPU time. We conclude that from the CPU time, and haven't measured the maximum throughput. At 5 ms, the CPU time is nearly the same.
 - **In Prisma 8, the call is always better:** 5 ms with every length of history, if there is an index on customer and order id.
 
-**What to write instead in Prisma 7: only the orders in raw SQL.** With an index on customer and order id, this took 5 ms and 1 ms of CPU time with every length of history, and 17 to 19 ms at a round trip of 5 ms. It changes no other call:
+**What to write instead in Prisma 7: only the orders in raw SQL.** With an index on customer and order id, this took 5 ms and 1 ms of CPU time with every length of history, and 17 to 19 ms at a round trip of 5 ms. With only the index on the customer, it took 13 to 18 ms with 1,000 orders each, at a round trip of 1 ms. It changes no other call:
 
 ```ts
 // Prisma 7. Needs @@index([customerId, id]) on Order.
@@ -147,7 +147,7 @@ const list = customers.map((customer) => ({ ...customer, orders: orders.filter((
 **Or switch on the preview feature `relationJoins`,** and keep the one call. With the same index, it took 4 ms and 1 ms of CPU time. But it changes every call that loads related records. A far page by offset gets about ten times slower with it, 22 ms instead of 2.3, for [the same reason as in Prisma 8](#a-later-page-by-its-number-in-prisma-8). For such a list, set `relationLoadStrategy: 'query'` in the call, which brings back the usual way.
 
 - **What raw SQL costs:** TypeScript doesn't check the names in it, and it needs a change when the table gets another name.
-- **Without that index,** both are still much cheaper for the app, but the database sorts all orders of each customer. With 1,000 orders each, raw SQL then took 13 to 18 ms, and `relationJoins` over 100.
+- **Without the index on customer and order id,** both are still much cheaper for the app, but the database sorts all orders of each customer. With 1,000 orders each, `relationJoins` then took over 100 ms.
 - **The loop with all its queries at once,** with `Promise.all`, took 11 ms, but 4 ms of CPU time, and one such answer takes all 10 connections.
 - **What the figures are:** they are from a try, and not from a night. The nights will also measure the loop with 1,000 orders each, and in Prisma 7 the orders in raw SQL, with [the shop's usual index](architecture.md#cases-and-new-servers). The figures are medians of two turns with 25 requests each, and of one turn for raw SQL and `Promise.all`, one at a time, with the web server, on Node, at a round trip of 1 ms and with the index on customer and order id, on a shared machine ([in full](architecture.md#the-loop-and-the-one-call-with-long-histories)).
 
@@ -170,7 +170,7 @@ const orders = await Order.where((o) => o.id.in(rows.map(({ id }) => id)))
 - **If the list is sorted by something else,** such as the date, add the id as the second column in both calls. Otherwise, two orders of the same moment can change places between the pages, and one is shown twice or never.
 - **What it costs:** the second call waits for the first, so it takes one more round trip to the database. If an order is deleted between the two calls, the page has one less.
 - **Whom it can meet:** far pages of every list with an offset and an `include`. It costs more, the more belongs to each row: page 50 of one customer's orders, 10 on a page with their items and products, took 6.5 ms, and 1.8 in this way. In our shop, "my orders" shows only the latest 10, so it isn't affected. The category page is, but hardly on its first pages ([more](architecture.md#a-later-page-by-offset-with-related-records)).
-- **What the figures are:** medians of 60 calls in each of two tries, one at a time, without an added round trip and without the web server, on a shared machine. They are from these tries, and not from a night.
+- **What the figures are:** medians of 60 calls in each of two tries, one at a time, without an added round trip and without the web server, on a shared machine. They are from these tries, and not from a night. The nights will also measure the ids first ([the cases](architecture.md#cases-and-new-servers)).
 
 ## 3. `pg` and Prisma 7 beside every result
 
