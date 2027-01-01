@@ -12,6 +12,7 @@
     "shop:check": "node scripts/shop/check.ts",
     "shop:test-check": "node --test scripts/shop/planted.ts",
     "shop:measure": "node scripts/shop/measure.ts",
+    "shop:count": "node scripts/shop/count.ts",
     "shop:test-measure": "node --test scripts/shop/known.ts",
     "shop:show": "node scripts/shop/show.ts",
     "lint": "biome check . --error-on-warnings",

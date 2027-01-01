@@ -1,0 +1,245 @@
+import { createHash } from 'node:crypto';
+import type pg from 'pg';
+import { type Client, type ShopServer, startShop, ToolFailed, youngShopOf } from './clients.ts';
+import type { FreshDatabase, MeasuredDatabase, Size } from './database.ts';
+import {
+  longestChainOf,
+  type QueryLog,
+  rowsLookedAtIn,
+  type SentStatement,
+  startQueryLog,
+} from './query-log.ts';
+import type { Measurement, Missing, Queries } from './results.ts';
+import { describe, missingAfter, type Plan, trackStatements } from './steps.ts';
+import {
+  type PlannedRequest,
+  productInOpenCart,
+  REQUESTS,
+  type RequestKind,
+  randomOf,
+  SHARE_ADDED_AGAIN,
+  tokenOf,
+} from './traffic.ts';
+
+/**
+ * How long each answer of PostgreSQL is held back. It has to be longer than an app needs between two statements
+ * that don't wait for each other.
+ */
+const HOLD_MS = 10;
+/**
+ * A new connection also asks other things. And from the sixth time on that it runs a prepared statement, PostgreSQL
+ * may choose another plan, which then stays. A request may use two connections in turn, so this is twice as often.
+ */
+const TIMES_BEFORE = 12;
+
+type TaskSize = NonNullable<Measurement['conditions']['taskSize']>;
+
+interface Case {
+  readonly request: RequestKind;
+  readonly taskSize?: TaskSize;
+  /** Each turn has a cart of its own, because a checkout empties it. */
+  next(turn: number): PlannedRequest;
+}
+
+/** Each request, and where the number of queries depends on what is in the cart, each kind of cart. */
+function casesOf(size: Size, pathsAlone: ShopServer['pathsAlone']): Case[] {
+  const post = (path: string, customer: number, status: number): PlannedRequest => {
+    return { method: 'POST', path, token: tokenOf(customer), status };
+  };
+  // Carts 31, 36 and so on have one item, 32, 37 and so on two. The check of the answers uses those before.
+  const withItems = (items: number, turn: number) => 30 + items + 5 * turn;
+  const add = (line: number, from: number) => (turn: number) => {
+    const customer = from + withItems(1, turn);
+    return post(`/cart/${productInOpenCart(size, customer, line)}`, customer, 200);
+  };
+  const several: Record<string, Omit<Case, 'request'>[]> = {
+    'add to cart': [
+      {
+        taskSize: { name: 'not yet in it', share: 100 * (1 - SHARE_ADDED_AGAIN) },
+        next: add(5, 0),
+      },
+      { taskSize: { name: 'already in it', share: 100 * SHARE_ADDED_AGAIN }, next: add(1, 500) },
+    ],
+    checkout: [1, 2, 3, 4, 5].map((items) => ({
+      taskSize: { name: items === 1 ? '1 item' : `${items} items`, share: 20 },
+      next(turn) {
+        const cart = withItems(items, turn);
+        return post(`/checkout/${cart}`, cart, 201);
+      },
+    })),
+    // This customer has about as many orders as the average. One without any needs fewer queries.
+    'my orders': [
+      { next: () => ({ method: 'GET', path: '/orders', token: tokenOf(7), status: 200 }) },
+    ],
+  };
+  const stock = { size, nextCart: () => 1, useOpenOrder() {} };
+  return REQUESTS.flatMap((request) => {
+    const planned = request.next(stock, randomOf(request.name));
+    const path = pathsAlone?.[request.name] ?? planned.path;
+    const cases = several[request.name] ?? [{ next: () => ({ ...planned, path }) }];
+    return cases.map((each) => ({ request, ...each }));
+  });
+}
+
+export interface Counted extends Pick<Case, 'request' | 'taskSize'> {
+  readonly statements: readonly SentStatement[];
+  readonly longestChain: number;
+}
+
+/** Lets PostgreSQL report what `countQueries` needs, to all servers that connect to this database later. */
+export async function prepareToCount({ url, database }: FreshDatabase): Promise<void> {
+  await database.query('create extension if not exists pg_stat_statements');
+  await trackStatements(database, 'top');
+  const settings = {
+    session_preload_libraries: 'auto_explain',
+    'auto_explain.log_min_duration': '0',
+    'auto_explain.log_analyze': 'on',
+    'auto_explain.log_timing': 'off',
+    'auto_explain.log_format': 'json',
+    // So the plans go to the connection that ran the statement, where the query log reads them.
+    'auto_explain.log_level': 'notice',
+  };
+  const name = new URL(url).pathname.slice(1);
+  for (const [setting, value] of Object.entries(settings)) {
+    await database.query(`alter database ${name} set ${setting} = '${value}'`);
+  }
+}
+
+/** How many statements PostgreSQL itself has counted in this database since the last reset. */
+async function countedByPostgres(database: pg.Client): Promise<number> {
+  const { rows } = await database.query(
+    `select coalesce(sum(calls), 0)::int calls from pg_stat_statements
+     where dbid = (select oid from pg_database where datname = current_database())
+     and query not like '%pg_stat_statements%'`,
+  );
+  return rows[0].calls;
+}
+
+const textsOf = (statements: readonly SentStatement[]) =>
+  JSON.stringify(statements.map(({ sql }) => sql).sort());
+
+/** What a server that reaches its database through `log` sends for each request, one at a time. */
+export async function countQueries(
+  shop: ShopServer,
+  log: QueryLog,
+  { database, size }: FreshDatabase,
+): Promise<Counted[]> {
+  const counted: Counted[] = [];
+  for (const { next, ...about } of casesOf(size, shop.pathsAlone)) {
+    const name = [about.request.name, about.taskSize?.name].filter(Boolean).join(', ');
+    const ask = async (turn: number) => {
+      const { method, path, token, status } = next(turn);
+      const reply = await shop.ask(method, path, token);
+      if (reply.status !== status) {
+        throw new ToolFailed(
+          `${method} ${path} answered with ${reply.status} instead of ${status} while its queries were counted: ${JSON.stringify(reply.body)}`,
+        );
+      }
+    };
+    const record = async (turn: number) => {
+      await database.query('select pg_stat_statements_reset()');
+      const statements = await log.record(HOLD_MS, () => ask(turn));
+      const expected = await countedByPostgres(database);
+      if (statements.length !== expected) {
+        throw new Error(
+          `"${name}" sent ${statements.length} statements by our query log, and ${expected} by PostgreSQL's own count.`,
+        );
+      }
+      const unexplained = statements.find(
+        ({ sql, plan }) => !plan && /^\s*(select|insert|update|delete|with)\b/i.test(sql),
+      );
+      if (unexplained) throw new Error(`PostgreSQL gave no plan for: ${unexplained.sql}`);
+      return { statements, longestChain: longestChainOf(statements) };
+    };
+    for (let turn = 0; turn < TIMES_BEFORE; turn++) await ask(turn);
+    const one = await record(TIMES_BEFORE);
+    const another = await record(TIMES_BEFORE + 1);
+    if (textsOf(one.statements) !== textsOf(another.statements)) {
+      throw new Error(`"${name}" sent other statements the second time, so they can't be counted.`);
+    }
+    // If the app stood still for a moment, a statement seems to have waited for another. So a chain can be found
+    // too long, but never too short.
+    counted.push({ ...about, ...(one.longestChain <= another.longestChain ? one : another) });
+  }
+  return counted;
+}
+
+const idOf = (sql: string) => createHash('sha256').update(sql).digest('hex').slice(0, 12);
+
+const figuresOf = ({ statements, longestChain }: Counted): { queries: Queries } => ({
+  queries: {
+    statements: statements.map(({ sql, rowsReturned, plan }) => ({
+      ...{ id: idOf(sql), rowsReturned },
+      ...(plan && { rowsLookedAt: rowsLookedAtIn(plan) }),
+    })),
+    longestChain,
+  },
+});
+
+interface CountedQueries {
+  readonly measurements: Measurement[];
+  readonly sqlTexts: Record<string, string>;
+}
+
+/** Counts the queries of a client in both shops, on a server that is there only for that. */
+export async function measureQueries(
+  client: Client,
+  plan: Plan,
+  { shops, version }: MeasuredDatabase,
+): Promise<CountedQueries> {
+  const recordOf = (shopName: Size['name'], { request, taskSize }: Omit<Case, 'next'>) => {
+    const load = { atOnce: 1 };
+    const step = { step: 'counting queries' as const, shopName, requests: [request], load };
+    const [record] = describe(
+      { ...step, seconds: 0, roundTripMs: HOLD_MS },
+      ...[load, client, plan, version],
+    );
+    const { serverCores: _cores, serverMemoryGb: _memory, ...conditions } = record.conditions;
+    return { ...record, conditions: { ...conditions, ...(taskSize && { taskSize }) } };
+  };
+  const without = (missing: Missing): CountedQueries => ({
+    measurements: (['grown', 'young'] as const).flatMap((name) =>
+      casesOf(plan.sizes[name], client.pathsAlone).map((each) => ({
+        ...{ ...recordOf(name, each), missing },
+      })),
+    ),
+    sqlTexts: {},
+  });
+  if (client.installError)
+    return without({ reason: 'not installed', details: client.installError });
+  let log: QueryLog | undefined;
+  let shop: ShopServer | undefined;
+  try {
+    const counted = await shops.grown((grown) =>
+      shops.young(async (young) => {
+        for (const each of [grown, young]) await prepareToCount(each);
+        log = await startQueryLog(grown.url);
+        shop = await startShop(client, log.through(grown.url), {
+          youngDatabaseUrl: log.through(young.url),
+        });
+        return {
+          grown: await countQueries(shop, log, grown),
+          young: await countQueries(youngShopOf(shop), log, young),
+        };
+      }),
+    );
+    const start = new Date().toISOString();
+    return {
+      measurements: (['grown', 'young'] as const).flatMap((name) =>
+        counted[name].map((each) => ({ ...recordOf(name, each), start, figures: figuresOf(each) })),
+      ),
+      sqlTexts: Object.fromEntries(
+        [...counted.grown, ...counted.young].flatMap(({ statements }) =>
+          statements.map(({ sql }) => [idOf(sql), sql]),
+        ),
+      ),
+    };
+  } catch (error) {
+    const missing = missingAfter(error);
+    console.error(`  ${missing.details}`);
+    return without(missing);
+  } finally {
+    shop?.stop();
+    log?.close();
+  }
+}

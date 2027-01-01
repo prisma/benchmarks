@@ -52,6 +52,22 @@ test('a faster option that is missing or failed is not hidden by the main way of
   ]);
 });
 
+test('counting the queries and measuring can fail apart from each other', () => {
+  const [first, ...others] = clients;
+  const why = missing('the tool failed', 'It ended');
+  const [step] = measured(first);
+  assert(step);
+  const { figures, ...rest } = { ...step, step: 'counting queries' as const };
+  const nightWith = (...measurements: Run['measurements']) =>
+    nightProblemsOf(night([...measurements, ...others.flatMap(measured)]));
+  assert.deepEqual(nightWith({ ...rest, ...(figures && { figures }) }, ...without(first, why)), [
+    'Prisma 8 latest on Node 1 has no figures: `It ended`',
+  ]);
+  assert.deepEqual(nightWith({ ...rest, missing: why }, ...measured(first)), [
+    'The queries of Prisma 8 latest on Node 1 could not be counted: `It ended`',
+  ]);
+});
+
 test('the page shows the last night, and links to all', () => {
   const older = night(good.measurements, '2025-12-31T21:00:00.000Z');
   const text = page([
@@ -115,7 +131,10 @@ test('a file with a link, a mention or a table where a version should stand is r
   };
   try {
     const intel = { ...good.machine, processor: 'Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz' };
-    assert.equal(read({ ...good, machine: intel }).measurements.length, good.measurements.length);
+    // SQL has signs that no page may show, and none does.
+    const sqlTexts = { a1: 'select "id" from "Order" | @somebody' };
+    const fine = { ...good, machine: intel, sqlTexts };
+    assert.equal(read(fine).measurements.length, good.measurements.length);
     for (const text of [
       '1 @somebody',
       '[a](b)',

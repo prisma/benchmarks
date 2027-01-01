@@ -31,17 +31,26 @@ export function nightProblemsOf(run: Run): string[] {
     );
   }
   for (const [client, all] of byClient) {
+    // What could be counted doesn't show that anything could be measured, and the other way round.
+    const isCounting = ({ step }: (typeof all)[number]) => step === 'counting queries';
+    const timed = all.filter((each) => !isCounting(each));
+    const uncounted = all.find((each) => isCounting(each) && each.missing);
     const reasons = new Set(
-      all.flatMap(({ missing }) =>
+      timed.flatMap(({ missing }) =>
         missing?.reason === 'wrong answers' || missing?.reason === 'the test failed'
           ? [missing.reason]
           : [],
       ),
     );
-    if (all.every(({ figures }) => figures === undefined)) {
-      problems.push(`${client} has no figures: ${quoted(all[0]?.missing?.details)}`);
+    if (timed.every(({ figures }) => figures === undefined)) {
+      problems.push(`${client} has no figures: ${quoted(timed[0]?.missing?.details)}`);
     } else {
       for (const reason of reasons) problems.push(`${client}: ${WHAT_HAPPENED[reason]}`);
+      if (uncounted && reasons.size === 0) {
+        problems.push(
+          `The queries of ${client} could not be counted: ${quoted(uncounted.missing?.details)}`,
+        );
+      }
     }
   }
   return problems;

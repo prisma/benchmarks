@@ -25,3 +25,8 @@ export function quantileOf(counts: Counts, q: number): number {
   }
   return Number.NaN;
 }
+
+/** The mean in ms, to within 1%. */
+export const meanOf = (counts: Counts): number =>
+  counts.reduce((sum, [n, count]) => sum + (GROWTH ** (n + 0.5) / 1000) * count, 0) /
+  sizeOf(counts);

@@ -1,5 +1,5 @@
 import { quantile } from '../report.ts';
-import { type Counts, quantileOf, sizeOf } from './counts.ts';
+import { type Counts, meanOf, quantileOf, sizeOf } from './counts.ts';
 import { DELAY_THRESHOLD_MS } from './pauses.ts';
 import {
   DATABASE_CORES,
@@ -12,6 +12,8 @@ import {
 
 const toolOf = ({ tool, conditions }: Measurement) =>
   `${toolNameOf(tool)}, ${conditions.runtime.split(' ')[0]}`;
+
+const isCounting = ({ step }: Measurement) => step === 'counting queries';
 
 const isMain = ({ way }: Measurement) => way.role === 'main';
 
@@ -159,6 +161,156 @@ const mainWayNotesOf = ({ measurements }: Run): string[] => [
   ),
 ];
 
+/**
+ * A row for each name in the columns. Node and Bun share a column if a tool has the same cells on both. `name` ends
+ * with the runtime, after a comma.
+ */
+export function clientTable(
+  title: string,
+  columns: readonly { readonly name: string; readonly cells: Readonly<Record<string, string>> }[],
+): string {
+  const toolIn = (name: string) => name.replace(/, (Node|Bun)$/, '');
+  const shown = [
+    ...Map.groupBy(columns, ({ name, cells }) => JSON.stringify([toolIn(name), cells])).values(),
+  ].flatMap(([first, ...same]) =>
+    first ? [{ ...first, name: same.length > 0 ? toolIn(first.name) : first.name }] : [],
+  );
+  const rows = [...new Set(columns.flatMap(({ cells }) => Object.keys(cells)))];
+  return markdownTable(
+    title,
+    shown.map(({ name }) => name),
+    rows.map((row) => [row, ...shown.map(({ cells }) => cells[row] ?? '')]),
+  );
+}
+
+export const numberAndChain = (queries: number, longestChain: number) =>
+  `${queries}, ${longestChain}`;
+
+/** The name of a way, with the runtime last. */
+const wayOf = ({ tool, way, conditions }: Measurement) =>
+  [toolNameOf(tool), way.option, conditions.runtime.split(' ')[0]].filter(Boolean).join(', ');
+
+const sum = (numbers: readonly number[]) => numbers.reduce((all, each) => all + each, 0);
+
+/** The mean response time of a request alone, and its parts. Means, because only these add up. */
+export function partsOf(
+  { figures, conditions }: Measurement,
+  counted: readonly Measurement[],
+): { all: number; distance: number; database: number; app: number; rest: number } | undefined {
+  const { responseTimes, databaseMsPerRequest: database, cpuMsPerRequest: app } = figures ?? {};
+  if (!responseTimes?.length || database === undefined || app === undefined) return undefined;
+  const chains = counted.map(
+    (each) =>
+      ((each.figures?.queries?.longestChain ?? Number.NaN) *
+        (each.conditions.taskSize?.share ?? 100)) /
+      100,
+  );
+  const distance = sum(chains) * conditions.roundTripMs;
+  if (chains.length === 0 || Number.isNaN(distance)) return undefined;
+  const all = meanOf(responseTimes);
+  return { all, distance, database, app, rest: all - distance - database - app };
+}
+
+/** The queries of each request, and where its time goes. Older files have no queries. */
+function queryTablesOf({ measurements }: Run): string[] {
+  const counted = measurements.filter(isCounting);
+  if (counted.length === 0) return [];
+  const tableOf = (
+    title: string,
+    some: readonly Measurement[],
+    labelOf: (each: Measurement) => string,
+    show: (figures: Figures, each: Measurement) => string | undefined,
+  ) =>
+    clientTable(
+      title,
+      [...Map.groupBy(some, wayOf)]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([name, all]) => ({
+          name,
+          cells: Object.fromEntries(
+            all.map((each) => [labelOf(each), cellOf(each, (figures) => show(figures, each))]),
+          ),
+        })),
+    );
+  const labelOf = ({ task, conditions }: Measurement) =>
+    [
+      task.name,
+      conditions.taskSize?.name,
+      conditions.shop.name === 'young' ? 'young shop' : undefined,
+    ]
+      .filter(Boolean)
+      .join(', ');
+  // In a run, they have a random order.
+  const placeOf = ({ task, conditions }: Measurement) =>
+    counted.findIndex(
+      (one) => one.task.name === task.name && one.conditions.shop.name === conditions.shop.name,
+    );
+  const alone = measurements
+    .filter(({ step }) => step === 'alone, little traffic')
+    .sort((a, b) => placeOf(a) - placeOf(b));
+  const divided = (title: string, some: readonly Measurement[]) =>
+    some.length === 0
+      ? []
+      : [
+          tableOf(title, some, labelOf, (_, each) => {
+            const same = counted.filter(
+              (one) =>
+                wayOf(one) === wayOf(each) &&
+                one.task.name === each.task.name &&
+                one.conditions.shop.name === each.conditions.shop.name,
+            );
+            const parts = partsOf(each, same);
+            if (parts === undefined) return undefined;
+            const { all, distance, database, app, rest } = parts;
+            return `${digits(all)} = ${[distance, database, app].map(digits).join(' + ')} + ${rest.toFixed(2)}`;
+          }),
+        ];
+  const numbersOf = ({ queries }: Figures) =>
+    queries && numberAndChain(queries.statements.length, queries.longestChain);
+  const [grown, young] = (['grown', 'young'] as const).map((name) =>
+    counted.filter(({ conditions }) => conditions.shop.name === name),
+  ) as [Measurement[], Measurement[]];
+  const inShop = (some: Measurement[]) =>
+    some
+      .map((each) =>
+        [
+          wayOf(each),
+          each.task.name,
+          each.conditions.taskSize?.name,
+          cellOf(each, numbersOf),
+        ].join(),
+      )
+      .sort()
+      .join('\n');
+  const isSameInBoth = inShop(grown) === inShop(young);
+  const isLeftOut = ({ missing }: Measurement) => missing?.reason === 'left out on purpose';
+  const withParts = alone.filter((each) => !isLeftOut(each));
+  return [
+    tableOf(
+      `Queries of each request${isSameInBoth ? ', in both shops' : ''}, and how many of them stand in the longest chain in which each waits for the one before. \`BEGIN\`, \`COMMIT\` and the one that looks up the session count, too`,
+      isSameInBoth ? grown : counted,
+      labelOf,
+      numbersOf,
+    ),
+    tableOf(
+      'Rows that the database looked at for each request → rows that it returned',
+      counted,
+      labelOf,
+      ({ queries }) =>
+        queries &&
+        `${sum(queries.statements.map(({ rowsLookedAt = 0 }) => rowsLookedAt))} → ${sum(queries.statements.map(({ rowsReturned }) => rowsReturned))}`,
+    ),
+    ...divided(
+      'Where the time of a request alone goes, 10 per second, in ms: mean response time = distance (the longest chain, times the round trip) + database + CPU time of the app + the rest, which these parts do not explain',
+      withParts.filter(isMain),
+    ),
+    ...divided(
+      'The same for the faster options',
+      withParts.filter((each) => !isMain(each)),
+    ),
+  ];
+}
+
 /** How the two shops differ. */
 function shopsNoteOf({ measurements }: Run): string {
   const about = (name: 'young' | 'grown') => {
@@ -171,19 +323,16 @@ function shopsNoteOf({ measurements }: Run): string {
   return `The young shop has ${about('young')}. All other rows are from the grown shop, with ${about('grown')}.`;
 }
 
-export function tablesOf(run: Run): string {
-  const isLate = run.measurements.some(({ figures }) => figures && lateNote(figures) !== '');
+function timedTablesOf(run: Run): string[] {
   const isWhole = ({ step, task }: Measurement) => task.shares !== undefined && step !== 'warm-up';
   const isAlone = ({ step }: Measurement) => step.startsWith('alone');
   const isMaximum = ({ step }: Measurement) => step.endsWith('maximum');
   const isMaximumOfTable = (each: Measurement) =>
     isMaximum(each) && (isWhole(each) || isAlone(each));
   const throughputOf = ({ perSecond, machine }: Figures) =>
-    `${perSecond.toFixed(0)}, ${bottleneckOf(machine)}`;
-  const hasRate = ({ step }: Measurement) => !step.endsWith('maximum') && step !== 'warm-up';
-  const { processor, cores, memoryGb, system } = run.machine;
+    perSecond === undefined ? undefined : `${perSecond.toFixed(0)}, ${bottleneckOf(machine)}`;
+  const hasRate = ({ load }: Measurement) => !('atOnce' in load);
   return [
-    `Run ${run.id}, on ${processor} (${cores} cores, ${memoryGb} GB), ${system}`,
     table(
       'Response time in ms: median, and 95th percentile if there are at least 200 answers',
       run,
@@ -237,9 +386,19 @@ export function tablesOf(run: Run): string {
           ),
           ...mainWayNotesOf(run),
         ]),
+  ];
+}
+
+export function tablesOf(run: Run): string {
+  const isLate = run.measurements.some(({ figures }) => figures && lateNote(figures) !== '');
+  const { processor, cores, memoryGb, system } = run.machine;
+  return [
+    `Run ${run.id}, on ${processor} (${cores} cores, ${memoryGb} GB), ${system}`,
+    ...(run.measurements.every(isCounting) ? [] : timedTablesOf(run)),
     ...(run.measurements.some(({ conditions }) => conditions.shop.name === 'young')
       ? [shopsNoteOf(run)]
       : []),
+    ...queryTablesOf(run),
     ...(isLate
       ? [
           `"Sent late" means that the load generator sent at least 5% of these requests over ${LATE_MS} ms after they were due. The response times include that.`,

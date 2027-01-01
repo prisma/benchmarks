@@ -46,7 +46,7 @@ export const productInOpenCart = (
 ) => largeCategory + 1 + (((cartsToCheckOut + session) * 31 + line * 3) % products);
 
 /** How often a customer adds a product that is already in the cart. A guess: we know no figures from shops. */
-const SHARE_ADDED_AGAIN = 0.1;
+export const SHARE_ADDED_AGAIN = 0.1;
 
 const upTo = (most: number, random: Random) => 1 + Math.floor(random() * most);
 const someProduct = ({ size }: Stock, random: Random) =>

@@ -48,6 +48,8 @@ export interface Run {
   readonly clientOrder: string[];
   /** All packages of each tool, by its name and version. */
   readonly packages: Record<string, string[]>;
+  /** Each SQL text that the tools sent while their queries were counted, by the id that the figures name. */
+  readonly sqlTexts?: Readonly<Record<string, string>>;
   readonly measurements: Measurement[];
 }
 
@@ -64,7 +66,9 @@ export type Step =
   | 'alone, little traffic'
   | 'alone, maximum'
   | 'whole traffic'
-  | 'whole traffic, maximum';
+  | 'whole traffic, maximum'
+  /** One request at a time, without timing. */
+  | 'counting queries';
 
 /** One task, done by one version of a tool, under one set of conditions, in one step of the run. */
 export interface Measurement {
@@ -99,8 +103,14 @@ export interface Measurement {
     readonly indexes: 'those of the shop';
     readonly roundTripMs: number;
     readonly connections: number;
-    readonly serverCores: number;
-    readonly serverMemoryGb: number;
+    /** Not limited while queries are counted. */
+    readonly serverCores?: number;
+    readonly serverMemoryGb?: number;
+    /**
+     * Where the number of queries depends on it: what the definition of the task leaves open, such as `3 items`,
+     * and how many percent of these requests are of this kind in the other steps.
+     */
+    readonly taskSize?: { readonly name: string; readonly share: number };
     /** A request that takes longer has failed. */
     readonly requestTimeoutSeconds: number;
   };
@@ -142,10 +152,28 @@ export interface FailedRequests {
   readonly firstFailure: string;
 }
 
+/** What a server sent to PostgreSQL for one request, `BEGIN`, `COMMIT` and the login check included. */
+export interface Queries {
+  /** In the order in which they were sent. */
+  readonly statements: {
+    /** Its text in `sqlTexts`. */
+    readonly id: string;
+    readonly rowsReturned: number;
+    /**
+     * The rows that the scans of its plan read, those that a filter removed included. It follows from the plan
+     * that PostgreSQL chose for these data. Statements without a plan, such as `COMMIT`, have none.
+     */
+    readonly rowsLookedAt?: number;
+  }[];
+  /** How many of them stand in the longest chain in which each waits for the answer to the one before. */
+  readonly longestChain: number;
+}
+
 /** Each step has only the figures that it can measure. */
 export interface Figures {
-  /** Answers per second. At the maximum, this is the throughput. */
-  readonly perSecond: number;
+  /** Answers per second. At the maximum, this is the throughput. Only the counting of queries has none. */
+  readonly perSecond?: number;
+  readonly queries?: Queries;
   /** Requests that failed, if any did. They don't count in the other figures. */
   readonly failedRequests?: FailedRequests;
   /** The times from when a request was due until its answer was complete. */

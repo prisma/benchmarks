@@ -186,7 +186,7 @@ The command starts one web server after the other, for every way of using a tool
 | All orders | `GET /all-orders?before=<id>` | reads 20 orders, each with its customer | measured alone |
 | Order by tracking number | `GET /tracking/<number>` | reads one order | measured alone |
 
-All but the first two also look up the session, in a query of its own. At the end, the command shows how many statements each request sends to PostgreSQL. If a product is already in the cart, Prisma 8 sends one more than for a new one, because its `upsert()` can't add to the quantity, so the shop needs two calls. That one in ten requests of "Add to cart" adds a product that is already in the cart is our assumption.
+All but the first two also look up the session, in a query of its own. At the end, the command shows [the queries of each request](#count-the-queries). If a product is already in the cart, Prisma 8 sends one more than for a new one, because its `upsert()` can't add to the quantity, so the shop needs two calls. That one in ten requests of "Add to cart" adds a product that is already in the cart is our assumption.
 
 - **`shop/schema.sql`** makes 58 tables. The requests use 11 of them. The others are there because an app has many more tables than one request needs, and an ORM loads the description of all. All tools use the same tables, so whoever changes one also changes `prisma7/schema.prisma` and `prisma8/contract.prisma`. The check compares the three with `prisma db verify`. `scripts/shop/descriptions.ts` names the few differences that it lets pass, such as an index that Prisma 7 can only describe with a preview feature.
 - **The indexes** are those that a new app has: one on each foreign key, which Prisma 8 creates by itself, and one for each filter that would otherwise read a whole table.
@@ -200,6 +200,21 @@ All but the first two also look up the session, in a query of its own. At the en
 - **`shop/<tool>/calls.ts`** has the database calls of a tool. To add a request, add its call to `Calls` in `shop/server.ts`, write it for each tool, and for Prisma 8 also in `prepared-queries.ts`, give it a route there, and ask for it in `scripts/shop/answers.ts`.
 - **Write each call as a user of the tool would,** and as its documentation teaches. For `pg`, write good SQL by hand, in one statement where that works, because `pg` shows how fast the work can be without an ORM.
 - **`pnpm shop:test-check`** shows that the check works: it plants a wrong answer to each request, a wrong stored row for each one that writes, and a failure, for each tool, and expects that they are found. Run it when you change the check.
+
+### Count the queries
+
+```bash
+pnpm shop:count              # the queries of each request, in the young and in the grown shop: about 3 minutes
+```
+
+**This shows why a request takes its time:** how many queries a tool sends for it, how many of them wait for each other, and how many rows the database looks at. `pnpm shop:measure` counts them, too, so that they stand beside the times, and then `pnpm shop:show` also divides the time of each request. The command needs only Docker or Podman. What it counts doesn't depend on how fast a machine is, so you can compare your numbers with ours.
+
+- **Every statement counts** that reaches PostgreSQL, also `BEGIN`, `COMMIT`, savepoints, and the query that looks up the session. The checkout is counted for 1 to 5 items, and "Add to cart" for a product that is already in the cart and for a new one. "My orders" is counted for a customer with about as many orders as the average. Without any orders, Prisma 7 sends fewer queries.
+- **The longest chain** is the number of statements of which each waits for the answer to the one before. An app waits for the network as many times. Two queries that are sent at the same moment wait only once.
+- **How we find it:** a small proxy, `scripts/shop/query-log.ts`, stands between the server and PostgreSQL, and holds each answer back for 10 ms. A statement that needs an earlier answer can only be sent after that one has arrived, and one that doesn't is sent before. If an app stood still for so long, we could find a chain that is too long, but never one that is too short. So each request is counted twice, and the shorter chain is taken.
+- **How we know that no query is missed:** PostgreSQL counts them, too, and the command fails if the two numbers differ.
+- **The rows that the database looked at** are those that its scans read in tables and indexes, also the ones that a filter removed. They follow from the plan that PostgreSQL chose, and it chooses by statistics from a random sample. So they can differ a little between two runs, or a lot, if it takes another plan. The number of queries, the chain and the rows returned don't change unless the code or the version does.
+- **The results** have the SQL of each statement, in the order in which they were sent. To find out what a new version changed, compare two files.
 
 ### The faster options
 
@@ -225,6 +240,15 @@ pnpm shop:measure --short    # short steps, fewer carts, and the faster options 
 pnpm shop:show <file>        # the tables of an earlier run
 ```
 
+**The last tables say where the time of a request goes** when it is sent alone, 10 times per second. The mean response time has four parts:
+
+| Part | What it is |
+|---|---|
+| Distance | the longest chain of statements, times the round trip to the database, here 1 ms |
+| Database | the time that PostgreSQL reports for planning and running them |
+| App | the CPU time of the server, which is the work of the tool, of the web server, and of JSON |
+| The rest | what these three don't explain: in a short run, about 0.7 ms for each request and 0.3 ms for each statement of the chain. A statement takes longer on the way than the 1 ms that we add, 1.2 ms in that run. The rest can be less than zero, because the other parts also count work that no answer waits for, such as collecting garbage between two requests, and both of two queries that run at the same moment |
+
 **One run can't rank the tools.** On our test machine, half of the maximum throughputs differed by up to 19% between two full runs, and one by 82%. Compare the medians of several runs.
 
 It needs Linux with systemd and `tc`, four processor cores, and Docker or Podman. If nobody stays logged in while it runs, as at night, systemd needs `loginctl enable-linger`. With Docker, it asks for administrator rights, to delay the network of PostgreSQL's container. With Podman without such rights, it needs none. It builds the program that sends the requests in a container, and so downloads the image of Go the first time.
@@ -238,7 +262,7 @@ One server after the other, in random order, goes through these steps, in the gr
 | Traffic | the whole traffic at 100, 200 and 400 requests per second, as far as that is within 80% of the server's maximum, and at these 80% | 60 each |
 | Little traffic | each request alone, 10 times per second, in the grown and in the young shop, all in random order. Before that, the whole traffic goes to the young shop for 10 seconds, which don't count | 30 each |
 
-A faster option goes through all but the step "Traffic". The server opens the young shop only just before "Little traffic".
+A faster option goes through all but the step "Traffic". The server opens the young shop only just before "Little traffic". Before all steps, another server of the same tool has [its queries counted](#count-the-queries), which takes some seconds.
 
 - **Requests arrive at random moments and don't wait for slow answers,** as with real users, and an answer's time counts from the moment when its request was due. If a server stands still for 300 ms, a program that waited for it would send nothing meanwhile, and its numbers would hide the stop. Only for the maximum are there always 32 requests under way.
 - **A server has one core and 2 GB of memory,** PostgreSQL has two cores, keeps its files in memory, and vacuums only before each step, so that no tool is slowed by the rows that it changed in earlier ones (`POSTGRES_SETTINGS` in `scripts/shop/database.ts`), and what sends the requests has the fourth core. The round trip is 1 ms unless a step says otherwise.
@@ -250,7 +274,7 @@ A faster option goes through all but the step "Traffic". The server opens the yo
 - **The results** are in `.builds/shop-results`, one file for each run. `scripts/shop/results.ts` says what they hold. All response times are kept as counts for ranges of 1%, so that any percentile can be worked out later.
 - **The young shop** is on the same server, below the path `/young`. So the same process answers for both shops, and only the data differ.
 - **The requests and their shares of the traffic** are in `scripts/shop/traffic.ts`, and nowhere else.
-- **`pnpm shop:test-measure`** shows that the numbers are true. It measures a server whose delay, stops and CPU time are known, and a known round trip. Run it when you change how something is measured.
+- **`pnpm shop:test-measure`** shows that the numbers are true. It measures a server whose delay, stops and CPU time are known, and a known round trip, and counts queries that we planted. Run it when you change how something is measured.
 
 ### Its nights
 
