@@ -106,7 +106,7 @@ test('a good night is published once, and closes the issue', (t) => {
   const { status, files, stderr } = publish();
   assert.equal(status, 0, stderr);
   assert.ok(files.includes(`results/${fileOf(run)}`));
-  assert.match(page(), /as it should be/);
+  assert.match(page(), /\| complete \|/);
   assert.ok(!hasIssue());
   assert.equal(publish().changes, '');
 });

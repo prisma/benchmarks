@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { indexesOf, type SlowCase, slowCasesOf } from './cases.ts';
 import { type Client, type ShopServer, startShop, ToolFailed, youngShopOf } from './clients.ts';
@@ -18,6 +17,7 @@ import {
   type Measurement,
   type Missing,
   plainTextOf,
+  sqlIdOf,
   type Way,
 } from './results.ts';
 import { describe, missingAfter, type Plan, trackStatements, waitUntilIdle } from './steps.ts';
@@ -328,8 +328,6 @@ export async function countQueries(
   return results;
 }
 
-const idOf = (sql: string) => createHash('sha256').update(sql).digest('hex').slice(0, 12);
-
 const figuresOf = ({
   request,
   statements,
@@ -339,7 +337,7 @@ const figuresOf = ({
   queries: {
     request,
     statements: statements.map(({ sql, rowMessages, plan }, i) => ({
-      ...{ id: idOf(sql), rowsReturned: rowMessages.length },
+      ...{ id: sqlIdOf(sql), rowsReturned: rowMessages.length },
       bytesReturned: rowMessages.reduce((sum, { length }) => sum + length, 0),
       ...('loaded' in records && { records: records.loaded[i] ?? {} }),
       ...(plan && { rowsLookedAt: rowsLookedAtIn(plan) }),
@@ -414,7 +412,7 @@ export async function measureQueries(
       ),
       sqlTexts: Object.fromEntries(
         [...counted.grown, ...counted.young].flatMap(({ counted: found }) =>
-          (found?.statements ?? []).map(({ sql }) => [idOf(sql), foreignText(sql)]),
+          (found?.statements ?? []).map(({ sql }) => [sqlIdOf(sql), foreignText(sql)]),
         ),
       ),
     };

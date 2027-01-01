@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Counts } from './counts.ts';
@@ -136,6 +137,10 @@ export interface Run {
   readonly suppliesUsed?: SuppliesUsed;
   readonly measurements: Measurement[];
 }
+
+/** The name of an SQL text in `sqlTexts`. */
+export const sqlIdOf = (sql: string): string =>
+  createHash('sha256').update(sql).digest('hex').slice(0, 12);
 
 export type SuppliesUsed = Readonly<Record<string, Partial<Record<'young' | 'grown', Supplies>>>>;
 

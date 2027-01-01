@@ -15,6 +15,7 @@
     "shop:count": "node scripts/shop/count.ts",
     "shop:test-measure": "node --test scripts/shop/known.ts",
     "shop:show": "node scripts/shop/show.ts",
+    "shop:answer": "node scripts/shop/site/main.ts",
     "lint": "biome check . --error-on-warnings",
     "test": "node --test \"scripts/**/*.test.ts\"",
     "typecheck": "tsc && for build in .builds/installed/*/tsconfig.json .builds/shop/*/tsconfig.json; do [ ! -e \"$build\" ] || tsc --project \"$build\" || exit 1; done"

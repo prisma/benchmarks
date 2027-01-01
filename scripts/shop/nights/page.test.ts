@@ -102,7 +102,7 @@ test('the page shows the last night, and links to all', () => {
   assert.match(text, /2025-12-30 \| in an older format/);
   assert.match(
     text,
-    /2026-01-01 \| as it should be \| \[data\]\(results\/2026-01-01-new\.json\)[\s\S]*2025-12-31 \| as it should be/,
+    /2026-01-01 \| complete \| \[data\]\(results\/2026-01-01-new\.json\)[\s\S]*2025-12-31 \| complete/,
   );
 });
 

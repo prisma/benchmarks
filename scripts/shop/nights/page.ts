@@ -43,7 +43,7 @@ const WITHOUT_FIGURES: Record<Missing['reason'], string> = {
 const taskOf = ({ task, way }: Pick<Measurement, 'task' | 'way'>) =>
   `"${task.name}"${isWayOfOneRequest(way) ? ` in the way "${way.option}"` : ''}`;
 
-/** What is wrong with a night, in words for the page and for the issue. Nothing if it is as it should be. */
+/** What is wrong with a night, in words for the page and for the issue. Nothing if it is complete. */
 export function nightProblemsOf(run: Run): string[] {
   const byClient = byClientOf(run);
   const problems: string[] = [];
@@ -79,7 +79,7 @@ export function nightProblemsOf(run: Run): string[] {
   return problems.map(requireNoLinks);
 }
 
-/** What somebody has to look at today. Nothing if the last night came and is as it should be. */
+/** What somebody has to look at today. Nothing if the last night came and is complete. */
 export function lastNightProblem(last: Run | undefined, now: Date): string | undefined {
   if (last === undefined) return 'There are no results of a night yet.';
   if (hoursSince(last, now) > LATE_AFTER_HOURS) {
@@ -101,7 +101,7 @@ export interface Night {
 export function page(nights: readonly Night[]): string {
   const last = nights.find(({ run }) => run !== undefined)?.run;
   const list = nights.map(({ file, run }) => {
-    const state = run ? nightProblemsOf(run).join('; ') || 'as it should be' : 'in an older format';
+    const state = run ? nightProblemsOf(run).join('; ') || 'complete' : 'in an older format';
     return `| ${file.slice(0, 10)} | ${state} | [data](results/${file}) |`;
   });
   return `# Trial nights of the shop
