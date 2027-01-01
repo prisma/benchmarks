@@ -130,6 +130,8 @@ export async function measureMemory(
   const steps = memoryStepsOf(plan);
   let least = availableMb();
   let mostFiles = filesOf(database);
+  // Not the peak that Linux keeps: it would be that of an earlier run, because systemd keeps the slice.
+  let mostTogether = 0;
   const now = (since: number) => Math.round((Date.now() - since) / 100) / 10;
 
   async function load(
@@ -191,6 +193,7 @@ export async function measureMemory(
         const failedBefore = new Set(all.filter(({ missing }) => missing));
         const read = () => {
           least = Math.min(least, availableMb());
+          mostTogether = Math.max(mostTogether, slice.memoryMb());
           mostFiles = mostFiles && Math.max(mostFiles, filesOf(database) ?? 0);
           for (const { shop, missing, over } of all) {
             if (!shop || missing || !isRunning(shop.pid)) continue;
@@ -248,7 +251,7 @@ export async function measureMemory(
     }
   });
   console.error(
-    `  At most, all servers together used ${slice.highestMemoryMb().toFixed(0)} MB with the files that Linux had read for them, and the files of PostgreSQL ${mostFiles?.toFixed(0) ?? 'an unknown number of'} MB. At least ${least.toFixed(0)} MB of the machine were available.`,
+    `  At the highest reading, all servers together used ${mostTogether.toFixed(0)} MB with the files that Linux had read for them, and the files of PostgreSQL ${mostFiles?.toFixed(0) ?? 'an unknown number of'} MB. At least ${least.toFixed(0)} MB of the machine were available.`,
   );
   return measurements;
 }

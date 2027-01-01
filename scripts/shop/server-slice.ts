@@ -25,7 +25,7 @@ export interface Slice {
   /** The same for its own limit alone. */
   timesOverOwnLimit(): number;
   /** With the files that Linux has read for its programs, and would give up if they needed more. */
-  highestMemoryMb(): number;
+  memoryMb(): number;
 }
 
 /** The counts of a slice go away with its last program, so one that does nothing stays in it until this process ends. */
@@ -53,7 +53,7 @@ async function openSlice(name: string): Promise<Slice> {
   return {
     timesOutOfMemory: count('memory.events'),
     timesOverOwnLimit: count('memory.events.local'),
-    highestMemoryMb: () => Number(readFileSync(`${folder}/memory.peak`, 'utf8')) / 1024 ** 2,
+    memoryMb: () => Number(readFileSync(`${folder}/memory.current`, 'utf8')) / 1024 ** 2,
   };
 }
 
