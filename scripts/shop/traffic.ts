@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ordersIn, type Size } from './database.ts';
+import type { Way } from './results.ts';
 
 /** The rows that requests may use. */
 export interface Stock {
@@ -16,6 +17,12 @@ export interface PlannedRequest {
   readonly token?: string;
   /** The status of a right answer. */
   readonly status: number;
+}
+
+/** The path that asks the server to do the same request in another way. A server that doesn't have it there refuses. */
+export function pathInWay(path: string, { option }: Way): string {
+  if (option === undefined) throw new Error(`The other way of ${path} has no name`);
+  return `${path}${path.includes('?') ? '&' : '?'}way=${option.replaceAll(' ', '-')}`;
 }
 
 /** From 0 up to 1, as `Math.random`. */

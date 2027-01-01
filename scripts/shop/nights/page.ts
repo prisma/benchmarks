@@ -1,4 +1,4 @@
-import { clientNameOf, type Run } from '../results.ts';
+import { clientNameOf, isWayOfOneRequest, type Measurement, type Run } from '../results.ts';
 import { tablesOf } from '../tables.ts';
 import { quoted } from './untrusted-run.ts';
 
@@ -17,9 +17,14 @@ const byClientOf = ({ measurements }: Run) =>
 export const isComplete = (run: Run) => byClientOf(run).size === run.clientOrder.length;
 
 const WHAT_HAPPENED = {
-  'wrong answers': 'it gave wrong answers, so it has no figures for them',
-  'the test failed': 'the benchmark itself failed, which says nothing about the tool',
+  'wrong answers': (tasks: string) => `it gave wrong answers, so it has no figures for ${tasks}`,
+  'the test failed': (tasks: string) =>
+    `the benchmark itself failed for ${tasks}, which says nothing about the tool`,
 };
+
+/** The task, and the way if only this request is done in it. The name of the server doesn't say that one. */
+const taskOf = ({ task, way }: Pick<Measurement, 'task' | 'way'>) =>
+  `"${task.name}"${isWayOfOneRequest(way) ? ` in the way "${way.option}"` : ''}`;
 
 /** What is wrong with a night, in words for the page and for the issue. Nothing if it is as it should be. */
 export function nightProblemsOf(run: Run): string[] {
@@ -34,21 +39,22 @@ export function nightProblemsOf(run: Run): string[] {
     // Counting queries and timing requests can fail apart from each other.
     const isCounting = ({ step }: (typeof all)[number]) => step === 'counting queries';
     const timed = all.filter((each) => !isCounting(each));
-    const uncounted = all.find((each) => isCounting(each) && each.missing);
-    const reasons = new Set(
-      timed.flatMap(({ missing }) =>
-        missing?.reason === 'wrong answers' || missing?.reason === 'the test failed'
-          ? [missing.reason]
-          : [],
-      ),
-    );
+    const [uncounted] = all.filter(isCounting).flatMap(({ missing, figures, ...each }) => {
+      const why = missing ?? figures?.queries?.recordsNotCounted;
+      return why ? [{ task: taskOf(each), details: why.details }] : [];
+    });
+    const withoutFigures = (['wrong answers', 'the test failed'] as const).flatMap((reason) => {
+      const tasks = new Set(timed.filter(({ missing }) => missing?.reason === reason).map(taskOf));
+      // In the same order every night, although the steps are shuffled.
+      return tasks.size > 0 ? [WHAT_HAPPENED[reason]([...tasks].sort().join(', '))] : [];
+    });
     if (timed.every(({ figures }) => figures === undefined)) {
       problems.push(`${client} has no figures: ${quoted(timed[0]?.missing?.details)}`);
     } else {
-      for (const reason of reasons) problems.push(`${client}: ${WHAT_HAPPENED[reason]}`);
-      if (uncounted && reasons.size === 0) {
+      problems.push(...withoutFigures.map((what) => `${client}: ${what}`));
+      if (uncounted && withoutFigures.length === 0) {
         problems.push(
-          `The queries of ${client} could not all be counted: ${quoted(uncounted.missing?.details)}`,
+          `The queries of ${client}, or the records that they returned, could not all be counted, for example for ${uncounted.task}: ${quoted(uncounted.details)}`,
         );
       }
     }

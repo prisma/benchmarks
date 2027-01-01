@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { askerOf, problemsOf, requireNoneUnexpected, withoutNewValues } from './answers.ts';
-import { type ShopServer, ToolFailed } from './clients.ts';
+import { root } from '../builds.ts';
+import {
+  askerOf,
+  problemsOf,
+  requireNoneUnexpected,
+  serverInOtherWays,
+  withoutNewValues,
+} from './answers.ts';
+import { type Client, type ShopServer, startShop, ToolFailed, youngShopOf } from './clients.ts';
+import { pathInWay } from './traffic.ts';
 
 const order = {
   id: 7,
@@ -44,8 +53,7 @@ test('a problem names the question, and shows both answers', () => {
 });
 
 test('a wrong status and a missing answer are problems of their question, and an error of ours is not', async () => {
-  const askWith = (ask: ShopServer['ask']) =>
-    askerOf({ url: '', pid: 0, stop() {}, howItEnded: async () => '', ask });
+  const askWith = (ask: ShopServer['ask']) => askerOf({ ask });
   const answerOf = async (ask: ShopServer['ask']) =>
     (await askWith(ask)([200], 'GET', '/products/1')).body;
 
@@ -68,4 +76,73 @@ test('a wrong status and a missing answer are problems of their question, and an
     answerOf(() => Promise.reject(new Error('Ours'))),
     /Ours/,
   );
+});
+
+const client: Client = {
+  name: 'pg',
+  tool: { name: 'pg', version: '1', packages: [] },
+  way: { role: 'main', code: '' },
+  runtime: 'Node',
+  otherWays: {
+    category: { role: 'faster option', option: 'links counted', code: '' },
+    'next order to pack': { role: 'faster option', option: 'one statement', code: '' },
+  },
+  command: [process.execPath, join(root, 'scripts/shop/planted-ways-app.ts')],
+};
+
+test('a request is asked in its other way in both shops, and a question of no request is refused', async () => {
+  const asked: string[] = [];
+  const server: ShopServer = {
+    ...{ client, url: '', pid: 0, howItEnded: async () => '', stop() {} },
+    async ask(method, path) {
+      asked.push(`${method} ${path}`);
+      return { status: 200, body: null };
+    },
+  };
+  for (const shop of [server, youngShopOf(server)]) {
+    const other = serverInOtherWays(shop);
+    await other?.ask('GET', '/categories/1?page=2');
+    await other?.ask('POST', '/packing');
+    await other?.ask('GET', '/products/1');
+  }
+  assert.deepEqual(asked, [
+    'GET /categories/1?page=2&way=links-counted',
+    'POST /packing?way=one-statement',
+    'GET /products/1',
+    'GET /young/categories/1?page=2&way=links-counted',
+    'POST /young/packing?way=one-statement',
+    'GET /young/products/1',
+  ]);
+  const wrongWayRound = serverInOtherWays(server);
+  assert(wrongWayRound);
+  assert.throws(
+    () => youngShopOf(wrongWayRound).ask('GET', '/categories/1'),
+    /belongs to no request/,
+  );
+  const otherWays = { categories: { role: 'faster option', code: '' } } as const;
+  assert.throws(
+    () => serverInOtherWays({ ...server, client: { ...client, otherWays } }),
+    /no request/,
+  );
+  assert.throws(() => pathInWay('/packing', { role: 'main', code: '' }), /has no name/);
+});
+
+test('a server never answers in the usual way when it is asked for another', async () => {
+  const nowhere = 'postgres://nobody@127.0.0.1:1/none';
+  const shop = await startShop(client, nowhere, { youngDatabaseUrl: nowhere });
+  try {
+    for (const one of [shop, youngShopOf(shop)]) {
+      for (const [path, status, body] of [
+        ['/products/1?way=unknown', 404, /no way named "unknown"/],
+        ['/products/1?way=', 404, /no way named ""/],
+        ['/products/1?way=links-counted', 500, /product is not a function/],
+      ] as const) {
+        const reply = await one.ask('GET', path);
+        assert.equal(reply.status, status);
+        assert.match(String(reply.body), body);
+      }
+    }
+  } finally {
+    shop.stop();
+  }
 });

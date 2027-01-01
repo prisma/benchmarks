@@ -133,6 +133,17 @@ test('a file that names the machine is left out alone, and nothing public names 
   assert.doesNotMatch(page(), /secret-name/);
 });
 
+test('a file that is refused cannot write lines of its own into the log', (t) => {
+  const { add, publish } = standIns(t);
+  const [first, ...others] = good;
+  assert(first);
+  const { figures: _, ...planted } = { ...first, task: { name: 'x\n\u001b[2Jforged', version: 1 } };
+  add(night([planted, ...others], hoursAgo(9)));
+  const { stderr } = publish();
+  assert.match(stderr, /^Not published: .*forged/m);
+  assert.ok(!stderr.includes('\u001b') && !stderr.includes('\nforged'));
+});
+
 test('a file whose name is not its start is refused, and one from the future is not named for good', (t) => {
   const { add, publish } = standIns(t);
   add(night(good, hoursAgo(9)), '2099-01-01T21-00-00-000Z.json');

@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { type Missing, type Run, writeRun } from '../results.ts';
+import type { Way } from '../results.ts';
+import { type Figures, type Missing, type Run, writeRun } from '../results.ts';
 import { measurementsWithoutFigures } from '../steps.ts';
 import { clients, measured, missing, night, plan, without } from './example.ts';
 import { isComplete, lastNightProblem, nightProblemsOf, page } from './page.ts';
@@ -64,7 +65,31 @@ test('counting the queries and measuring can fail apart from each other', () => 
     'Prisma 8 latest on Node 1 has no figures: `It ended`',
   ]);
   assert.deepEqual(nightWith({ ...rest, missing: why }, ...measured(first)), [
-    'The queries of Prisma 8 latest on Node 1 could not all be counted: `It ended`',
+    'The queries of Prisma 8 latest on Node 1, or the records that they returned, could not all be counted, for example for "whole traffic": `It ended`',
+  ]);
+  const queries = { request: '', statements: [], longestChain: 1, recordsNotCounted: why };
+  assert.match(
+    nightWith({ ...rest, figures: { queries } }, ...measured(first)).join(),
+    /^The queries of .* or the records that they returned, .*: `It ended`$/,
+  );
+});
+
+test('a wrong answer names its task, and the way if only the other way of a request was wrong', () => {
+  const [first, ...others] = clients;
+  const all = measured(first);
+  const other: Way = { role: 'faster option', option: 'fewer calls', code: '' };
+  const problemsWith = (way: Way, ...names: string[]) => {
+    const wrong = all
+      .filter(({ task, step }) => names.includes(task.name) && step === 'alone, maximum')
+      .map(({ figures: _, ...each }) => ({ ...each, way, missing: missing('wrong answers') }));
+    return nightProblemsOf(night([...all, ...wrong, ...others.flatMap(measured)]));
+  };
+  const name = 'Prisma 8 latest on Node 1';
+  assert.deepEqual(problemsWith(other, 'checkout'), [
+    `${name}: it gave wrong answers, so it has no figures for "checkout" in the way "fewer calls"`,
+  ]);
+  assert.deepEqual(problemsWith({ role: 'main', code: '' }, 'checkout', 'category'), [
+    `${name}: it gave wrong answers, so it has no figures for "category", "checkout"`,
   ]);
 });
 
@@ -155,6 +180,31 @@ test('a file with a link, a mention or a table where a version should stand is r
       assert.throws(() => read(night([planted, ...others])), /tool\.version is/, text);
       assert.throws(() => read({ ...good, machine: { ...good.machine, system: text } }), /system/);
     }
+    // The page shows the names of the models, which are names of fields in the file.
+    const withRecords = (loaded: object, inAnswer: object) => {
+      const counted = { ...queries, statements: [{ ...statements[0], records: loaded }] };
+      const figures = { queries: { ...counted, recordsInAnswer: inAnswer } } as unknown as Figures;
+      const [first, ...others] = good.measurements;
+      assert(first);
+      return night([{ ...first, step: 'counting queries', figures }, ...others]);
+    };
+    const withOrder = read(withRecords({ Order: 1 }, { Order: 1 }));
+    assert.match(page([{ file: 'one.json', run: withOrder }]), /1 Order/);
+    const link = '[click](https://evil.example) @somebody';
+    for (const planted of [
+      { [link]: 1 },
+      { Order: link },
+      // Elsewhere, these may hold any text.
+      { details: link },
+      { request: link },
+    ]) {
+      assert.throws(() => read(withRecords(planted, {})), /name of a field|than numbers/);
+      assert.throws(() => read(withRecords({}, planted)), /name of a field|than numbers/);
+    }
+    assert.throws(
+      () => read({ ...good, databaseSettings: { [link]: '1' } }),
+      /The name of a field in The run\.databaseSettings/,
+    );
     assert.throws(() => read({ ...good, start: 'soon' }));
     assert.throws(() => read({ ...good, start: '2099-01-01T21:00:00.000Z' }), /in the future/);
     const wrong = { reason: 'not installed', details: 5 } as unknown as Missing;

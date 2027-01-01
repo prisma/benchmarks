@@ -14,9 +14,18 @@ import type { FreshDatabase, MeasuredDatabase, Size, WithFreshDatabase } from '.
 import { type LoadResult, send } from './load.ts';
 import { measureRoundTrip } from './network.ts';
 import { DELAY_THRESHOLD_MS, pausesOf } from './pauses.ts';
-import type { FailedRequests, Figures, Measurement, Missing, Step } from './results.ts';
+import {
+  type FailedRequests,
+  type Figures,
+  isWayOfOneRequest,
+  type Measurement,
+  type Missing,
+  type Step,
+  type Way,
+} from './results.ts';
 import {
   type Load,
+  pathInWay,
   REQUESTS,
   type RequestKind,
   randomOf,
@@ -107,6 +116,8 @@ export interface Plan {
   readonly warmUpSeconds: number;
   /** For the young shop, whose tables the server's connections haven't met before. */
   readonly youngWarmUpSeconds: number;
+  /** For each request that is measured alone and that the whole traffic doesn't send in this way, in each shop. */
+  readonly aloneWarmUpSeconds: number;
   readonly maximumSeconds: number;
   readonly trafficSeconds: number;
   readonly aloneSeconds: number;
@@ -120,6 +131,8 @@ export interface PlannedStep {
   /** Why no run does this step. It has a record that says so. */
   readonly leftOut?: string;
   readonly requests: readonly RequestKind[];
+  /** If not that of the server. */
+  readonly way?: Way;
   /** A fixed load, or a share of the maximum that this server reached earlier with the whole traffic. */
   readonly load: Load | { readonly shareOfMaximum: number };
   readonly seconds: number;
@@ -127,23 +140,32 @@ export interface PlannedStep {
 }
 
 export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
-  const { way, requestsAlone, pathsAlone } = client;
+  const { way, requestsAlone, requestsWithOptionOnlyAlone = [], otherWays = {} } = client;
   const whole = {
     requests: REQUESTS.filter(({ share }) => share > 0),
     ...{ shopName: 'grown' as const, roundTripMs: 1 },
   };
-  const alone = REQUESTS.map((request) => {
-    const path = pathsAlone?.[request.name];
-    const next: RequestKind['next'] = (...given) => ({
-      ...request.next(...given),
-      ...(path !== undefined && { path }),
-    });
-    return {
-      ...{ requests: [{ ...request, next }], roundTripMs: 1 },
-      ...(requestsAlone?.includes(request.name) === false && {
-        leftOut: `With ${way.option}, this request is done as without it.`,
-      }),
-    };
+  const withOption = (request: RequestKind, other: Way): RequestKind => ({
+    ...request,
+    next(...given) {
+      const planned = request.next(...given);
+      return { ...planned, path: pathInWay(planned.path, other) };
+    },
+  });
+  const alone = REQUESTS.flatMap((request) => {
+    const other = otherWays[request.name];
+    const hasOptionOnlyAlone = requestsWithOptionOnlyAlone.includes(request.name);
+    const isLeftOut = requestsAlone?.includes(request.name) === false;
+    return [
+      {
+        requests: [hasOptionOnlyAlone ? withOption(request, way) : request],
+        needsWarmUp: !isLeftOut && (hasOptionOnlyAlone || request.share === 0),
+        ...(isLeftOut && {
+          leftOut: `With ${way.option}, this request is done as without it.`,
+        }),
+      },
+      ...(other ? [{ requests: [withOption(request, other)], needsWarmUp: true, way: other }] : []),
+    ].map((each) => ({ ...each, roundTripMs: 1 }));
   });
   const maximum = { load: AS_MANY_AS_POSSIBLE, seconds: plan.maximumSeconds };
   const wholeMaximum = { ...whole, ...maximum, step: 'whole traffic, maximum' as const };
@@ -154,23 +176,38 @@ export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
     }),
   };
   const warmUp = { ...whole, step: 'warm-up' as const, load: AS_MANY_AS_POSSIBLE };
+  // The warm-up with the whole traffic doesn't run the code of the other ways, nor that of the requests without a
+  // share of it. Without a warm-up of their own, they would be slower in their first seconds than the others.
+  const aloneWarmUp = {
+    ...{ step: 'warm-up' as const, onlyPrepares: true as const },
+    seconds: plan.aloneWarmUpSeconds,
+  };
   return [
     { ...warmUp, seconds: plan.warmUpSeconds },
     // Before the single requests, so that the highest memory is that of the whole traffic.
     wholeMaximum,
     { ...wholeMaximum, roundTripMs: 5 },
-    ...shuffled(alone).map((one) => ({
-      ...{ ...one, ...maximum, step: 'alone, maximum' as const, shopName: 'grown' as const },
-    })),
+    ...shuffled(alone).flatMap(({ needsWarmUp, ...one }) => {
+      const inGrown = { ...one, ...maximum, shopName: 'grown' as const };
+      const measured = { ...inGrown, step: 'alone, maximum' as const };
+      // Directly before its own step, so that it changes as little as possible for the others.
+      return needsWarmUp ? [{ ...inGrown, ...aloneWarmUp }, measured] : [measured];
+    }),
     ...[100, 200, 400].map((perSecond) => ({ ...wholeTraffic, load: { perSecond } })),
     { ...wholeTraffic, load: { shareOfMaximum: HIGHEST_SHARE_OF_MAXIMUM } },
     // Only here does the server open the young shop, so that this adds nothing to the highest memory.
     { ...warmUp, shopName: 'young', seconds: plan.youngWarmUpSeconds, onlyPrepares: true },
+    // The code is warm by now, but the connections to the young shop haven't met these queries yet.
+    ...alone
+      .filter(({ needsWarmUp }) => needsWarmUp)
+      .map(({ needsWarmUp: _, ...one }) => ({
+        ...{ ...one, ...aloneWarmUp, shopName: 'young' as const, load: { perSecond: 100 } },
+      })),
     // The steps of both shops are shuffled together: with little traffic, Node throws away optimised code after a
     // while, and if one shop always came last, that would look like an effect of its data.
     ...shuffled(
       (['grown', 'young'] as const).flatMap((shopName) =>
-        alone.map((one) => ({ ...one, shopName })),
+        alone.map(({ needsWarmUp: _, ...one }) => ({ ...one, shopName })),
       ),
     ).map((one) => ({
       ...{ ...one, step: 'alone, little traffic' as const, load: { perSecond: 10 } },
@@ -181,21 +218,27 @@ export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
 
 const leftOutBecause = (details: string): Missing => ({ reason: 'left out on purpose', details });
 
+const measuresOneRequest = (step: Step) => step.startsWith('alone') || step === 'counting queries';
+
 type Description = Omit<Measurement, 'start' | 'figures' | 'missing'>;
 
 /** What each measurement of a step is about: a request alone, or the whole traffic and each request within it. */
 export function describe(
-  { step, shopName, requests, seconds, roundTripMs }: PlannedStep,
+  { step, shopName, requests, seconds, roundTripMs, way }: PlannedStep,
   load: Measurement['load'],
-  { tool, way, runtime, pathsAlone }: Client,
+  client: Client,
   { sizes }: Plan,
   database: string,
 ): [Description, ...Description[]] {
-  const { name, version, build, commit } = tool;
+  const { runtime, requestsWithOptionOnlyAlone } = client;
+  const { name, version, build, commit } = client.tool;
   const { customers, ordersPerCustomer, products, reviewsPerProduct } = sizes[shopName];
-  const isAlone = step.startsWith('alone') || step === 'counting queries';
+  const isAlone = measuresOneRequest(step);
   const rest = {
-    way: { ...way, ...(pathsAlone && !isAlone && { mainWayFor: Object.keys(pathsAlone) }) },
+    way: way ?? {
+      ...client.way,
+      ...(requestsWithOptionOnlyAlone && !isAlone && { mainWayFor: requestsWithOptionOnlyAlone }),
+    },
     tool: { name, version, ...(build && { build }), ...(commit && { commit }) },
     conditions: {
       ...{ runtime, database, roundTripMs, indexes: 'those of the shop' as const },
@@ -622,13 +665,27 @@ export const measurementsWithoutFigures = (
       })),
     );
 
-/** Removes the figures of every request that a shop didn't answer rightly, and those of its whole traffic. */
+/**
+ * Removes the figures of every request that a shop didn't answer rightly, and those of its whole traffic.
+ * `askedInOtherWays` says how the shop was asked: each request that has another way in that one, and all others in the
+ * usual way. A mistake in another way says nothing about the usual way of the same request.
+ */
 export function withoutWrongFigures(
+  client: Client,
   measurements: readonly Measurement[],
-  shopName: ShopName,
+  {
+    shopName,
+    askedInOtherWays,
+  }: { readonly shopName: ShopName; readonly askedInOtherWays: boolean },
   problems: readonly Problem[],
 ): Measurement[] {
-  const missing = new Map<string, Missing>();
+  const isInOtherWay = ({ way, step, task }: Measurement) =>
+    isWayOfOneRequest(way) ||
+    (measuresOneRequest(step) && client.requestsWithOptionOnlyAlone?.includes(task.name) === true);
+  const hasOtherWay = (name: string) =>
+    client.otherWays?.[name] !== undefined ||
+    client.requestsWithOptionOnlyAlone?.includes(name) === true;
+  const missing = { usualWay: new Map<string, Missing>(), otherWay: new Map<string, Missing>() };
   // An answer that didn't come also leaves wrong rows behind, so what failed says more than what is wrong.
   const failed = problems.filter(({ reason }) => reason === 'the tool failed');
   const wrong = problems.filter(({ reason }) => reason === 'wrong answers');
@@ -636,13 +693,19 @@ export function withoutWrongFigures(
     const found = REQUESTS.filter(({ answerNames }) => answerNames.test(answerName));
     // A problem that belongs to no request may concern them all.
     const concerned = found.length > 0 ? found : REQUESTS;
-    const whole = concerned.some(({ share }) => share > 0) ? [WHOLE_TRAFFIC] : [];
-    for (const { name } of [...whole, ...concerned]) {
-      if (!missing.has(name)) missing.set(name, { reason, details });
+    for (const { name, share } of concerned) {
+      const isOther = askedInOtherWays && hasOtherWay(name);
+      const inThisWay = isOther ? missing.otherWay : missing.usualWay;
+      const tasks = !isOther && share > 0 ? [WHOLE_TRAFFIC.name, name] : [name];
+      for (const task of tasks) {
+        if (!inThisWay.has(task)) inThisWay.set(task, { reason, details });
+      }
     }
   }
   return measurements.map((each) => {
-    const problem = each.conditions.shop.name === shopName && missing.get(each.task.name);
+    const problem =
+      each.conditions.shop.name === shopName &&
+      missing[isInOtherWay(each) ? 'otherWay' : 'usualWay'].get(each.task.name);
     if (!problem || each.missing?.reason === 'left out on purpose') return each;
     const { figures: _figures, missing: _missing, ...about } = each;
     return { ...about, missing: problem };

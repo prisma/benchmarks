@@ -2,9 +2,9 @@ import { setTimeout } from 'node:timers/promises';
 import type pg from 'pg';
 import { type Answers, differences, whereTheyDiffer } from '../check.ts';
 import { connect } from '../database.ts';
-import { REQUEST_TIMEOUT_SECONDS, type ShopServer, ToolFailed } from './clients.ts';
+import { type Client, REQUEST_TIMEOUT_SECONDS, type ShopServer, ToolFailed } from './clients.ts';
 import { type FreshDatabase, ordersIn, type Size, YOUNG } from './database.ts';
-import { productInOpenCart, tokenOf, trackingNumberOf } from './traffic.ts';
+import { pathInWay, productInOpenCart, REQUESTS, tokenOf, trackingNumberOf } from './traffic.ts';
 
 /** The smallest shop in which every request below finds what it asks for. */
 export const CHECK_SIZE: Size = {
@@ -49,7 +49,7 @@ type Ask = (
 
 /** Asks a server, and notes it when another status comes than those expected, or no answer. */
 export const askerOf =
-  (shop: ShopServer): Ask =>
+  (shop: Pick<ShopServer, 'ask'>): Ask =>
   async (statuses, ...question) => {
     try {
       const { status, body } = await shop.ask(...question);
@@ -247,33 +247,19 @@ async function answerToAddingWhileEmptied(ask: Ask, { database, size }: FreshDat
   return (await added).body;
 }
 
-/**
- * Takes the oldest open orders, first while a colleague is taking the oldest one, and then many at once. Then the
- * same as this server does it when it is measured alone, which is another way for Prisma 8 with prepared queries.
- */
-async function answersToPacking(
-  ask: Ask,
-  { database }: FreshDatabase,
-  pathAlone: string,
-): Promise<Answers> {
+/** Takes the oldest open orders, first while a colleague is taking the oldest one, and then many at once. */
+async function answersToPacking(ask: Ask, { database }: FreshDatabase): Promise<Answers> {
   const answers: Answers = {};
-  for (const [name, path] of [
-    ['POST /packing', '/packing'],
-    ['POST /packing as measured alone,', pathAlone],
-  ] as const) {
-    const pack = async () => (await ask([200], 'POST', path, tokenOf(1))).body;
-    await database.query('begin');
-    await database.query(
-      `select from "Order" where status = 'open' order by id limit 1 for update`,
-    );
-    answers[`${name} while a colleague takes the oldest order`] = await pack().finally(() =>
-      database.query('commit'),
-    );
-    const atOnce = await Promise.all(Array.from({ length: PACKED_AT_ONCE }, pack));
-    answers[`${name} many times at once: the orders`] =
-      atOnce.find(isUnexpected) ??
-      atOnce.sort((a, b) => (a as StoredOrder).id - (b as StoredOrder).id);
-  }
+  const pack = async () => (await ask([200], 'POST', '/packing', tokenOf(1))).body;
+  await database.query('begin');
+  await database.query(`select from "Order" where status = 'open' order by id limit 1 for update`);
+  answers['POST /packing while a colleague takes the oldest order'] = await pack().finally(() =>
+    database.query('commit'),
+  );
+  const atOnce = await Promise.all(Array.from({ length: PACKED_AT_ONCE }, pack));
+  answers['POST /packing many times at once: the orders'] =
+    atOnce.find(isUnexpected) ??
+    atOnce.sort((a, b) => (a as StoredOrder).id - (b as StoredOrder).id);
   const { rows } = await database.query(
     `select (select json_agg(o order by id) from "Order" o where status = 'packing') packing,
       (select json_object_agg(status, count order by status) from (
@@ -281,6 +267,42 @@ async function answersToPacking(
   );
   answers["the stored orders with the status 'packing', and how many have each status"] = rows[0];
   return answers;
+}
+
+/** The requests that a server can do in another way than in the whole traffic, and that way. */
+function otherWaysOf({ way, requestsWithOptionOnlyAlone = [], otherWays = {} }: Client) {
+  const ways = new Map([
+    ...requestsWithOptionOnlyAlone.map((name) => [name, way] as const),
+    ...Object.entries(otherWays),
+  ]);
+  for (const name of ways.keys()) {
+    if (!REQUESTS.some((request) => request.name === name))
+      throw new Error(`There is another way for "${name}", which is no request of traffic.ts`);
+  }
+  return ways;
+}
+
+/** For messages about the answers of `serverInOtherWays`. */
+export const inOtherWaysText = (client: Client) =>
+  `With ${[...otherWaysOf(client)].map(([name, { option }]) => `"${name}" in the way "${option}"`).join(', ')}:`;
+
+/**
+ * Lets a server do each request for which it has another way in that way. The answers have to be the same as in the
+ * usual way. Returns nothing if the server has no other ways. Throws for a question that belongs to no request,
+ * because it would be asked in the usual way without anybody noticing. For the young shop, give it `youngShopOf(shop)`.
+ */
+export function serverInOtherWays(shop: ShopServer): ShopServer | undefined {
+  const others = otherWaysOf(shop.client);
+  if (others.size === 0) return undefined;
+  return {
+    ...shop,
+    ask(method, path, token) {
+      const request = REQUESTS.find(({ answerNames }) => answerNames.test(`${method} ${path}`));
+      if (request === undefined) throw new Error(`"${method} ${path}" belongs to no request`);
+      const other = others.get(request.name);
+      return shop.ask(method, other ? pathInWay(path, other) : path, token);
+    },
+  };
 }
 
 /** A client's answers to every request, and the rows that it stored. */
@@ -318,11 +340,7 @@ export async function answersOf(shop: ShopServer, fresh: FreshDatabase): Promise
     read(401, '/orders', 'unknown'),
     read(401, '/orders', 'expired'),
   ]);
-  Object.assign(
-    answers,
-    await answersToAdding(ask, fresh),
-    await answersToPacking(ask, fresh, shop.pathsAlone?.['next order to pack'] ?? '/packing'),
-  );
+  Object.assign(answers, await answersToAdding(ask, fresh), await answersToPacking(ask, fresh));
 
   const checkOut = (cart: number) => `/checkout/${cart}`;
   const placed = await Promise.all(

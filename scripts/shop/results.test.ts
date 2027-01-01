@@ -18,7 +18,7 @@ import {
   waitUntilIdle,
   withoutWrongFigures,
 } from './steps.ts';
-import { bottleneckOf, tablesOf } from './tables.ts';
+import { bottleneckOf, shownLoadedRecords, tablesOf } from './tables.ts';
 import { REQUESTS } from './traffic.ts';
 
 const folder = mkdtempSync(join(tmpdir(), 'results-'));
@@ -34,7 +34,13 @@ const client: Client = {
 const stock = { openCarts: 10_000, cartsToCheckOut: 1, openOrders: 1 };
 const plan = {
   sizes: { young: { ...YOUNG, ...stock }, grown: { ...GROWN, ...stock } },
-  ...{ warmUpSeconds: 1, youngWarmUpSeconds: 1, maximumSeconds: 1, trafficSeconds: 1 },
+  ...{
+    warmUpSeconds: 1,
+    youngWarmUpSeconds: 1,
+    aloneWarmUpSeconds: 1,
+    maximumSeconds: 1,
+    trafficSeconds: 1,
+  },
   aloneSeconds: 1,
 };
 /** As if every step had been measured, with a median of `ms`. */
@@ -90,11 +96,12 @@ test('a file of another form is refused, and so is a measurement without figures
 const problem = (answerName: string, reason: Problem['reason'] = 'wrong answers'): Problem => ({
   ...{ answerName, reason, details: `${answerName}: details` },
 });
+const usualIn = (shopName: 'grown' | 'young') => ({ shopName, askedInOtherWays: false });
 const inGrown = measurements.filter(({ conditions }) => conditions.shop.name === 'grown');
 /** For each task, the reason why it has no figures. */
 const reasonsAfter = (...problems: Problem[]) =>
   Object.fromEntries(
-    withoutWrongFigures(inGrown, 'grown', problems).map(({ task, missing }) => [
+    withoutWrongFigures(client, inGrown, usualIn('grown'), problems).map(({ task, missing }) => [
       task.name,
       missing?.reason,
     ]),
@@ -196,7 +203,9 @@ test('a tool that could not be measured has the conditions of one that was, so t
 });
 
 test('a wrong answer of one shop takes no figures from the other', () => {
-  const after = withoutWrongFigures(measurements, 'young', [problem('GET /products/499')]);
+  const after = withoutWrongFigures(client, measurements, usualIn('young'), [
+    problem('GET /products/499'),
+  ]);
   const wrong = after.filter(({ missing }) => missing);
   assert.deepEqual(
     wrong.map(({ task, conditions }) => [task.name, conditions.shop.name]),
@@ -243,34 +252,114 @@ test('what is left out on purpose has a record that says so, also if the tool fa
     ...{ reason: 'the tool failed', details: '' },
   });
   assert.equal(failed.length, measurements.length);
-  const leftOut = withoutWrongFigures(failed, 'grown', [problem('something else')]).filter(
-    ({ missing }) => missing?.reason === 'left out on purpose',
-  );
+  const leftOut = withoutWrongFigures(faster, failed, usualIn('grown'), [
+    problem('something else'),
+  ]).filter(({ missing }) => missing?.reason === 'left out on purpose');
   // The whole traffic at 4 rates, with 8 requests in it, and 8 requests in 3 steps alone.
   assert.equal(leftOut.length, 4 * 9 + 8 * 3);
+});
+
+test('the records that a request loads are compared with its answer, without those of the login check', () => {
+  const statementWith = (records: Record<string, number>) => ({
+    ...{ id: '', rowsReturned: 1, bytesReturned: 1, records },
+  });
+  const queries = {
+    ...{ request: '', longestChain: 1, recordsInAnswer: { Order: 3, Customer: 50 } },
+    statements: [statementWith({ Session: 1 }), statementWith({ Customer: 50, Order: 3 })],
+  };
+  assert.equal(shownLoadedRecords(queries), 'the same');
+  const statements = [...queries.statements, statementWith({ Order: 9 })];
+  assert.equal(shownLoadedRecords({ ...queries, statements }), '12 Order, 50 Customer');
+  assert.equal(
+    shownLoadedRecords({ ...queries, recordsNotCounted: { details: 'x' } }),
+    'not counted',
+  );
 });
 
 const PACKING = 'next order to pack';
 const prepared: Client = {
   ...client,
   way: { role: 'faster option', option: 'prepared queries', code: 'calls.ts' },
-  pathsAlone: { [PACKING]: '/packing/prepared' },
+  requestsWithOptionOnlyAlone: [PACKING],
 };
 
-test('a request with a path of its own is sent there only alone, and the records of the traffic say so', () => {
+test('a request that has the option only alone is sent so only alone, and the records of the traffic say so', () => {
   const size = { ...GROWN, ...stock };
   const pathsIn = (isAlone: boolean) =>
     new Set(
       stepsOf(plan, prepared)
-        .filter(({ step }) => step.startsWith('alone') === isAlone)
+        .filter(({ step, onlyPrepares }) => !onlyPrepares && step.startsWith('alone') === isAlone)
         .flatMap(({ requests }) => requests.filter(({ name }) => name === PACKING))
         .map(({ next }) => next({ size, nextCart: () => 1, useOpenOrder() {} }, () => 0).path),
     );
-  assert.deepEqual([...pathsIn(true)], ['/packing/prepared']);
+  assert.deepEqual([...pathsIn(true)], ['/packing?way=prepared-queries']);
   assert.deepEqual([...pathsIn(false)], ['/packing']);
   for (const { step, way } of measured(prepared, 3)) {
     assert.deepEqual(way.mainWayFor, step.startsWith('alone') ? undefined : [PACKING]);
   }
+});
+
+const withOtherWay: Client = {
+  ...client,
+  otherWays: { category: { role: 'faster option', option: 'links counted', code: 'x.ts' } },
+};
+
+test('only what the whole traffic does not send is warmed up by itself, directly before its maximum and in the young shop', () => {
+  const warmUpsOf = (one: Client) => {
+    const steps = stepsOf(plan, one);
+    return steps.flatMap(({ step, shopName, requests, way }, i) => {
+      if (step !== 'warm-up' || requests.length > 1) return [];
+      const next = steps[i + 1];
+      if (shopName === 'grown') {
+        assert.deepEqual(
+          [next?.step, next?.way, next?.requests],
+          ['alone, maximum', way, requests],
+        );
+      }
+      return [`${requests[0]?.name}, ${shopName}`];
+    });
+  };
+  const inBothShops = (...names: string[]) =>
+    ['grown', 'young'].flatMap((shop) => names.map((name) => `${name}, ${shop}`)).sort();
+  const withoutShare = ['all orders', 'order by tracking number'];
+  assert.deepEqual(warmUpsOf(client).sort(), inBothShops(...withoutShare));
+  assert.deepEqual(warmUpsOf(withOtherWay).sort(), inBothShops('category', ...withoutShare));
+  assert.deepEqual(warmUpsOf(prepared).sort(), inBothShops(PACKING, ...withoutShare));
+  // It leaves both requests out.
+  assert.deepEqual(warmUpsOf(faster), []);
+});
+
+test('another way of a request is measured alone beside the usual one, and a mistake in it takes only its figures', () => {
+  const all = measured(withOtherWay, 2);
+  const more = all.filter(({ way }) => way.option === 'links counted');
+  assert.equal(all.length, measurements.length + 3);
+  assert.deepEqual(more.map(({ step, conditions }) => `${step}, ${conditions.shop.name}`).sort(), [
+    'alone, little traffic, grown',
+    'alone, little traffic, young',
+    'alone, maximum, grown',
+  ]);
+  const wrong = [problem('GET /categories/1?page=1')];
+  const without = (askedInOtherWays: boolean) =>
+    withoutWrongFigures(withOtherWay, all, { shopName: 'grown', askedInOtherWays }, wrong).filter(
+      ({ missing }) => missing?.reason === 'wrong answers',
+    );
+  assert.deepEqual(
+    without(true)
+      .map(({ way, step }) => `${way.option}, ${step}`)
+      .sort(),
+    ['links counted, alone, little traffic', 'links counted, alone, maximum'],
+  );
+  assert(without(false).length > 2);
+  assert(without(false).every(({ way }) => way.role === 'main'));
+
+  // While the other ways are asked, all other requests are asked in the usual way once more.
+  const inBothRounds = [false, true].map((askedInOtherWays) =>
+    withoutWrongFigures(withOtherWay, all, { shopName: 'grown', askedInOtherWays }, [
+      problem('GET /products/1'),
+    ]),
+  );
+  assert(inBothRounds[0]?.some(({ missing }) => missing?.reason === 'wrong answers'));
+  assert.deepEqual(inBothRounds[0], inBothRounds[1]);
 });
 
 test('the tables show a faster option after the main way, with its limit and CPU time, and only there', () => {

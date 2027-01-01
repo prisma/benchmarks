@@ -107,6 +107,8 @@ export const callsOf = (prisma: PrismaClient): Calls => ({
         await tx.product.update({
           where: { id: productId },
           data: { stock: { decrement: quantity } },
+          // Otherwise, the whole product comes back.
+          select: { id: true },
         });
       }
       // Deletes only the lines that were bought, so that one added meanwhile stays in the cart. If a

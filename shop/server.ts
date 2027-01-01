@@ -28,11 +28,11 @@ export interface Calls {
   customersWithSpending(after: number): PromiseLike<object[]>;
   /** Marks the oldest open order that nobody else is taking as being packed, and returns it. */
   takeOrderToPack(): PromiseLike<object | null>;
-  /** The same with its query prepared. Only Prisma 8's prepared-queries.ts has it, and says why. */
-  takeOrderToPackPrepared?(): PromiseLike<object | null>;
   /** The latest 20 orders, or those before an order, each with its customer. */
   allOrders(before?: number): PromiseLike<object[]>;
   orderWithTrackingNumber(trackingNumber: string): PromiseLike<object | null>;
+  /** Other ways to do some of these tasks, with the same results. A request names the one that it wants. */
+  readonly otherWays?: Readonly<Record<string, Partial<Calls>>>;
 }
 
 interface Session {
@@ -90,9 +90,17 @@ async function route(shops: Shops, request: ShopRequest): Promise<Answer> {
   const { pathname, searchParams } = new URL(request.url ?? '/', 'http://localhost');
   const isYoung = pathname.startsWith(`${YOUNG_PATH}/`);
   const [, kind, id = ''] = (isYoung ? pathname.slice(YOUNG_PATH.length) : pathname).split('/');
+  const way = searchParams.get('way');
   const numberOf = (name: string) => Number(searchParams.get(name) ?? undefined);
   const page = `${request.method} ${kind}`;
-  const calls = await (isYoung ? shops.young() : shops.main);
+  const usual = await (isYoung ? shops.young() : shops.main);
+  const other = way === null ? usual : usual.otherWays?.[way];
+  if (other === undefined) {
+    const known = Object.keys(usual.otherWays ?? {}).join(', ') || 'none';
+    return [404, `This server has no way named "${way}". It has: ${known}`];
+  }
+  // Without the usual calls, so that a way fails for a task that it doesn't have, and isn't taken for the usual one.
+  const calls = { session: usual.session, ...other } as Calls;
 
   if (page === 'GET products')
     return foundOr404(await calls.product(Number(id)), 'No such product');
@@ -115,11 +123,8 @@ async function route(shops: Shops, request: ShopRequest): Promise<Answer> {
       return [200, await calls.customerList(numberOf('after'))];
     case 'GET spending':
       return [200, await calls.customersWithSpending(numberOf('after'))];
-    case 'POST packing': {
-      const take = id === 'prepared' ? calls.takeOrderToPackPrepared : calls.takeOrderToPack;
-      if (take === undefined) return [404, 'No such page'];
-      return foundOr404(await take(), 'No open order is free to pack');
-    }
+    case 'POST packing':
+      return foundOr404(await calls.takeOrderToPack(), 'No open order is free to pack');
     case 'GET all-orders':
       return [
         200,
@@ -187,7 +192,7 @@ function serveOnBun(shops: Shops, bun: Bun): void {
  *   and for the staff GET /customers?after=<id>, GET /spending?after=<id>, POST /packing,
  *   GET /all-orders?before=<id> and GET /tracking/<tracking number>.
  * All but the first two need a session, as `authorization: Bearer <token>`. Who belongs to the staff isn't checked.
- * POST /packing/prepared does the same as POST /packing, and is there for Prisma 8 with prepared queries.
+ * With `way=<name>` in the query of its URL, a request is done in another way, if the tool has one with this name.
  * GET /pool isn't part of the shop: it tells the measurement how busy the connections are.
  * The shop is in the database at SHOP_DATABASE_URL. All of this is also there below /young, from the
  * database at SHOP_YOUNG_DATABASE_URL.

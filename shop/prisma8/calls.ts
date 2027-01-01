@@ -8,8 +8,7 @@ import contractJson from './contract.json' with { type: 'json' };
 export const openDatabase = (url: string) =>
   postgres({ contract: contractFromJson<Contract>(contractJson), url });
 
-export function openCalls(databaseUrl: string): Calls {
-  const db = openDatabase(databaseUrl);
+export function callsOf(db: ReturnType<typeof openDatabase>): Calls {
   const { CartItem, Customer, Order, Product, Session } = db.orm.public;
   return {
     product: (id) =>
@@ -145,6 +144,7 @@ export function openCalls(databaseUrl: string): Calls {
         const { Order } = tx.orm.public;
         const next = await Order.where({ status: 'open' })
           .orderBy((o) => o.id.asc())
+          .select('id')
           .forUpdate({ skipLocked: true })
           .first();
         if (next === null) return null;

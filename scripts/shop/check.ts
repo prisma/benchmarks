@@ -1,7 +1,14 @@
 import type { Answers } from '../check.ts';
 import { main, requireNode, requireOnlyRun } from '../tools.ts';
-import { answersOf, CHECK_SIZE, problemsOf, requireNoneUnexpected } from './answers.ts';
-import { prepareClients, startShop } from './clients.ts';
+import {
+  answersOf,
+  CHECK_SIZE,
+  inOtherWaysText,
+  problemsOf,
+  requireNoneUnexpected,
+  serverInOtherWays,
+} from './answers.ts';
+import { type Client, prepareClients, startShop } from './clients.ts';
 import { prepareDatabase } from './database.ts';
 import { schemaDifferencesOf } from './descriptions.ts';
 import { caseNameOf, countQueries, prepareToCount } from './queries.ts';
@@ -28,6 +35,19 @@ await main(async () => {
   let expected: Answers | undefined;
   const columns: Parameters<typeof clientTable>[1][number][] = [];
   let failed = 0;
+  const problemsInOtherWays = (client: Client) =>
+    withFreshDatabase(async (fresh) => {
+      const shop = await startShop(client, fresh.url);
+      try {
+        const other = serverInOtherWays(shop);
+        if (other === undefined) return [];
+        return problemsOf(expected ?? {}, await answersOf(other, fresh)).map(
+          ({ details }) => `${inOtherWaysText(client)} ${details}`,
+        );
+      } finally {
+        shop.stop();
+      }
+    });
   for (const client of clients) {
     let failure: Error | undefined;
     const problems = await withFreshDatabase(async (fresh) => {
@@ -38,11 +58,14 @@ await main(async () => {
         const answers = await answersOf(shop, fresh);
         expected ??= requireNoneUnexpected(answers);
         const cases = await countQueries(shop, log, fresh);
-        const uncounted = cases.find(({ missing }) => missing);
-        if (uncounted) {
-          throw new Error(
-            `The queries of "${caseNameOf(uncounted)}" could not be counted: ${uncounted.missing?.details}`,
-          );
+        for (const each of cases) {
+          const { missing, counted } = each;
+          const why = missing ?? (counted && 'details' in counted.records && counted.records);
+          if (why) {
+            throw new Error(
+              `The queries of "${caseNameOf(each)}", or the records that they returned, could not be counted: ${why.details}`,
+            );
+          }
         }
         columns.push({
           name: client.name.replace(/ on (\w+) .*/, ', $1'),
@@ -64,10 +87,12 @@ await main(async () => {
         shop.stop();
         log.close();
       }
-    }).catch((error: Error) => {
-      failure = error;
-      return [error.message];
-    });
+    })
+      .then(async (found) => [...found, ...(await problemsInOtherWays(client))])
+      .catch((error: Error) => {
+        failure = error;
+        return [error.message];
+      });
     // Without the first client's answers, there is nothing to compare the others with.
     if (expected === undefined) throw new Error(`${client.name} failed: ${problems.join('\n')}`);
     const result = failure

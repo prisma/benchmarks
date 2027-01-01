@@ -2,19 +2,35 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Counts } from './counts.ts';
 import type { Pause } from './pauses.ts';
+import type { RecordCounts } from './records.ts';
 import type { Load } from './traffic.ts';
 
-/** One way to do the tasks with a tool: the usual one, or one with an option that is meant to make it faster. */
+/** Ways to do a single request. The server of the main way has them beside the usual one. */
+const WAYS_OF_ONE_REQUEST = [
+  ...(['links counted', 'fewer calls', 'one statement', 'same steps as Prisma'] as const),
+] as const;
+
+/** One way to use a tool, for all tasks or for a single one. */
 export interface Way {
-  /** `main` is how users of the tool do it, as its documentation teaches. `faster option` takes an extra step. */
-  readonly role: 'main' | 'faster option';
-  /** The extra step. */
-  readonly option?: 'named statements' | 'relationJoins' | 'prepared queries';
+  /**
+   * `main` is how users of the tool do it, as its documentation teaches. `faster option` takes an extra step.
+   * `slow way` is code that makes an app slow.
+   */
+  readonly role: 'main' | 'faster option' | 'slow way';
+  /** What is different from the main way. */
+  readonly option?:
+    | 'named statements'
+    | 'relationJoins'
+    | 'prepared queries'
+    | (typeof WAYS_OF_ONE_REQUEST)[number];
   /** The file in this repository. */
   readonly code: string;
   /** In the whole traffic: the requests that are sent as in the main way, because the option would slow them down. */
   readonly mainWayFor?: readonly string[];
 }
+
+export const isWayOfOneRequest = ({ option }: Way): boolean =>
+  WAYS_OF_ONE_REQUEST.some((each) => each === option);
 
 /** The version of the file's format. Raise it when `readRun` can no longer read older files. */
 const FORMAT = 2;
@@ -57,9 +73,9 @@ export interface Run {
 export const toolNameOf = ({ name, version, build }: Measurement['tool']): string =>
   `${name} ${version}${build !== undefined && build !== version ? ` (${build})` : ''}`;
 
-/** A tool, used in one way on one runtime. No other server of a run has this name. */
-export const clientNameOf = (tool: Measurement['tool'], { option }: Way, runtime: string): string =>
-  `${toolNameOf(tool)}${option ? ` with ${option}` : ''} on ${runtime}`;
+/** The server that answers in this way. No other server of a run has this name. */
+export const clientNameOf = (tool: Measurement['tool'], way: Way, runtime: string): string =>
+  `${toolNameOf(tool)}${way.option && !isWayOfOneRequest(way) ? ` with ${way.option}` : ''} on ${runtime}`;
 
 export type Step =
   | 'warm-up'
@@ -163,10 +179,18 @@ export interface Queries {
   readonly statements: {
     /** Its text in `sqlTexts`. */
     readonly id: string;
-    /** Some ways pack related records as JSON into one row, so only the bytes can be compared between tools. */
+    /** Not for comparing tools, because some ways pack related records as JSON into the row of another one. */
     readonly rowsReturned: number;
-    /** Of these rows, as PostgreSQL sent them: the values, and a few bytes for each row and each value. */
+    /**
+     * Of these rows, as PostgreSQL sent them: the values, and a few bytes for each row and each value. For the same
+     * records they can differ by about a quarter. A larger difference can show columns that nobody uses.
+     */
     readonly bytesReturned: number;
+    /**
+     * The records in these rows, by model, also those within JSON. A record counts each time that it was sent, no
+     * matter with how many of its columns. The login check loads a `Session`, which is no part of a task.
+     */
+    readonly records?: RecordCounts;
     /**
      * The rows that the scans of its plan read, those that a filter removed included. It follows from the plan
      * that PostgreSQL chose for these data. Statements without a plan, such as `COMMIT`, have none.
@@ -175,6 +199,10 @@ export interface Queries {
   }[];
   /** How many of them stand in the longest chain in which each waits for the answer to the one before. */
   readonly longestChain: number;
+  /** The records in the answer of the server. If a tool loads more, it needs the others to do the task, or nobody uses them. */
+  readonly recordsInAnswer?: RecordCounts;
+  /** Why the records are missing, if they could not be counted. Older files don't say it. */
+  readonly recordsNotCounted?: { readonly details: string };
 }
 
 /** Each step has only the figures that it can measure. */

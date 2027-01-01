@@ -7,8 +7,7 @@ import { longestChainOf, rowsLookedAtIn, startQueryLog } from './query-log.ts';
 const sent = (...times: [sentAt: number, answeredAt: number][]) =>
   times.map(([sentAt, answeredAt]) => ({
     sql: '',
-    rowsReturned: 0,
-    bytesReturned: 0,
+    rowMessages: [],
     sentAt,
     answeredAt,
   }));
@@ -95,12 +94,10 @@ test('a statement that is never answered ends the counting of its request, and n
       await sleep(20);
     });
   const shown = async (sql: string) =>
-    (await record(sql)).map(({ sql, rowsReturned, bytesReturned, plan }) => [
-      ...[sql, rowsReturned, bytesReturned, plan],
-    ]);
-  assert.deepEqual(await shown('all'), [['all', 2, 10, undefined]]);
-  assert.deepEqual(await shown('portion'), [['portion', 1, 5, undefined]]);
-  assert.deepEqual(await shown('broken plan'), [['broken plan', 0, 0, undefined]]);
+    (await record(sql)).map(({ sql, rowMessages, plan }) => [sql, rowMessages, plan]);
+  assert.deepEqual(await shown('all'), [['all', [message('D'), message('D')], undefined]]);
+  assert.deepEqual(await shown('portion'), [['portion', [message('D')], undefined]]);
+  assert.deepEqual(await shown('broken plan'), [['broken plan', [], undefined]]);
   await assert.rejects(record('never'), /within 0\.1 seconds.*: never$/);
 });
 

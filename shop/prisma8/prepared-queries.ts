@@ -91,10 +91,11 @@ export async function openPreparedCalls(databaseUrl: string): Promise<Calls> {
       )
       .prepared.first(),
   );
-  // Only for takeOrderToPackPrepared().
+  // Only for the other way to take an order, below.
   const oldestOpenOrder = await db.prepare({}, () =>
     Order.where({ status: 'open' })
       .orderBy((o) => o.id.asc())
+      .select('id')
       .forUpdate({ skipLocked: true })
       .prepared.first(),
   );
@@ -196,18 +197,11 @@ export async function openPreparedCalls(databaseUrl: string): Promise<Calls> {
         const { Order } = tx.orm.public;
         const next = await Order.where({ status: 'open' })
           .orderBy((o) => o.id.asc())
+          .select('id')
           .forUpdate({ skipLocked: true })
           .first();
         if (next === null) return null;
         return Order.where({ id: next.id }).updateFirst({ status: 'packing' });
-      }),
-
-    // Measured alone, to show how much slower it is.
-    takeOrderToPackPrepared: () =>
-      db.transaction(async (tx) => {
-        const next = await oldestOpenOrder.query(tx, {});
-        if (next === null) return null;
-        return tx.orm.public.Order.where({ id: next.id }).updateFirst({ status: 'packing' });
       }),
 
     allOrders: (before) =>
@@ -216,5 +210,17 @@ export async function openPreparedCalls(databaseUrl: string): Promise<Calls> {
         : ordersBefore.query(runtime, { before }),
 
     orderWithTrackingNumber: (number) => orderWithTrackingNumber.query(runtime, { number }),
+
+    otherWays: {
+      'prepared-queries': {
+        // Measured alone, to show how much slower it is.
+        takeOrderToPack: () =>
+          db.transaction(async (tx) => {
+            const next = await oldestOpenOrder.query(tx, {});
+            if (next === null) return null;
+            return tx.orm.public.Order.where({ id: next.id }).updateFirst({ status: 'packing' });
+          }),
+      },
+    },
   };
 }

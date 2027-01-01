@@ -15,6 +15,7 @@ const size = { openCarts: 1, cartsToCheckOut: 1, openOrders: 1 };
 export const plan = {
   sizes: { young: { ...YOUNG, ...size }, grown: { ...GROWN, ...size } },
   youngWarmUpSeconds: 1,
+  aloneWarmUpSeconds: 1,
   ...{ warmUpSeconds: FULL_WARM_UP_SECONDS, maximumSeconds: 1, trafficSeconds: 1, aloneSeconds: 1 },
 };
 const clientOf = (build: string, way: Way): Client => ({
@@ -27,7 +28,7 @@ export const clients: Client[] = [
   clientOf('dev', { role: 'main', code: '' }),
   {
     ...clientOf('latest', { role: 'faster option', option: 'prepared queries', code: '' }),
-    pathsAlone: { 'next order to pack': '/packing/prepared' },
+    requestsWithOptionOnlyAlone: ['next order to pack'],
   },
 ];
 export const missing = (reason: Missing['reason'], details = ''): Missing => ({ reason, details });

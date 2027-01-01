@@ -4,6 +4,8 @@ import { FULL_WARM_UP_SECONDS, type Run, readRun } from '../results.ts';
 const FREE_TEXT = ['details', 'firstFailure'];
 /** Not checked, because no page and no issue shows them. */
 const NOT_SHOWN = ['packages', 'sqlTexts', 'request'];
+/** Each holds a number for every model. The page shows both, so no model may hide behind one of the names above. */
+const COUNTS = ['records', 'recordsInAnswer'];
 
 /** Letters, digits and what versions, names and times need: nothing that makes a link, a mention or a table. */
 const PLAIN = /^(?!.*(\/\/|www\.|\bgh-\d))(?:[\w .,:;()+/-]|@(?= )){0,150}$/i;
@@ -12,11 +14,15 @@ function requirePlain(value: unknown, path: string): void {
   if (typeof value === 'string' && !PLAIN.test(value)) {
     const shown = JSON.stringify(value.slice(0, 200));
     throw new Error(
-      `${path} is ${shown}. It goes to a public page, so it may have only letters, digits, spaces and .,:;()+/-_, and at most 150 of them.`,
+      `${path} is ${shown}. It may go to a public page, so it may have only letters, digits, spaces and .,:;()+/-_, and at most 150 of them.`,
     );
   }
   if (typeof value !== 'object' || value === null) return;
   for (const [key, each] of Object.entries(value)) {
+    requirePlain(key, `The name of a field in ${path}`);
+    if (COUNTS.includes(key) && Object.values(Object(each)).some((n) => typeof n !== 'number')) {
+      throw new Error(`${path}.${key} holds something else than numbers.`);
+    }
     if (FREE_TEXT.includes(key) && typeof each !== 'string') {
       throw new Error(`${path}.${key} is not a text.`);
     }
