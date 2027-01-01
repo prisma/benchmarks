@@ -9,8 +9,8 @@ The results feed the page that replaces [benchmarks.prisma.io](https://benchmark
 | Test | What we measure | What a developer learns |
 |---|---|---|
 | The shop under load | response time, maximum throughput, CPU time, memory, cold start | what to expect from an app with similar tasks |
-| Thirteen patterns that make an app slow, such as N+1 queries | response time, number of queries and their time, rows that the database scans, rows and bytes that it sends | what each costs, how to recognise it, what to write instead, and whether the app or Prisma causes it |
-| Single calls without a web server | CPU time, duration, number of queries, rows and bytes | how much of a request's time a call takes |
+| Thirteen patterns that make an app slow, such as N+1 queries | response time, number of queries and their time, rows that the database scans, records, rows and bytes that it sends | what each costs, how to recognise it, what to write instead, and whether the app or Prisma causes it |
+| Single calls without a web server | CPU time, duration, number of queries, records, rows and bytes | how much of a request's time a call takes |
 
 ## 1. An online shop under load
 
@@ -94,9 +94,13 @@ We measure each pattern beside the better way, most of them on small and on larg
 | Import a customer with 20 orders of one item each | **Nested create,** in one call: a query for each order and item, 44 in Prisma 7, 43 in Prisma 8, 5 with `pg` | one `INSERT` for each order and item | Prisma 7 and 8 are inefficient | one create and two bulk creates |
 | Sales by day: the number and sum of the orders of each of the last 30 days, as for a chart | **Adding up in the app:** all 14,400 orders of these days are read, for 30 rows | a statement that returns thousands of rows for a small answer | the app. Prisma 7 also lacks a call that groups by day, which Prisma 8 has in its SQL query builder | group in the database: Prisma 8's SQL query builder with a raw expression for the day, raw SQL in Prisma 7 |
 
-**To see whether a tool loads too much, we compare the bytes that the database sends, and not the rows.** `pg`, Prisma 8 and Prisma 7 with `relationJoins` can get related records as JSON within the row of their parent. Plain Prisma 7 gets each as a row of its own. So a product page comes as 8 rows in Prisma 7 and as one in the others, with the same records. Compared with `pg`, a difference in bytes of up to about a quarter says nothing. A larger one is a reason to look at the SQL: for the customers with their latest orders, Prisma 7 gets 9 times as many bytes as `pg`, because it loads all their orders ([more](architecture.md#queries-and-where-the-time-goes)). We also plan to count the records themselves, wherever they stand, beside those that the task needs.
+**To see whether a tool loads too much, we compare the records that it loads with those in the server's answer.** In the grown shop, the answer for 50 customers with their latest 3 orders has 135 orders, because 5 of them have none. Prisma 7 loads all 2,500 orders of these customers for it. `pg`, Prisma 8 and Prisma 7 with `relationJoins` load the 135. But more records than in the answer aren't always a mistake: in a checkout, both versions of Prisma read the cart to work out the order.
 
-**In your own app,** the query log shows no bytes. Look there for a statement without a limit, or one that returns columns that your code never reads.
+**The number of rows can't show this.** `pg`, Prisma 8 and Prisma 7 with `relationJoins` can get related records as JSON within the row of their parent. Plain Prisma 7 gets each as a row of its own. So a product page comes as 8 rows in Prisma 7 and as one in the others, with the same 8 records: the product, 2 pictures and 5 reviews.
+
+**The bytes show whether a tool loads columns that nobody uses,** because a record counts the same with one column or with all. For the same records, a difference of up to about a quarter, compared with `pg`, says nothing. A larger one is a reason to look at the columns in the SQL ([more](architecture.md#queries-and-where-the-time-goes)).
+
+**In your own app,** the query log shows neither records nor bytes. Look there for a statement without a limit, or one that returns columns that your code never reads.
 
 **Who causes it?** Developers may expect an ORM to choose an efficient query for their call. So we compare the SQL that Prisma sends with SQL that an experienced developer would write to return exactly what the call asks for. For the nested create, that is 5 queries instead of 43, so the cause is Prisma.
 
@@ -140,7 +144,16 @@ prisma.productCategory.count({ where: { categoryId } })
 ProductCategory.where({ categoryId }).aggregate((a) => ({ total: a.count() }))
 ```
 
-**In Prisma 7, this needs a model for the links,** such as `ProductCategory`. Your app may well have none, because Prisma 7's documentation [recommends an implicit relation](https://www.prisma.io/docs/orm/v7/prisma-schema/data-model/relations/many-to-many-relations) unless the links hold data of their own. For an implicit relation, we know no call of Prisma that counts only the links.
+**In Prisma 7, this needs a model for the links,** such as `ProductCategory`. Your app may well have none, because Prisma 7's documentation [recommends an implicit relation](https://www.prisma.io/docs/orm/v7/prisma-schema/data-model/relations/many-to-many-relations) unless the links hold data of their own. For an implicit relation, we know no call of Prisma that counts only the links, but one line of raw SQL does:
+
+```ts
+// Only for a list without any other condition on the product. Otherwise, the total is wrong.
+// Prisma 7, without a model for the links. "A" is the id of the category, because "Category" comes before "Product" in the alphabet.
+const [{ total }] = await prisma.$queryRaw<{ total: number }[]>`
+  select count(*)::int total from "_CategoryToProduct" where "A" = ${categoryId}`;
+```
+
+It was as fast as counting the links through a model ([the try](architecture.md#the-total-of-the-category-page)). But if one of the two models gets another name, the table does, too, and `A` and `B` can change places. TypeScript reports neither.
 
 | First page of a category, time in the database | As the documentation leads to it | With the links counted |
 |---|---:|---:|
@@ -212,7 +225,7 @@ await tx.execute(
 - **How to recognise it in your own app:** let PostgreSQL log every statement (`log_statement = 'all'`), send one request, and count them. Multiply that by the time that a `SELECT 1` takes from your app. If this is most of the response time, fewer statements help. `EXPLAIN` shows nothing, because each statement is fast, and no index helps.
 - **Cause of the loop:** both versions lack a feature. They have no call that takes another amount for each record, so the developer has to write a query in SQL.
 - **Cause of the other statements:** Prisma 7 is inefficient, because it reads the cart with three statements and the new order a second time. Prisma 8 is inefficient, too, because it puts a savepoint around a nested create. That is [by design](https://www.prisma.io/docs/orm/fundamentals/transactions): if the create fails, it leaves no rows, although the transaction goes on. Two separate creates avoid its two statements. For what remains, both lack a feature: a call that writes to several tables in one statement.
-- **Prisma 7's `update()` also returns the whole product,** with its description, which the checkout never uses. With 3 items, that is five sixths of all bytes that it gets. `select: { id: true }` avoids it, and so does the one update above. But it gained hardly anything measurable here. With large columns, such as long texts, it can matter more. Cause: the app, because the call can leave these columns out.
+- **Prisma 7's `update()` returns the whole product,** unless the call says otherwise. The checkout never uses it, so our code asks only for the id, with `select: { id: true }`. Without that, the products with their descriptions were five sixths of all bytes that Prisma 7 got for 3 items. But it gains only about 0.1 ms, of about 16 at a round trip of 1 ms. With large columns, such as long texts, it can matter more. Cause: the app, because the call can leave these columns out.
 - **What doesn't help:** `Promise.all` in the transaction, because one connection runs one statement at a time. Prisma 8 even tells you to await each call. Nor does one `updateMany` in Prisma 7 for all products with the same quantity: it locks them in another order, and with 10 checkouts at once, more than a fifth failed.
 - **When it gains little:** if the database is right beside the app, or if many buy the same product at once. Then each waits until the other's `COMMIT`. In tries, fewer calls sometimes helped there and sometimes not.
 - **What it costs:** the loop is easier to read, and the SQL needs a comment on the locks. TypeScript doesn't check the names in it.
