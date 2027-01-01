@@ -17,10 +17,12 @@ import { DELAY_THRESHOLD_MS, pausesOf } from './pauses.ts';
 import {
   type FailedRequests,
   type Figures,
+  foreignText,
   isWayOfOneRequest,
   type Measurement,
   type Missing,
   type Step,
+  type Task,
   type Way,
 } from './results.ts';
 import {
@@ -49,10 +51,10 @@ const POOL_EVERY_MS = 100;
  * Raise the version when the results before and after can't be compared, also when a request gets a new
  * version. Other requests or shares alone don't need it, because those are stored.
  */
-const WHOLE_TRAFFIC = { name: 'whole traffic', version: 2 };
+const WHOLE_TRAFFIC = { name: 'whole traffic', version: 2 } as const;
 
 export function missingAfter(error: unknown): Missing {
-  const details = error instanceof Error ? error.message : String(error);
+  const details = foreignText(error instanceof Error ? error.message : String(error));
   if (!(error instanceof ToolFailed)) return { reason: 'the test failed', details };
   return {
     reason: 'the tool failed',
@@ -70,7 +72,7 @@ function countFailed(
   const count = (kinds: number[]) =>
     wanted === undefined ? kinds.length : kinds.filter((each) => each === wanted).length;
   const failed = count(failedKinds);
-  return { failed, sent: failed + count(kind), firstFailure };
+  return { failed, sent: failed + count(kind), firstFailure: foreignText(firstFailure) };
 }
 
 /** How many requests failed, of all or of one kind, or nothing if none did. Throws if more than 1% did. */
@@ -104,7 +106,7 @@ export function missingForKind(error: unknown, kind: number): Missing {
   const details = `Too many requests of the whole traffic failed, but only ${failed} of ${sent} of this kind. ${missing.details}`;
   return {
     ...missing,
-    details: failed > sent * HIGHEST_SHARE_OF_FAILED ? missing.details : details,
+    details: failed > sent * HIGHEST_SHARE_OF_FAILED ? missing.details : foreignText(details),
     failedRequests,
   };
 }
@@ -216,7 +218,10 @@ export function stepsOf(plan: Plan, client: Client): PlannedStep[] {
   ];
 }
 
-const leftOutBecause = (details: string): Missing => ({ reason: 'left out on purpose', details });
+const leftOutBecause = (why: string): Missing => ({
+  reason: 'left out on purpose',
+  details: foreignText(why),
+});
 
 const measuresOneRequest = (step: Step) => step.startsWith('alone') || step === 'counting queries';
 
@@ -456,26 +461,29 @@ export async function measureSteps(setting: MeasureStepsOptions): Promise<Measur
         continue;
       }
       if (!isRunning(shop.pid)) {
-        skip({ reason: 'not measured', details: 'The server had ended in an earlier step.' });
+        skip({
+          reason: 'not measured',
+          details: foreignText('The server had ended in an earlier step.'),
+        });
         continue;
       }
       if (!isIdle) {
         skip({
           reason: 'not measured',
-          details: 'The server was still busy with the requests of an earlier step.',
+          details: foreignText('The server was still busy with the requests of an earlier step.'),
         });
         continue;
       }
       if (!isKnown(load)) {
         skip({
           reason: 'not measured',
-          details: 'The maximum is not known, so neither is 80% of it.',
+          details: foreignText('The maximum is not known, so neither is 80% of it.'),
         });
         continue;
       }
       if (isAboveLimit(load, maximum)) {
         const details = `The maximum was ${Math.round(maximum ?? 0)} requests per second.`;
-        skip({ reason: 'above 80% of the maximum', details });
+        skip({ reason: 'above 80% of the maximum', details: foreignText(details) });
         continue;
       }
       const start = new Date().toISOString();
@@ -682,7 +690,7 @@ export function withoutWrongFigures(
   const isInOtherWay = ({ way, step, task }: Measurement) =>
     isWayOfOneRequest(way) ||
     (measuresOneRequest(step) && client.requestsWithOptionOnlyAlone?.includes(task.name) === true);
-  const hasOtherWay = (name: string) =>
+  const hasOtherWay = (name: Task) =>
     client.otherWays?.[name] !== undefined ||
     client.requestsWithOptionOnlyAlone?.includes(name) === true;
   const missing = { usualWay: new Map<string, Missing>(), otherWay: new Map<string, Missing>() };
@@ -698,7 +706,7 @@ export function withoutWrongFigures(
       const inThisWay = isOther ? missing.otherWay : missing.usualWay;
       const tasks = !isOther && share > 0 ? [WHOLE_TRAFFIC.name, name] : [name];
       for (const task of tasks) {
-        if (!inThisWay.has(task)) inThisWay.set(task, { reason, details });
+        if (!inThisWay.has(task)) inThisWay.set(task, { reason, details: foreignText(details) });
       }
     }
   }

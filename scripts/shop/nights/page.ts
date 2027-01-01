@@ -1,6 +1,12 @@
-import { clientNameOf, isWayOfOneRequest, type Measurement, type Run } from '../results.ts';
+import {
+  clientNameOf,
+  isWayOfOneRequest,
+  type Measurement,
+  type Missing,
+  type Run,
+} from '../results.ts';
 import { tablesOf } from '../tables.ts';
-import { quoted } from './untrusted-run.ts';
+import { requireNoLinks } from './untrusted-run.ts';
 
 /** A night begins every 24 hours. If the newest one began longer ago than this, one is missing. */
 const LATE_AFTER_HOURS = 30;
@@ -22,6 +28,17 @@ const WHAT_HAPPENED = {
     `the benchmark itself failed for ${tasks}, which says nothing about the tool`,
 };
 
+/** Why a server has no figures at all, in our own words, because what a tool wrote has no place on a public page. */
+const WITHOUT_FIGURES: Record<Missing['reason'], string> = {
+  'above 80% of the maximum': 'its maximum is too low',
+  'wrong answers': 'it gave wrong answers',
+  'the tool failed': 'it failed',
+  'the test failed': 'the benchmark itself failed',
+  'not measured': 'it was not measured',
+  'left out on purpose': 'all was left out on purpose',
+  'not installed': 'it could not be installed',
+};
+
 /** The task, and the way if only this request is done in it. The name of the server doesn't say that one. */
 const taskOf = ({ task, way }: Pick<Measurement, 'task' | 'way'>) =>
   `"${task.name}"${isWayOfOneRequest(way) ? ` in the way "${way.option}"` : ''}`;
@@ -39,38 +56,38 @@ export function nightProblemsOf(run: Run): string[] {
     // Counting queries and timing requests can fail apart from each other.
     const isCounting = ({ step }: (typeof all)[number]) => step === 'counting queries';
     const timed = all.filter((each) => !isCounting(each));
-    const [uncounted] = all.filter(isCounting).flatMap(({ missing, figures, ...each }) => {
-      const why = missing ?? figures?.queries?.recordsNotCounted;
-      return why ? [{ task: taskOf(each), details: why.details }] : [];
-    });
+    const uncounted = all
+      .filter(isCounting)
+      .find(({ missing, figures }) => missing ?? figures?.queries?.recordsNotCounted);
     const withoutFigures = (['wrong answers', 'the test failed'] as const).flatMap((reason) => {
       const tasks = new Set(timed.filter(({ missing }) => missing?.reason === reason).map(taskOf));
       // In the same order every night, although the steps are shuffled.
       return tasks.size > 0 ? [WHAT_HAPPENED[reason]([...tasks].sort().join(', '))] : [];
     });
     if (timed.every(({ figures }) => figures === undefined)) {
-      problems.push(`${client} has no figures: ${quoted(timed[0]?.missing?.details)}`);
+      const reason = timed[0]?.missing?.reason ?? 'not measured';
+      problems.push(`${client} has no figures, because ${WITHOUT_FIGURES[reason]}`);
     } else {
       problems.push(...withoutFigures.map((what) => `${client}: ${what}`));
       if (uncounted && withoutFigures.length === 0) {
         problems.push(
-          `The queries of ${client}, or the records that they returned, could not all be counted, for example for ${uncounted.task}: ${quoted(uncounted.details)}`,
+          `The queries of ${client}, or the records that they returned, could not all be counted, for example for ${taskOf(uncounted)}`,
         );
       }
     }
   }
-  return problems;
+  return problems.map(requireNoLinks);
 }
 
 /** What somebody has to look at today. Nothing if the last night came and is as it should be. */
 export function lastNightProblem(last: Run | undefined, now: Date): string | undefined {
   if (last === undefined) return 'There are no results of a night yet.';
   if (hoursSince(last, now) > LATE_AFTER_HOURS) {
-    return `No results have come since the night that began on ${last.start.slice(0, 16).replace('T', ' at ')} UTC. On the machine that measures, the logs of a week are in ~/logs, and \`systemctl status shop-night\` says how the last one ended.`;
+    return `No results have come since the night that began on ${requireNoLinks(last.start.slice(0, 16).replace('T', ' at '))} UTC. On the machine that measures, the logs of a week are in ~/logs, and \`systemctl status shop-night\` says how the last one ended.`;
   }
   const problems = nightProblemsOf(last);
   if (problems.length === 0) return undefined;
-  return `The night that began on ${last.start.slice(0, 10)} has problems:\n\n${problems.map((each) => `- ${each}`).join('\n')}`;
+  return `The night that began on ${requireNoLinks(last.start.slice(0, 10))} has problems:\n\n${problems.map((each) => `- ${each}`).join('\n')}\n\nWhat the tools wrote about it is in the results of this night.`;
 }
 
 export interface Night {
@@ -95,7 +112,7 @@ How it is measured stands in [the README](https://github.com/prisma/benchmarks/b
 
 ## The last night
 
-${last ? tablesOf(last) : 'No night can be shown.'}
+${last ? requireNoLinks(tablesOf(last)) : 'No night can be shown.'}
 
 ## All nights
 

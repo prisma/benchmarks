@@ -41,7 +41,7 @@ if (postgres.isIsolated && fromParent === undefined) process.exit(await rerunInN
 after(() => setImmediate(() => process.exit()));
 
 const request: RequestKind = {
-  name: 'known',
+  name: 'product page',
   version: 1,
   share: 1,
   answerNames: /./,
@@ -177,7 +177,7 @@ test('planted queries, in a chain and side by side', async () => {
       }
     });
   const numbersIn = (cases: readonly CountedCase[]) =>
-    new Map(
+    new Map<string, (number | undefined)[]>(
       cases.map(({ request, counted }) => [
         request.name,
         [counted?.statements.length, counted?.longestChain],

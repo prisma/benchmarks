@@ -1,0 +1,1543 @@
+{
+  "format": 2,
+  "id": "2027-01-01T04-17-56-888Z",
+  "start": "2027-01-01T04:17:56.888Z",
+  "benchmarkCommit": "b83b29d42d02664a5a9692f43ba9e955e74d8bd1-dirty",
+  "machine": {
+    "processor": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+    "cores": 16,
+    "memoryGb": 23,
+    "system": "Linux 6.8.0-45-generic"
+  },
+  "databaseSettings": {
+    "shared_buffers": "1GB",
+    "max_wal_size": "2GB",
+    "checkpoint_timeout": "1h",
+    "autovacuum": "off",
+    "shared_preload_libraries": "pg_stat_statements",
+    "pg_stat_statements.track_planning": "on"
+  },
+  "databaseContainer": {
+    "engine": "podman 6.2.1",
+    "network": "none"
+  },
+  "clientOrder": [
+    "Prisma 8 8.0.1 (latest) with prepared queries on Node 24.24.0",
+    "Prisma 7 7.10.1 on Node 24.24.0"
+  ],
+  "packages": {
+    "Prisma 8 8.0.1 (latest)": ["@prisma/orm-postgres@8.0.1", "pg@8.23.1"],
+    "Prisma 7 7.10.1": ["@prisma/client@7.10.1", "pg@8.23.1"],
+    "pg 8.23.1": ["@prisma/client@7.10.1", "pg@8.23.1"]
+  },
+  "sqlTexts": {
+    "8f24afbd736e": "SELECT \"Session\".\"cartId\" AS \"cartId\", \"Session\".\"customerId\" AS \"customerId\", \"Session\".\"expiresAt\" AS \"expiresAt\", \"Session\".\"id\" AS \"id\", \"Session\".\"token\" AS \"token\" FROM \"public\".\"Session\" WHERE \"Session\".\"token\" = $1 LIMIT 1",
+    "a8402858d4f1": "BEGIN",
+    "eb446fcad39a": "SELECT \"Cart\".\"createdAt\" AS \"createdAt\", \"Cart\".\"customerId\" AS \"customerId\", \"Cart\".\"id\" AS \"id\", (SELECT coalesce(json_agg(json_build_object('cartId', \"items__rows\".\"cartId\", 'productId', \"items__rows\".\"productId\", 'quantity', \"items__rows\".\"quantity\", 'product', \"items__rows\".\"product\") ORDER BY \"items__rows\".\"items__order_0\" ASC), json_build_array()) AS \"items\" FROM (SELECT \"CartItem\".\"cartId\" AS \"cartId\", \"CartItem\".\"productId\" AS \"productId\", \"CartItem\".\"quantity\" AS \"quantity\", (SELECT coalesce(json_agg(json_build_object('priceCents', \"product__rows\".\"priceCents\")), json_build_array()) AS \"product\" FROM (SELECT \"Product\".\"priceCents\" AS \"priceCents\" FROM \"public\".\"Product\" WHERE \"Product\".\"id\" = \"CartItem\".\"productId\") AS \"product__rows\") AS \"product\", \"CartItem\".\"productId\" AS \"items__order_0\" FROM \"public\".\"CartItem\" WHERE \"CartItem\".\"cartId\" = \"Cart\".\"id\" ORDER BY \"CartItem\".\"productId\" ASC) AS \"items__rows\") AS \"items\" FROM \"public\".\"Cart\" WHERE (\"Cart\".\"id\" = $1 AND \"Cart\".\"customerId\" = $2) LIMIT 1",
+    "7fdf391e276c": "SAVEPOINT sp_1",
+    "99891a3dc150": "INSERT INTO \"public\".\"Order\" (\"customerId\", \"totalCents\") VALUES ($1, $2) RETURNING \"Order\".\"id\", \"Order\".\"customerId\", \"Order\".\"placedAt\", \"Order\".\"status\", \"Order\".\"totalCents\", \"Order\".\"trackingNumber\"",
+    "56a3265c71ce": "RELEASE SAVEPOINT sp_1",
+    "4a103e0ee4c8": "UPDATE \"public\".\"Product\" SET \"stock\" = (\"Product\".\"stock\" - $1::int4) WHERE \"Product\".\"id\" = $2",
+    "79663c1d3b43": "COMMIT",
+    "7590cc5cb66a": "INSERT INTO \"public\".\"OrderItem\" (\"productId\", \"quantity\", \"priceCents\", \"orderId\") VALUES ($1, $2, $3, $4), ($5, $6, $7, $4)",
+    "5e251f1c0935": "DELETE FROM \"public\".\"CartItem\" WHERE (\"CartItem\".\"cartId\" = $1 AND ((\"CartItem\".\"productId\" = $2 AND \"CartItem\".\"quantity\" = $3) OR (\"CartItem\".\"productId\" = $4 AND \"CartItem\".\"quantity\" = $5)))",
+    "b5521b58a487": "SELECT \"public\".\"Session\".\"id\", \"public\".\"Session\".\"token\", \"public\".\"Session\".\"customerId\", \"public\".\"Session\".\"cartId\", \"public\".\"Session\".\"expiresAt\" FROM \"public\".\"Session\" WHERE (\"public\".\"Session\".\"token\" = $1 AND 1=1) LIMIT $2 OFFSET $3",
+    "40b3bb0d0156": "SELECT \"public\".\"CartItem\".\"cartId\", \"public\".\"CartItem\".\"productId\", \"public\".\"CartItem\".\"quantity\" FROM \"public\".\"CartItem\" WHERE \"public\".\"CartItem\".\"cartId\" = $1 ORDER BY \"public\".\"CartItem\".\"productId\" ASC OFFSET $2",
+    "ebadba2758e9": "SELECT \"public\".\"Cart\".\"id\", \"public\".\"Cart\".\"customerId\", \"public\".\"Cart\".\"createdAt\" FROM \"public\".\"Cart\" WHERE (\"public\".\"Cart\".\"id\" = $1 AND \"public\".\"Cart\".\"customerId\" = $2) LIMIT $3 OFFSET $4",
+    "2813c2be298c": "INSERT INTO \"public\".\"Order\" (\"customerId\",\"status\",\"totalCents\",\"placedAt\") VALUES ($1,$2,$3,$4) RETURNING \"public\".\"Order\".\"id\"",
+    "9c44ada11b4b": "SELECT \"public\".\"Order\".\"id\", \"public\".\"Order\".\"customerId\", \"public\".\"Order\".\"status\", \"public\".\"Order\".\"totalCents\", \"public\".\"Order\".\"trackingNumber\", \"public\".\"Order\".\"placedAt\" FROM \"public\".\"Order\" WHERE \"public\".\"Order\".\"id\" = $1 LIMIT $2 OFFSET $3",
+    "aafb3de1baf6": "UPDATE \"public\".\"Product\" SET \"stock\" = (\"public\".\"Product\".\"stock\" - $1) WHERE (\"public\".\"Product\".\"id\" = $2 AND 1=1) RETURNING \"public\".\"Product\".\"id\"",
+    "ca6d0a11bff4": "SELECT \"public\".\"Product\".\"id\", \"public\".\"Product\".\"priceCents\" FROM \"public\".\"Product\" WHERE \"public\".\"Product\".\"id\" IN ($1,$2) OFFSET $3",
+    "f4bf8c244fb9": "INSERT INTO \"public\".\"OrderItem\" (\"orderId\",\"productId\",\"quantity\",\"priceCents\") VALUES ($1,$2,$3,$4), ($5,$6,$7,$8)",
+    "3702e3936457": "DELETE FROM \"public\".\"CartItem\" WHERE (\"public\".\"CartItem\".\"cartId\" = $1 AND ((\"public\".\"CartItem\".\"productId\" = $2 AND \"public\".\"CartItem\".\"quantity\" = $3) OR (\"public\".\"CartItem\".\"productId\" = $4 AND \"public\".\"CartItem\".\"quantity\" = $5)))",
+    "3e86640b57f4": "INSERT INTO \"public\".\"Order\" (\"customerId\",\"status\",\"totalCents\",\"placedAt\") VALUES ($1,$2,$3,$4) RETURNING \"public\".\"Order\".\"id\", \"public\".\"Order\".\"customerId\", \"public\".\"Order\".\"status\", \"public\".\"Order\".\"totalCents\", \"public\".\"Order\".\"trackingNumber\", \"public\".\"Order\".\"placedAt\"",
+    "cdbf3d04d5ee": "\n            update \"Product\" p set stock = p.stock - line.quantity\n            from (\n              select i.\"productId\", i.quantity\n              from \"OrderItem\" i join \"Product\" p on p.id = i.\"productId\"\n              where i.\"orderId\" = $1\n              order by p.id for no key update of p\n            ) line\n            where p.id = line.\"productId\"",
+    "c49f99a0147c": "\n          update \"Order\" set status = 'packing'\n          where id = (\n            select id from \"Order\" where status = 'open' order by id limit 1 for update skip locked\n          )\n          returning *"
+  },
+  "measurements": [
+    {
+      "task": { "name": "checkout", "version": 2 },
+      "way": {
+        "role": "faster option",
+        "option": "prepared queries",
+        "code": "shop/prisma8/prepared-queries.ts"
+      },
+      "tool": {
+        "name": "Prisma 8",
+        "version": "8.0.1",
+        "build": "latest",
+        "commit": "c8a0cb512ee61966d008a03381d182ff147fda31"
+      },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 10,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "requestTimeoutSeconds": 10,
+        "taskSize": { "name": "2 items", "share": 20 }
+      },
+      "step": "counting queries",
+      "load": { "atOnce": 1 },
+      "seconds": 0,
+      "start": "2027-01-01T04:26:47.911Z",
+      "figures": {
+        "queries": {
+          "request": "POST /checkout/92",
+          "statements": [
+            {
+              "id": "8f24afbd736e",
+              "rowsReturned": 1,
+              "bytesReturned": 90,
+              "records": { "Session": 1 },
+              "rowsLookedAt": 1
+            },
+            { "id": "a8402858d4f1", "rowsReturned": 0, "bytesReturned": 0, "records": {} },
+            {
+              "id": "eb446fcad39a",
+              "rowsReturned": 1,
+              "bytesReturned": 231,
+              "records": { "Cart": 1, "CartItem": 2, "Product": 2 },
+              "rowsLookedAt": 5
+            },
+            { "id": "7fdf391e276c", "rowsReturned": 0, "bytesReturned": 0, "records": {} },
+            {
+              "id": "99891a3dc150",
+              "rowsReturned": 1,
+              "bytesReturned": 74,
+              "records": { "Order": 1 },
+              "rowsLookedAt": 0
+            },
+            {
+              "id": "7590cc5cb66a",
+              "rowsReturned": 0,
+              "bytesReturned": 0,
+              "records": {},
+              "rowsLookedAt": 0
+            },
+            { "id": "56a3265c71ce", "rowsReturned": 0, "bytesReturned": 0, "records": {} },
+            {
+              "id": "4a103e0ee4c8",
+              "rowsReturned": 0,
+              "bytesReturned": 0,
+              "records": {},
+              "rowsLookedAt": 1
+            },
+            {
+              "id": "4a103e0ee4c8",
+              "rowsReturned": 0,
+              "bytesReturned": 0,
+              "records": {},
+              "rowsLookedAt": 1
+            },
+            {
+              "id": "5e251f1c0935",
+              "rowsReturned": 0,
+              "bytesReturned": 0,
+              "records": {},
+              "rowsLookedAt": 2
+            },
+            { "id": "79663c1d3b43", "rowsReturned": 0, "bytesReturned": 0, "records": {} }
+          ],
+          "longestChain": 11,
+          "recordsInAnswer": { "Order": 1 }
+        }
+      }
+    },
+    {
+      "task": {
+        "name": "whole traffic",
+        "version": 2,
+        "shares": {
+          "product page": 50,
+          "category": 30,
+          "add to cart": 6,
+          "my orders": 6,
+          "checkout": 2,
+          "customers with their latest orders": 2,
+          "customers with what they spent": 2,
+          "next order to pack": 2
+        }
+      },
+      "way": {
+        "role": "faster option",
+        "option": "prepared queries",
+        "code": "shop/prisma8/prepared-queries.ts",
+        "mainWayFor": ["next order to pack"]
+      },
+      "tool": {
+        "name": "Prisma 8",
+        "version": "8.0.1",
+        "build": "latest",
+        "commit": "c8a0cb512ee61966d008a03381d182ff147fda31"
+      },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "warm-up",
+      "load": { "atOnce": 32 },
+      "seconds": 240,
+      "start": "2027-01-01T04:27:00.626Z",
+      "figures": {
+        "perSecond": 1449.648342662421,
+        "cpuMsPerRequest": 0.617848597359736,
+        "machine": {
+          "busyCores": {
+            "server": 0.8956631951788427,
+            "database": 1.1560774094672488,
+            "loadGenerator": 0.08379972127360935,
+            "onLoadCore": 0.10366022252261536
+          },
+          "stolenCores": 0.019934658177426033,
+          "measuredRoundTripMs": [1.1257489999989048, 1.1088850000523962]
+        },
+        "cpuOverTime": [{ "second": 5, "cpuMsPerRequest": 0.6193599612349439 }]
+      }
+    },
+    {
+      "task": {
+        "name": "whole traffic",
+        "version": 2,
+        "shares": {
+          "product page": 50,
+          "category": 30,
+          "add to cart": 6,
+          "my orders": 6,
+          "checkout": 2,
+          "customers with their latest orders": 2,
+          "customers with what they spent": 2,
+          "next order to pack": 2
+        }
+      },
+      "way": {
+        "role": "faster option",
+        "option": "prepared queries",
+        "code": "shop/prisma8/prepared-queries.ts",
+        "mainWayFor": ["next order to pack"]
+      },
+      "tool": {
+        "name": "Prisma 8",
+        "version": "8.0.1",
+        "build": "latest",
+        "commit": "c8a0cb512ee61966d008a03381d182ff147fda31"
+      },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "whole traffic, maximum",
+      "load": { "atOnce": 32 },
+      "seconds": 1,
+      "start": "2027-01-01T04:27:06.035Z",
+      "figures": {
+        "perSecond": 1788.0435152100247,
+        "cpuMsPerRequest": 0.4919657794676805,
+        "machine": {
+          "busyCores": {
+            "server": 0.8796562216824313,
+            "database": 1.181942411595772,
+            "loadGenerator": 0.1273580370176483,
+            "onLoadCore": 0.14568524023981733
+          },
+          "stolenCores": 0.01942469869864231,
+          "connections": {
+            "timesAsked": 11,
+            "timesAllInUse": 10,
+            "timesWaitedFor": 10,
+            "averageInUse": 9.090909090909092
+          },
+          "measuredRoundTripMs": [1.1206744999508373, 1.1219689999707043]
+        },
+        "responseTimes": [[881, 1], [882, 1], [885, 1]],
+        "pauses": {
+          "delayThresholdMs": 30,
+          "each": [{ "startMs": 487.394, "lengthMs": 124.544, "delayedAnswers": 31 }]
+        },
+        "highestMemoryMb": 243.3984375
+      }
+    },
+    {
+      "task": { "name": "checkout", "version": 2 },
+      "way": {
+        "role": "faster option",
+        "option": "prepared queries",
+        "code": "shop/prisma8/prepared-queries.ts",
+        "mainWayFor": ["next order to pack"]
+      },
+      "tool": {
+        "name": "Prisma 8",
+        "version": "8.0.1",
+        "build": "latest",
+        "commit": "c8a0cb512ee61966d008a03381d182ff147fda31"
+      },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "whole traffic, maximum",
+      "load": { "atOnce": 32 },
+      "seconds": 1,
+      "start": "2027-01-01T04:27:06.035Z",
+      "figures": {
+        "perSecond": 23.309638438370772,
+        "responseTimes": [[1042, 1], [1065, 1], [1067, 1]]
+      }
+    },
+    {
+      "task": { "name": "checkout", "version": 2 },
+      "way": {
+        "role": "faster option",
+        "option": "prepared queries",
+        "code": "shop/prisma8/prepared-queries.ts"
+      },
+      "tool": {
+        "name": "Prisma 8",
+        "version": "8.0.1",
+        "build": "latest",
+        "commit": "c8a0cb512ee61966d008a03381d182ff147fda31"
+      },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "alone, maximum",
+      "load": { "atOnce": 32 },
+      "seconds": 1,
+      "start": "2027-01-01T04:27:11.011Z",
+      "figures": {
+        "perSecond": 381.55137848389387,
+        "cpuMsPerRequest": 2.391446913580247,
+        "machine": {
+          "busyCores": {
+            "server": 0.9124598664475967,
+            "database": 0.3902752445697319,
+            "loadGenerator": 0.0795784281213729,
+            "onLoadCore": 0.04710510845480171
+          },
+          "stolenCores": 0,
+          "connections": {
+            "timesAsked": 11,
+            "timesAllInUse": 10,
+            "timesWaitedFor": 10,
+            "averageInUse": 9.090909090909092
+          },
+          "measuredRoundTripMs": [1.109344000054989, 1.1049494999460876]
+        },
+        "responseTimes": [[1008, 1], [1012, 1], [1018, 1]]
+      }
+    },
+    {
+      "task": {
+        "name": "whole traffic",
+        "version": 2,
+        "shares": {
+          "product page": 50,
+          "category": 30,
+          "add to cart": 6,
+          "my orders": 6,
+          "checkout": 2,
+          "customers with their latest orders": 2,
+          "customers with what they spent": 2,
+          "next order to pack": 2
+        }
+      },
+      "way": {
+        "role": "faster option",
+        "option": "prepared queries",
+        "code": "shop/prisma8/prepared-queries.ts",
+        "mainWayFor": ["next order to pack"]
+      },
+      "tool": {
+        "name": "Prisma 8",
+        "version": "8.0.1",
+        "build": "latest",
+        "commit": "c8a0cb512ee61966d008a03381d182ff147fda31"
+      },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "whole traffic",
+      "load": { "perSecond": 100 },
+      "seconds": 2,
+      "missing": {
+        "reason": "left out on purpose",
+        "details": "The faster options are measured only at the maximum and at 10 requests per second."
+      }
+    },
+    {
+      "task": { "name": "checkout", "version": 2 },
+      "way": {
+        "role": "faster option",
+        "option": "prepared queries",
+        "code": "shop/prisma8/prepared-queries.ts",
+        "mainWayFor": ["next order to pack"]
+      },
+      "tool": {
+        "name": "Prisma 8",
+        "version": "8.0.1",
+        "build": "latest",
+        "commit": "c8a0cb512ee61966d008a03381d182ff147fda31"
+      },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "whole traffic",
+      "load": { "perSecond": 100 },
+      "seconds": 2,
+      "missing": {
+        "reason": "left out on purpose",
+        "details": "The faster options are measured only at the maximum and at 10 requests per second."
+      }
+    },
+    {
+      "task": {
+        "name": "whole traffic",
+        "version": 2,
+        "shares": {
+          "product page": 50,
+          "category": 30,
+          "add to cart": 6,
+          "my orders": 6,
+          "checkout": 2,
+          "customers with their latest orders": 2,
+          "customers with what they spent": 2,
+          "next order to pack": 2
+        }
+      },
+      "way": {
+        "role": "faster option",
+        "option": "prepared queries",
+        "code": "shop/prisma8/prepared-queries.ts",
+        "mainWayFor": ["next order to pack"]
+      },
+      "tool": {
+        "name": "Prisma 8",
+        "version": "8.0.1",
+        "build": "latest",
+        "commit": "c8a0cb512ee61966d008a03381d182ff147fda31"
+      },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "whole traffic",
+      "load": { "shareOfMaximum": 0.8, "perSecond": 1430 },
+      "seconds": 2,
+      "missing": {
+        "reason": "left out on purpose",
+        "details": "The faster options are measured only at the maximum and at 10 requests per second."
+      }
+    },
+    {
+      "task": { "name": "checkout", "version": 2 },
+      "way": {
+        "role": "faster option",
+        "option": "prepared queries",
+        "code": "shop/prisma8/prepared-queries.ts",
+        "mainWayFor": ["next order to pack"]
+      },
+      "tool": {
+        "name": "Prisma 8",
+        "version": "8.0.1",
+        "build": "latest",
+        "commit": "c8a0cb512ee61966d008a03381d182ff147fda31"
+      },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "whole traffic",
+      "load": { "shareOfMaximum": 0.8, "perSecond": 1430 },
+      "seconds": 2,
+      "missing": {
+        "reason": "left out on purpose",
+        "details": "The faster options are measured only at the maximum and at 10 requests per second."
+      }
+    },
+    {
+      "task": { "name": "next order to pack", "version": 1 },
+      "way": {
+        "role": "faster option",
+        "option": "prepared queries",
+        "code": "shop/prisma8/prepared-queries.ts"
+      },
+      "tool": {
+        "name": "Prisma 8",
+        "version": "8.0.1",
+        "build": "latest",
+        "commit": "c8a0cb512ee61966d008a03381d182ff147fda31"
+      },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "young",
+          "customers": 5000,
+          "ordersPerCustomer": 10,
+          "products": 1000,
+          "reviewsPerProduct": 10,
+          "customersWithLongHistory": 0,
+          "productsInLargeCategory": 0,
+          "openOrders": 10000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "alone, little traffic",
+      "load": { "perSecond": 10 },
+      "seconds": 1.5,
+      "start": "2027-01-01T04:27:43.971Z",
+      "missing": {
+        "reason": "the tool failed",
+        "details": "2 of 40 requests failed. The first: status 500",
+        "failedRequests": { "failed": 2, "sent": 40, "firstFailure": "status 500" }
+      }
+    },
+    {
+      "task": { "name": "checkout", "version": 2 },
+      "way": { "role": "main", "code": "shop/prisma7/calls.ts" },
+      "tool": { "name": "Prisma 7", "version": "7.10.1" },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 10,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "requestTimeoutSeconds": 10,
+        "taskSize": { "name": "2 items", "share": 20 }
+      },
+      "step": "counting queries",
+      "load": { "atOnce": 1 },
+      "seconds": 0,
+      "start": "2027-01-01T04:28:28.555Z",
+      "figures": {
+        "queries": {
+          "request": "POST /checkout/92",
+          "statements": [
+            {
+              "id": "b5521b58a487",
+              "rowsReturned": 1,
+              "bytesReturned": 90,
+              "records": { "Session": 1 },
+              "rowsLookedAt": 1
+            },
+            { "id": "a8402858d4f1", "rowsReturned": 0, "bytesReturned": 0, "records": {} },
+            {
+              "id": "ebadba2758e9",
+              "rowsReturned": 1,
+              "bytesReturned": 45,
+              "records": { "Cart": 1 },
+              "rowsLookedAt": 1
+            },
+            {
+              "id": "40b3bb0d0156",
+              "rowsReturned": 2,
+              "bytesReturned": 52,
+              "records": { "CartItem": 2 },
+              "rowsLookedAt": 2
+            },
+            {
+              "id": "ca6d0a11bff4",
+              "rowsReturned": 2,
+              "bytesReturned": 48,
+              "records": { "Product": 2 },
+              "rowsLookedAt": 2
+            },
+            {
+              "id": "2813c2be298c",
+              "rowsReturned": 1,
+              "bytesReturned": 17,
+              "records": { "Order": 1 },
+              "rowsLookedAt": 0
+            },
+            {
+              "id": "f4bf8c244fb9",
+              "rowsReturned": 0,
+              "bytesReturned": 0,
+              "records": {},
+              "rowsLookedAt": 0
+            },
+            {
+              "id": "9c44ada11b4b",
+              "rowsReturned": 1,
+              "bytesReturned": 74,
+              "records": { "Order": 1 },
+              "rowsLookedAt": 1
+            },
+            {
+              "id": "aafb3de1baf6",
+              "rowsReturned": 1,
+              "bytesReturned": 15,
+              "records": { "Product": 1 },
+              "rowsLookedAt": 1
+            },
+            {
+              "id": "aafb3de1baf6",
+              "rowsReturned": 1,
+              "bytesReturned": 15,
+              "records": { "Product": 1 },
+              "rowsLookedAt": 1
+            },
+            {
+              "id": "3702e3936457",
+              "rowsReturned": 0,
+              "bytesReturned": 0,
+              "records": {},
+              "rowsLookedAt": 2
+            },
+            { "id": "79663c1d3b43", "rowsReturned": 0, "bytesReturned": 0, "records": {} }
+          ],
+          "longestChain": 12,
+          "recordsInAnswer": { "Order": 1 }
+        }
+      }
+    },
+    {
+      "task": { "name": "checkout", "version": 2 },
+      "way": {
+        "role": "faster option",
+        "option": "fewer calls",
+        "code": "shop/prisma7/other-ways.ts"
+      },
+      "tool": { "name": "Prisma 7", "version": "7.10.1" },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 10,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "requestTimeoutSeconds": 10,
+        "taskSize": { "name": "2 items", "share": 20 }
+      },
+      "step": "counting queries",
+      "load": { "atOnce": 1 },
+      "seconds": 0,
+      "start": "2027-01-01T04:28:28.555Z",
+      "figures": {
+        "queries": {
+          "request": "POST /checkout/162?way=fewer-calls",
+          "statements": [
+            {
+              "id": "b5521b58a487",
+              "rowsReturned": 1,
+              "bytesReturned": 92,
+              "records": { "Session": 1 },
+              "rowsLookedAt": 1
+            },
+            { "id": "a8402858d4f1", "rowsReturned": 0, "bytesReturned": 0, "records": {} },
+            {
+              "id": "ebadba2758e9",
+              "rowsReturned": 1,
+              "bytesReturned": 47,
+              "records": { "Cart": 1 },
+              "rowsLookedAt": 1
+            },
+            {
+              "id": "40b3bb0d0156",
+              "rowsReturned": 2,
+              "bytesReturned": 54,
+              "records": { "CartItem": 2 },
+              "rowsLookedAt": 2
+            },
+            {
+              "id": "ca6d0a11bff4",
+              "rowsReturned": 2,
+              "bytesReturned": 48,
+              "records": { "Product": 2 },
+              "rowsLookedAt": 2
+            },
+            {
+              "id": "3e86640b57f4",
+              "rowsReturned": 1,
+              "bytesReturned": 75,
+              "records": { "Order": 1 },
+              "rowsLookedAt": 0
+            },
+            {
+              "id": "f4bf8c244fb9",
+              "rowsReturned": 0,
+              "bytesReturned": 0,
+              "records": {},
+              "rowsLookedAt": 0
+            },
+            {
+              "id": "cdbf3d04d5ee",
+              "rowsReturned": 0,
+              "bytesReturned": 0,
+              "records": {},
+              "rowsLookedAt": 6
+            },
+            {
+              "id": "3702e3936457",
+              "rowsReturned": 0,
+              "bytesReturned": 0,
+              "records": {},
+              "rowsLookedAt": 2
+            },
+            { "id": "79663c1d3b43", "rowsReturned": 0, "bytesReturned": 0, "records": {} }
+          ],
+          "longestChain": 10,
+          "recordsInAnswer": { "Order": 1 }
+        }
+      }
+    },
+    {
+      "task": { "name": "next order to pack", "version": 1 },
+      "way": {
+        "role": "faster option",
+        "option": "one statement",
+        "code": "shop/prisma7/other-ways.ts"
+      },
+      "tool": { "name": "Prisma 7", "version": "7.10.1" },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 10,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "counting queries",
+      "load": { "atOnce": 1 },
+      "seconds": 0,
+      "start": "2027-01-01T04:28:28.555Z",
+      "figures": {
+        "queries": {
+          "request": "POST /packing?way=one-statement",
+          "statements": [
+            { "id": "b5521b58a487", "rowsReturned": 1, "bytesReturned": 94, "rowsLookedAt": 1 },
+            { "id": "c49f99a0147c", "rowsReturned": 1, "bytesReturned": 79, "rowsLookedAt": 2 }
+          ],
+          "longestChain": 2,
+          "recordsNotCounted": { "details": "A row has a column that comes from no table" }
+        }
+      }
+    },
+    {
+      "task": {
+        "name": "whole traffic",
+        "version": 2,
+        "shares": {
+          "product page": 50,
+          "category": 30,
+          "add to cart": 6,
+          "my orders": 6,
+          "checkout": 2,
+          "customers with their latest orders": 2,
+          "customers with what they spent": 2,
+          "next order to pack": 2
+        }
+      },
+      "way": { "role": "main", "code": "shop/prisma7/calls.ts" },
+      "tool": { "name": "Prisma 7", "version": "7.10.1" },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "warm-up",
+      "load": { "atOnce": 32 },
+      "seconds": 240,
+      "start": "2027-01-01T04:28:44.432Z",
+      "figures": {
+        "perSecond": 1123.5500837086634,
+        "cpuMsPerRequest": 0.7551352357320099,
+        "machine": {
+          "busyCores": {
+            "server": 0.8484322573180609,
+            "database": 1.0722395706692542,
+            "loadGenerator": 0.08056642696137853,
+            "onLoadCore": 0.09957019529498966
+          },
+          "stolenCores": 0.02588825077669731,
+          "measuredRoundTripMs": [1.1081895000534132, 1.11588950001169]
+        },
+        "cpuOverTime": [{ "second": 5, "cpuMsPerRequest": 0.755955940064217 }]
+      }
+    },
+    {
+      "task": {
+        "name": "whole traffic",
+        "version": 2,
+        "shares": {
+          "product page": 50,
+          "category": 30,
+          "add to cart": 6,
+          "my orders": 6,
+          "checkout": 2,
+          "customers with their latest orders": 2,
+          "customers with what they spent": 2,
+          "next order to pack": 2
+        }
+      },
+      "way": { "role": "main", "code": "shop/prisma7/calls.ts" },
+      "tool": { "name": "Prisma 7", "version": "7.10.1" },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "whole traffic, maximum",
+      "load": { "atOnce": 32 },
+      "seconds": 1,
+      "start": "2027-01-01T04:28:49.842Z",
+      "figures": {
+        "perSecond": 1246.4096913268365,
+        "cpuMsPerRequest": 0.6699968454258671,
+        "machine": {
+          "busyCores": {
+            "server": 0.8350905612972094,
+            "database": 0.9962627368719231,
+            "loadGenerator": 0.1017504782163366,
+            "onLoadCore": 0.09829729426867796
+          },
+          "stolenCores": 0.04914864713433898,
+          "connections": {
+            "timesAsked": 11,
+            "timesAllInUse": 10,
+            "timesWaitedFor": 10,
+            "averageInUse": 9.090909090909092
+          },
+          "measuredRoundTripMs": [1.0917194999638014, 1.0984794999822043]
+        },
+        "responseTimes": [[945, 1], [948, 1], [952, 1]],
+        "pauses": {
+          "delayThresholdMs": 30,
+          "each": [{ "startMs": 83.609, "lengthMs": 117.387, "delayedAnswers": 27 }]
+        },
+        "highestMemoryMb": 276.46484375
+      }
+    },
+    {
+      "task": { "name": "checkout", "version": 2 },
+      "way": { "role": "main", "code": "shop/prisma7/calls.ts" },
+      "tool": { "name": "Prisma 7", "version": "7.10.1" },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "whole traffic, maximum",
+      "load": { "atOnce": 32 },
+      "seconds": 1,
+      "start": "2027-01-01T04:28:49.842Z",
+      "figures": {
+        "perSecond": 11.795675312241354,
+        "responseTimes": [[1048, 1], [1063, 1], [1067, 1]]
+      }
+    },
+    {
+      "task": { "name": "next order to pack", "version": 1 },
+      "way": { "role": "main", "code": "shop/prisma7/calls.ts" },
+      "tool": { "name": "Prisma 7", "version": "7.10.1" },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "alone, maximum",
+      "load": { "atOnce": 32 },
+      "seconds": 1,
+      "start": "2027-01-01T04:29:01.419Z",
+      "figures": {
+        "perSecond": 1130.655064332842,
+        "cpuMsPerRequest": 0.7851189873417721,
+        "machine": {
+          "busyCores": {
+            "server": 0.887698759141847,
+            "database": 0.4495952064041985,
+            "loadGenerator": 0.11768354062009513,
+            "onLoadCore": 0.14312089421934707
+          },
+          "stolenCores": 0.028624178843869415,
+          "connections": {
+            "timesAsked": 11,
+            "timesAllInUse": 10,
+            "timesWaitedFor": 10,
+            "averageInUse": 9.090909090909092
+          },
+          "measuredRoundTripMs": [1.0973295000148937, 1.108439499977976]
+        },
+        "responseTimes": [[941, 1], [942, 1], [944, 1]]
+      }
+    },
+    {
+      "task": { "name": "checkout", "version": 2 },
+      "way": {
+        "role": "faster option",
+        "option": "fewer calls",
+        "code": "shop/prisma7/other-ways.ts"
+      },
+      "tool": { "name": "Prisma 7", "version": "7.10.1" },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "alone, maximum",
+      "load": { "atOnce": 32 },
+      "seconds": 1,
+      "start": "2027-01-01T04:29:12.241Z",
+      "figures": {
+        "perSecond": 539.4336520519042,
+        "cpuMsPerRequest": 1.6123226950354648,
+        "machine": {
+          "busyCores": {
+            "server": 0.8697411196691495,
+            "database": 0.6139577501025834,
+            "loadGenerator": 0.06693281277348281,
+            "onLoadCore": 0.047822132274104985
+          },
+          "stolenCores": 0.019128852909641995,
+          "connections": {
+            "timesAsked": 11,
+            "timesAllInUse": 10,
+            "timesWaitedFor": 10,
+            "averageInUse": 9.090909090909092
+          },
+          "measuredRoundTripMs": [1.1085894999559969, 1.1015694999950938]
+        },
+        "responseTimes": [[1013, 2], [1014, 2], [1015, 1]]
+      }
+    },
+    {
+      "task": { "name": "next order to pack", "version": 1 },
+      "way": {
+        "role": "faster option",
+        "option": "one statement",
+        "code": "shop/prisma7/other-ways.ts"
+      },
+      "tool": { "name": "Prisma 7", "version": "7.10.1" },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "alone, maximum",
+      "load": { "atOnce": 32 },
+      "seconds": 1,
+      "start": "2027-01-01T04:29:17.616Z",
+      "figures": {
+        "perSecond": 3045.1493346005714,
+        "cpuMsPerRequest": 0.28270453803460627,
+        "machine": {
+          "busyCores": {
+            "server": 0.8608775358846433,
+            "database": 0.816324704581728,
+            "loadGenerator": 0.1870286381233211,
+            "onLoadCore": 0.2087761541841724
+          },
+          "stolenCores": 0.03976688651127093,
+          "connections": {
+            "timesAsked": 11,
+            "timesAllInUse": 9,
+            "timesWaitedFor": 9,
+            "averageInUse": 8.181818181818182
+          },
+          "measuredRoundTripMs": [1.095298999978695, 1.096359500021208]
+        },
+        "responseTimes": [[874, 1], [876, 1], [878, 2]]
+      }
+    },
+    {
+      "task": {
+        "name": "whole traffic",
+        "version": 2,
+        "shares": {
+          "product page": 50,
+          "category": 30,
+          "add to cart": 6,
+          "my orders": 6,
+          "checkout": 2,
+          "customers with their latest orders": 2,
+          "customers with what they spent": 2,
+          "next order to pack": 2
+        }
+      },
+      "way": { "role": "main", "code": "shop/prisma7/calls.ts" },
+      "tool": { "name": "Prisma 7", "version": "7.10.1" },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "whole traffic",
+      "load": { "perSecond": 100 },
+      "seconds": 2,
+      "start": "2027-01-01T04:29:24.527Z",
+      "figures": {
+        "perSecond": 96.31982999550006,
+        "cpuMsPerRequest": 0.8363750000000133,
+        "sendDelays": [[305, 2], [310, 1], [315, 4]],
+        "machine": {
+          "busyCores": {
+            "server": 0.08055949781248765,
+            "database": 0.0854111075827308,
+            "loadGenerator": 0.025813212773012788,
+            "onLoadCore": 0.025083289061328142
+          },
+          "stolenCores": 0.010033315624531256,
+          "measuredRoundTripMs": [1.1129945000284351, 1.1232489999965765]
+        },
+        "responseTimes": [[800, 5], [801, 9], [802, 2]],
+        "pauses": { "delayThresholdMs": 30, "each": [] }
+      }
+    },
+    {
+      "task": { "name": "checkout", "version": 2 },
+      "way": { "role": "main", "code": "shop/prisma7/calls.ts" },
+      "tool": { "name": "Prisma 7", "version": "7.10.1" },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "whole traffic",
+      "load": { "perSecond": 100 },
+      "seconds": 2,
+      "start": "2027-01-01T04:29:24.527Z",
+      "figures": {
+        "perSecond": 1.5049973436796884,
+        "sendDelays": [[384, 1], [408, 1], [442, 1]],
+        "responseTimes": [[964, 1], [974, 1], [983, 1]]
+      }
+    },
+    {
+      "task": {
+        "name": "whole traffic",
+        "version": 2,
+        "shares": {
+          "product page": 50,
+          "category": 30,
+          "add to cart": 6,
+          "my orders": 6,
+          "checkout": 2,
+          "customers with their latest orders": 2,
+          "customers with what they spent": 2,
+          "next order to pack": 2
+        }
+      },
+      "way": { "role": "main", "code": "shop/prisma7/calls.ts" },
+      "tool": { "name": "Prisma 7", "version": "7.10.1" },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "whole traffic",
+      "load": { "shareOfMaximum": 0.8, "perSecond": 997 },
+      "seconds": 2,
+      "start": "2027-01-01T04:29:31.686Z",
+      "figures": {
+        "perSecond": 997.7841417112646,
+        "cpuMsPerRequest": 0.6552902097902096,
+        "sendDelays": [[249, 2], [257, 2], [265, 3]],
+        "machine": {
+          "busyCores": {
+            "server": 0.6538381795473188,
+            "database": 0.7996487321363488,
+            "loadGenerator": 0.10515408837317326,
+            "onLoadCore": 0.14951810315353617
+          },
+          "stolenCores": 0.009967873543569077,
+          "measuredRoundTripMs": [1.1071890000021085, 1.1034044999978505]
+        },
+        "responseTimes": [[793, 1], [794, 2], [795, 2]],
+        "pauses": {
+          "delayThresholdMs": 30,
+          "each": [{ "startMs": 618.847, "lengthMs": 105.158, "delayedAnswers": 51 }]
+        }
+      }
+    },
+    {
+      "task": { "name": "checkout", "version": 2 },
+      "way": { "role": "main", "code": "shop/prisma7/calls.ts" },
+      "tool": { "name": "Prisma 7", "version": "7.10.1" },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "whole traffic",
+      "load": { "shareOfMaximum": 0.8, "perSecond": 997 },
+      "seconds": 2,
+      "start": "2027-01-01T04:29:31.686Z",
+      "figures": {
+        "perSecond": 20.93253444149506,
+        "sendDelays": [[290, 3], [295, 4], [301, 1]],
+        "responseTimes": [[963, 1], [964, 1], [966, 1]]
+      }
+    },
+    {
+      "task": { "name": "checkout", "version": 2 },
+      "way": { "role": "main", "code": "shop/prisma7/calls.ts" },
+      "tool": { "name": "Prisma 7", "version": "7.10.1" },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "young",
+          "customers": 5000,
+          "ordersPerCustomer": 10,
+          "products": 1000,
+          "reviewsPerProduct": 10,
+          "customersWithLongHistory": 0,
+          "productsInLargeCategory": 0,
+          "openOrders": 10000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "alone, little traffic",
+      "load": { "perSecond": 10 },
+      "seconds": 1.5,
+      "start": "2027-01-01T04:29:52.276Z",
+      "figures": {
+        "perSecond": 9.268824561373943,
+        "cpuMsPerRequest": 12.898909090909662,
+        "databaseMsPerRequest": 0.7353661818181817,
+        "sendDelays": [[429, 2], [432, 1], [460, 1]],
+        "machine": {
+          "busyCores": {
+            "server": 0.11955772539675313,
+            "database": 0.016014843601219735,
+            "loadGenerator": 0.01539214711478344,
+            "onLoadCore": 0.01685240829340717
+          },
+          "stolenCores": 0,
+          "measuredRoundTripMs": [1.091874000034295, 1.0911639999831095]
+        },
+        "responseTimes": [[966, 1], [972, 1], [978, 1]]
+      }
+    },
+    {
+      "task": { "name": "next order to pack", "version": 1 },
+      "way": {
+        "role": "faster option",
+        "option": "one statement",
+        "code": "shop/prisma7/other-ways.ts"
+      },
+      "tool": { "name": "Prisma 7", "version": "7.10.1" },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "alone, little traffic",
+      "load": { "perSecond": 10 },
+      "seconds": 1.5,
+      "start": "2027-01-01T04:29:58.389Z",
+      "figures": {
+        "perSecond": 9.644489287198052,
+        "cpuMsPerRequest": 1.2739999999998521,
+        "databaseMsPerRequest": 0.363093,
+        "sendDelays": [[319, 1], [357, 1], [384, 1]],
+        "machine": {
+          "busyCores": {
+            "server": 0.012287079351888894,
+            "database": 0.007299394622810043,
+            "loadGenerator": 0.014808742358596947,
+            "onLoadCore": 0.007418837913229271
+          },
+          "stolenCores": 0,
+          "measuredRoundTripMs": [1.1160840000375174, 1.1271244999952614]
+        },
+        "responseTimes": [[808, 1], [810, 1], [827, 2]]
+      }
+    },
+    {
+      "task": { "name": "checkout", "version": 2 },
+      "way": {
+        "role": "faster option",
+        "option": "fewer calls",
+        "code": "shop/prisma7/other-ways.ts"
+      },
+      "tool": { "name": "Prisma 7", "version": "7.10.1" },
+      "conditions": {
+        "runtime": "Node 24.24.0",
+        "database": "PostgreSQL 18.7",
+        "roundTripMs": 1,
+        "indexes": "those of the shop",
+        "shop": {
+          "name": "grown",
+          "customers": 10000,
+          "ordersPerCustomer": 50,
+          "products": 5000,
+          "reviewsPerProduct": 50,
+          "customersWithLongHistory": 50,
+          "productsInLargeCategory": 2000,
+          "openOrders": 25000
+        },
+        "connections": 10,
+        "serverCores": 1,
+        "serverMemoryGb": 2,
+        "requestTimeoutSeconds": 10
+      },
+      "step": "alone, little traffic",
+      "load": { "perSecond": 10 },
+      "seconds": 1.5,
+      "start": "2027-01-01T04:30:16.803Z",
+      "figures": {
+        "perSecond": 11.418099400264328,
+        "cpuMsPerRequest": 5.699937500000033,
+        "databaseMsPerRequest": 1.004483,
+        "sendDelays": [[391, 1], [428, 1], [431, 1]],
+        "machine": {
+          "busyCores": {
+            "server": 0.06508245295029452,
+            "database": 0.021472449553393967,
+            "loadGenerator": 0.014524536068348741,
+            "onLoadCore": 0.007136312125165205
+          },
+          "stolenCores": 0.01427262425033041,
+          "measuredRoundTripMs": [1.1005900000454858, 1.0888695000321604]
+        },
+        "responseTimes": [[963, 1], [967, 1], [968, 1]]
+      }
+    }
+  ]
+}

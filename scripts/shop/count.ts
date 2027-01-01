@@ -8,8 +8,15 @@ import { prepareClients } from './clients.ts';
 import { prepareShops } from './database.ts';
 import { PLANS } from './plans.ts';
 import { measureQueries } from './queries.ts';
-import { clientNameOf, isWayOfOneRequest, type Measurement, readRun, writeRun } from './results.ts';
-import { tablesOf } from './tables.ts';
+import {
+  clientNameOf,
+  type ForeignText,
+  isWayOfOneRequest,
+  type Measurement,
+  readRun,
+  writeRun,
+} from './results.ts';
+import { tablesWithMachineOf } from './tables.ts';
 
 await main(async () => {
   requireNode();
@@ -19,7 +26,7 @@ await main(async () => {
   const database = await prepareShops(PLANS.full.sizes);
   const about = await aboutRun(clients, containerOfPostgres());
   const measurements: Measurement[] = [];
-  const sqlTexts: Record<string, string> = {};
+  const sqlTexts: Record<string, ForeignText> = {};
   for (const client of clients) {
     console.error(client.name);
     const counted = await measureQueries(client, PLANS.full, database);
@@ -28,7 +35,7 @@ await main(async () => {
   }
   const file = join(output, 'shop-results', `${about.id}-queries.json`);
   writeRun(file, { ...about, sqlTexts, measurements });
-  console.log(tablesOf(readRun(file)));
+  console.log(tablesWithMachineOf(readRun(file)));
   console.error(`The results are in ${file}`);
   const reasonOf = ({ missing, figures }: Measurement) =>
     missing?.details ?? figures?.queries?.recordsNotCounted?.details;

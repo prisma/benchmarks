@@ -30,6 +30,8 @@ const MODELS: ReadonlyMap<string, Model> = new Map(
   }),
 );
 
+export const MODEL_NAMES: readonly string[] = [...MODELS.keys()];
+
 const isField = (name: string) =>
   [...MODELS.values()].some(({ fieldTypes }) => fieldTypes.has(name));
 
