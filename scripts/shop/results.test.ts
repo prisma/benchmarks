@@ -42,6 +42,7 @@ const plan = {
     trafficSeconds: 1,
   },
   aloneSeconds: 1,
+  ...{ caseWarmUpSeconds: 1, caseAnswers: 50 },
 };
 /** As if every step had been measured, with a median of `ms`. */
 const measured = (one: Client, ms: number) =>

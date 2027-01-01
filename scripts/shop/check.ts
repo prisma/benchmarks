@@ -7,6 +7,8 @@ import {
   problemsOf,
   requireNoneUnexpected,
   serverInOtherWays,
+  slowAnswersOf,
+  slowProblemsOf,
 } from './answers.ts';
 import { type Client, prepareClients, startShop } from './clients.ts';
 import { prepareDatabase } from './database.ts';
@@ -34,6 +36,7 @@ await main(async () => {
   console.log('The schemas for Prisma 7 and Prisma 8 match shop/schema.sql.');
 
   let expected: Answers | undefined;
+  let expectedOfSlow: Answers | undefined;
   const columns: Parameters<typeof clientTable>[1][number][] = [];
   let failed = 0;
   const problemsInOtherWays = (client: Client) =>
@@ -56,6 +59,11 @@ await main(async () => {
       const log = await startQueryLog(fresh.url);
       const shop = await startShop(client, log.through(fresh.url));
       try {
+        // First, because the other questions place new orders, which have another time with each client.
+        expectedOfSlow ??= requireNoneUnexpected(
+          await slowAnswersOf(shop, fresh.size, 'rightAnswer'),
+        );
+        const slow = await slowProblemsOf(shop, fresh.size, expectedOfSlow);
         const answers = await answersOf(shop, fresh);
         expected ??= requireNoneUnexpected(answers);
         const cases = await countQueries(shop, log, fresh);
@@ -63,8 +71,11 @@ await main(async () => {
           const { missing, counted } = each;
           const why = missing
             ? plainTextOf(missing.details)
-            : counted && 'details' in counted.records && counted.records.details;
-          if (why) {
+            : counted && 'details' in counted.records
+              ? counted.records.details
+              : undefined;
+          // Not whether it is empty: some errors have no message.
+          if (why !== undefined) {
             throw new Error(
               `The queries of "${caseNameOf(each)}", or the records that they returned, could not be counted: ${why}`,
             );
@@ -85,7 +96,7 @@ await main(async () => {
             ),
           ),
         });
-        return problemsOf(expected, answers).map(({ details }) => details);
+        return [...problemsOf(expected, answers), ...slow].map(({ details }) => details);
       } finally {
         shop.stop();
         log.close();

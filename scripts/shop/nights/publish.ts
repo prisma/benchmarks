@@ -27,8 +27,13 @@ const REPOSITORY = 'prisma/benchmarks';
 const REMOTE = process.env['NIGHTS_REMOTE'] ?? `git@github.com:${REPOSITORY}`;
 const BRANCH = 'shop-nights';
 const LABEL = 'shop-nights';
-/** A run that isn't complete may still go on for so long. After that, systemd ends it (see set-up.sh). */
-const STILL_RUNNING_HOURS = 6;
+/** A run that isn't complete may still go on for so long. After that, systemd ends it. */
+const STILL_RUNNING_HOURS = Number(
+  /^night_limit_hours=(\d+)$/m.exec(
+    readFileSync(join(import.meta.dirname, 'set-up.sh'), 'utf8'),
+  )?.[1],
+);
+if (!(STILL_RUNNING_HOURS > 0)) throw new Error('set-up.sh has no line with night_limit_hours');
 /** Of all that a command may answer, also the one that reads a file. The results of a short run have 1.6 MB. */
 const MOST_BYTES = 20 * 2 ** 20;
 /** Files that are fetched at a time, the newest first, so that no number of them can keep the publisher busy for good. */

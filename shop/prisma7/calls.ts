@@ -76,11 +76,11 @@ export const callsOf = (prisma: PrismaClient): Calls => ({
     return { orders, total };
   },
 
-  customerList: (after) =>
+  customerList: (after, limit) =>
     prisma.customer.findMany({
       where: { id: { gt: after } },
       orderBy: { id: 'asc' },
-      take: 50,
+      take: limit,
       include: { orders: { orderBy: { id: 'desc' }, take: 3 } },
     }),
 
@@ -153,10 +153,10 @@ export const callsOf = (prisma: PrismaClient): Calls => ({
       return tx.order.update({ where: { id: next.id }, data: { status: 'packing' } });
     }),
 
-  allOrders: (before) =>
+  allOrders: (before, limit) =>
     prisma.order.findMany({
       orderBy: { id: 'desc' },
-      take: 20,
+      take: limit,
       ...(before !== undefined && { cursor: { id: before }, skip: 1 }),
       include: { customer: { select: { name: true, email: true } } },
     }),

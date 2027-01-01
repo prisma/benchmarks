@@ -249,11 +249,31 @@ For three tasks, a server with the plain calls also has another way, which gives
 
 A request asks for such a way by its name, as in `POST /checkout/31?way=fewer-calls`. To add one, write it into `other-ways.ts`, and name it in `scripts/shop/results.ts` and `scripts/shop/clients.ts`.
 
+### Slow queries
+
+Many slow apps have one of a few causes, such as a query in a loop. We write each of these patterns as people really write it, with each tool, and measure it beside the better code. So far, there are those of four tasks:
+
+| Task | What is slow | The better way | Sizes |
+|---|---|---|---|
+| Customers with their latest orders | queries in a loop: one for the orders of each customer | one call with a limit | 10 and 50 customers |
+| | no limit: all orders of each customer | the same | 50 customers, with 50 orders each on average and with 1,000 |
+| | the index on the customer is missing. `pg` reads the orders in a second statement then, because its usual one would be slow | the index | 50 customers |
+| | the index on the customer doesn't have the order id, by which the latest orders are found | an index on both | 50 customers, with 50 orders each on average and with 1,000 |
+| Category | no limit: all products | a page of 20 | 500 and 2,000 products |
+| All orders | offset: a later page by its number | a cursor: the orders before the last one seen | pages 2 and 1,000 |
+| | concurrent lookups: one for the customer of each order, all at the same time | one call that includes the customers | 10 and 50 orders |
+| Order by tracking number | the index on the tracking number is missing | the index | 50,000 orders in the young shop, 550,000 in the grown one |
+
+- **The slow ways are in `shop/<tool>/slow-ways.ts`.** A request asks for one by its name, as in `GET /customers?after=0&way=queries-in-a-loop`. The better way is the usual one of the task.
+- **`scripts/shop/cases.ts` lists the cases:** which way, in which size, with which indexes, how far from the database and how often. To add one, write it there, and name its way and its size in `scripts/shop/results.ts`. The measurement, the counting of queries and the check all use this list.
+- **A slow way has to give the right answer, too:** the same as the better way of `pg`. Without a limit it returns more, so that answer is compared with the one of `pg` without a limit.
+- **`relationJoins` of Prisma 7** runs only the cases of the latest orders, with each index.
+
 ### Measure it
 
 ```bash
-pnpm shop:measure            # by calculation, about 4 hours: 22 to 25 minutes for each tool on each runtime, and 12 to 17 for its faster option
-pnpm shop:measure --short    # short steps, fewer carts, and the faster options only on Node: to try it out, and not for its numbers
+pnpm shop:measure            # by calculation, about 5 hours: 31 to 34 minutes for each tool on each runtime, and 16 to 17 for its faster option, without the second or so between two steps. A night also has the newest build of Prisma 8, and so takes over 6
+pnpm shop:measure --short    # short steps, fewer carts, and the faster options and slow queries only on Node: to try it out, and not for its numbers
 pnpm shop:show <file>        # the tables of an earlier run
 ```
 
@@ -278,6 +298,9 @@ One server after the other, in random order, goes through these steps, in the gr
 | Maximum | the whole traffic, with a round trip of 1 and then of 5 ms to the database. Then each request alone | 12 each |
 | Traffic | the whole traffic at 100, 200 and 400 requests per second, as far as that is within 80% of the server's maximum, and at these 80% | 60 each |
 | Little traffic | each request alone, 10 times per second, in the grown and in the young shop, all in random order. Before that, the whole traffic goes to the young shop for 10 seconds, which don't count | 30 each |
+| Slow queries | each case of the [slow queries](#slow-queries) alone, all in random order: 50 requests, 10 per second. Without the index on the customer and for the customers with 1,000 orders each, it is 1 per second, both ways and with every tool, because the slowest of them takes half a second. The moments are random, but at least half a second apart then, so that hardly any request waits for the one before | 5 or 50 |
+
+The slow queries run on fresh copies of both shops, so that every tool meets the same orders, however many it has placed before. Each case first gets 5 seconds of its own that don't count. An index that a case adds or drops is as before for the next one. Those with many queries, the loop and the lookups, also run with 5 ms to the database, with the larger size.
 
 A faster option of a whole server goes through all but the step "Traffic". Another way to do a request is measured where that request is measured alone, on the same server. What the whole traffic doesn't send, the warm-up doesn't prepare either: these other ways, "All orders", "Order by tracking number", and a prepared query that the traffic leaves out. So each of them gets 5 seconds of its own in each shop, which don't count: in the grown shop directly before its maximum, and in the young shop before "Little traffic". The server opens the young shop only just before "Little traffic". Before all steps, another server of the same tool has [its queries counted](#count-the-queries), which takes some seconds.
 
@@ -285,7 +308,7 @@ A faster option of a whole server goes through all but the step "Traffic". Anoth
 - **A server has one core and 2 GB of memory,** PostgreSQL has two cores, keeps its files in memory, and vacuums only before each step, so that no tool is slowed by the rows that it changed in earlier ones (`POSTGRES_SETTINGS` in `scripts/shop/database.ts`), and what sends the requests has the fourth core. The round trip is 1 ms unless a step says otherwise.
 - **What limited a maximum** stands beside it: the app, if its core was at least 95% busy; else the database, if its two cores were at least 85% busy; else the 10 connections, if all of them were in use in at least 90% of the moments at which we asked the server. Otherwise we don't know. If it wasn't the app, the tool can answer at least that many requests, and maybe more with another database or more connections. The server says how many of its connections are in use, at `GET /pool`. For that, `shop/pool.ts` wraps the `connect` of `pg`'s pool, for all tools alike.
 - **A pause** is a period in which answers take over 30 ms longer than the median of the same request in the same step.
-- **A tool that answers wrongly gets no figures** for that request, nor for the whole traffic. Each server is asked the questions of `pnpm shop:check` before and after its steps, in both shops, and once more in its other ways. A wrong answer in another way takes only the figures of that way.
+- **A tool that answers wrongly gets no figures** for that request, nor for the whole traffic. Each server is asked the questions of `pnpm shop:check` before and after its steps, in both shops, and once more in its other ways. A wrong answer in another way takes only the figures of that way. The ways of the slow queries are asked before and after their step.
 - **A request fails** if its answer has another status than it should, or doesn't come within 10 seconds. While the load is on, the content isn't compared. If up to 1% of the requests of a step fail, their number stands beside the figures. Above that, the result of this step is that the tool failed. A step in which nothing was sent, because of what happened in an earlier one, is marked as not measured. Before each step, we wait for up to a minute until the server has worked off all requests of the one before, in both shops. If it is still busy then, this step is marked as not measured, too. An error of the measurement itself is marked as such, and says nothing about the tool.
 - **"Sent late"** beside a response time means that the program that sends the requests was over 5 ms late with 5% of them. Its delay is part of the response time then.
 - **The results** are in `.builds/shop-results`, one file for each run. `scripts/shop/results.ts` says what they hold. All response times are kept as counts for ranges of 1%, so that any percentile can be worked out later.
@@ -299,7 +322,7 @@ A faster option of a whole server goes through all but the step "Traffic". Anoth
 
 - **`set-up.sh`** sets up an Ubuntu machine that measures what is on the branch `performance-site` every night, with the last release of Prisma 8 and its newest unreleased build. A build that can't be installed gets no figures, and the others are measured all the same.
 - **Nothing that is installed or measured in a night runs as root,** because it runs the newest builds of many packages. All of it belongs to a user without sudo and without Docker: installing, the servers, and PostgreSQL in Podman. While it measures, this user has no internet.
-- **`publish.ts`** runs on another machine. It has to be started there every morning. It fetches the new results, writes the page, and pushes both to the branch `shop-nights`. The machine that measures runs many packages by others, so it has no key and can't publish.
+- **`publish.ts`** runs on another machine. It has to be started there every morning, when the night has ended: with the time for installing, a night takes up to 14 hours from 21:00 UTC before systemd ends it, and by calculation about 7. It fetches the new results, writes the page, and pushes both to the branch `shop-nights`. The machine that measures runs many packages by others, so it has no key and can't publish.
 - **Nothing that this machine sends is published as it came,** because one of these packages could have changed it. `reader.ts` builds the results anew from the fields, names and forms that it knows, and refuses a file with anything else. So a new field of the results needs a line there, without which the code doesn't compile. A release with another form of version, such as `8.2.0-beta.1`, is refused, too, until `reader.ts` knows it.
 - **After a merge that adds a field or a name, the next night is refused until `publish.ts` has the same code.** The machine that measures fetches the newest code before every night, and the one that publishes doesn't. An issue then says that the results were refused. They stay on the machine that measures, and are published after the update.
 - **A few texts in the published data are by others:** error messages, SQL, and the names of the processor, the system and the packages. They have a limited length, and none of them is on the page or in an issue.

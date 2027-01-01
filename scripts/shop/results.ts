@@ -41,11 +41,29 @@ export type Task = (typeof TASKS)[number];
 export const TASK_SIZES = [
   ...(['not yet in it', 'already in it'] as const),
   ...(['1 item', '2 items', '3 items', '4 items', '5 items'] as const),
+  ...(['10 customers', '50 customers', '50 customers with 1,000 orders each'] as const),
+  ...([
+    '500 products',
+    '2,000 products',
+    'page 2',
+    'page 1,000',
+    '10 orders',
+    '50 orders',
+  ] as const),
+  ...(['50,000 orders', '550,000 orders'] as const),
+] as const;
+/** The indexes of shop/schema.sql, or what a case of a slow query changes about them (see cases.ts). */
+export const INDEXES = [
+  ...(['those of the shop', 'without the one on the customer'] as const),
+  ...(['also one on customer and order id', 'without the one on the tracking number'] as const),
 ] as const;
 const WAYS_OF_SERVERS = ['named statements', 'relationJoins', 'prepared queries'] as const;
 /** Ways to do a single request. The server of the main way has them beside the usual one. */
 const WAYS_OF_ONE_REQUEST = [
   ...(['links counted', 'fewer calls', 'one statement', 'same steps as Prisma'] as const),
+  ...(['queries in a loop', 'no limit', 'offset', 'concurrent lookups'] as const),
+  /** A main way of `pg`, where an index is missing. */
+  'orders in a second statement',
 ] as const;
 
 export const WAYS = [...WAYS_OF_SERVERS, ...WAYS_OF_ONE_REQUEST] as const;
@@ -117,6 +135,8 @@ export const clientNameOf = (tool: Measurement['tool'], way: Way, runtime: strin
 export const STEPS = [
   ...(['warm-up', 'alone, little traffic', 'alone, maximum'] as const),
   ...(['whole traffic', 'whole traffic, maximum'] as const),
+  /** One way of a slow query, or the better way beside it, alone and with little traffic. */
+  'slow queries',
   /** One request at a time, without timing. */
   'counting queries',
 ] as const;
@@ -153,8 +173,7 @@ export interface Measurement {
       /** Orders that waited to be packed when the run began. Older files don't say it. */
       readonly openOrders?: number;
     };
-    /** So far always those of shop/schema.sql. A measurement with others would say here what was added or removed. */
-    readonly indexes: 'those of the shop';
+    readonly indexes: (typeof INDEXES)[number];
     /** The delay of the network. While queries are counted, how long our query log holds each answer back instead. */
     readonly roundTripMs: number;
     readonly connections: number;
@@ -163,9 +182,9 @@ export interface Measurement {
     readonly serverMemoryGb?: number;
     /**
      * The kind of this request, such as `3 items`, if the number of queries depends on it, and how many percent
-     * of these requests are of this kind in the other steps.
+     * of these requests are of this kind in the other steps. A case of a slow query always has a size, and no share.
      */
-    readonly taskSize?: { readonly name: (typeof TASK_SIZES)[number]; readonly share: number };
+    readonly taskSize?: { readonly name: (typeof TASK_SIZES)[number]; readonly share?: number };
     /** A request that takes longer has failed. */
     readonly requestTimeoutSeconds: number;
   };

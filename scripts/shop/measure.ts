@@ -11,7 +11,10 @@ import {
   problemsOf,
   requireNoneUnexpected,
   serverInOtherWays,
+  slowAnswersOf,
+  slowProblemsOf,
 } from './answers.ts';
+import { withoutWrongCases } from './cases.ts';
 import {
   type Client,
   prepareClients,
@@ -39,9 +42,11 @@ import {
 } from './results.ts';
 import {
   measurementsWithoutFigures,
+  measureSlowQueries,
   measureSteps,
   missingAfter,
   SERVER_MEMORY_GB,
+  slowStepsOf,
   stepsOf,
   withoutWrongFigures,
 } from './steps.ts';
@@ -104,10 +109,14 @@ await main(async () => {
     writePreparedClients(await prepareClients(positionals.length > 0 ? positionals : ['latest']));
   }
   const all = readPreparedClients();
-  // A short run measures the faster options only on Node. Their code is the same on Bun, and `shop:check`
-  // compares the answers on both.
+  // A short run measures the faster options and the slow queries only on Node. Their code is the same on Bun, and
+  // `shop:check` compares the answers on both.
   const clients = values.short
-    ? all.filter(({ way, runtime }) => way.role === 'main' || runtime.startsWith('Node'))
+    ? all.flatMap((client) => {
+        if (client.runtime.startsWith('Node')) return [client];
+        const { slowQueries: _, ...others } = client;
+        return client.way.role === 'main' ? [others] : [];
+      })
     : all;
   const [reference] = clients;
   if (reference === undefined) throw new Error('There is nothing to measure.');
@@ -152,6 +161,9 @@ await main(async () => {
   const expected = await (async () => ({
     grown: requireNoneUnexpected(await answersIn('grown', shopsOn(model).grown)),
     young: requireNoneUnexpected(await answersIn('young', shopsOn(model).young)),
+    slow: requireNoneUnexpected(
+      await shops.grown(({ size }) => slowAnswersOf(model, size, 'rightAnswer')),
+    ),
   }))().finally(model.stop);
 
   /** A client that starts to answer wrongly may look fast, so the same server is asked before and after. */
@@ -174,10 +186,18 @@ await main(async () => {
         problems.push(...problemsOf(expected[name], await answersIn(name, asked)));
       }
     };
+    const slowProblems: Awaited<ReturnType<typeof slowProblemsOf>> = [];
+    const askSlow = async () => {
+      if (!isRunning(shop.pid)) return;
+      slowProblems.push(
+        ...(await shops.grown(({ size }) => slowProblemsOf(shop, size, expected.slow))),
+      );
+    };
+    const setting = { client, shop, database, generator, loadCore, plan, id: about.id };
     await ask('grown');
     const measured = await shops.grown((grown) =>
       measureSteps({
-        ...{ client, shop, grown, database, generator, loadCore, plan, id: about.id },
+        ...{ ...setting, grown },
         async withYoung(use) {
           await ask('young');
           return shops.young(use);
@@ -186,24 +206,34 @@ await main(async () => {
     );
     await ask('grown');
     await ask('young');
-    return found.reduce(
-      (rest, { problems, ...how }) => {
-        const where = [
-          how.shopName === 'young' && 'In the young shop: ',
-          how.askedInOtherWays && `${inOtherWaysText(client)} `,
-        ];
-        for (const { details } of problems) {
-          console.error(`  ${where.filter(Boolean).join('')}${details}`);
-        }
-        return withoutWrongFigures(client, rest, how, problems);
-      },
-      [...counted, ...measured],
-    );
+    await askSlow();
+    const slow = await shops
+      .grown((grown) => shops.young((young) => measureSlowQueries({ ...setting, grown, young })))
+      .catch((error: unknown) => {
+        // The figures of the other steps stay.
+        const missing = missingAfter(error);
+        console.error(`  The slow queries could not be measured: ${plainTextOf(missing.details)}`);
+        const steps = slowStepsOf(plan, client);
+        return measurementsWithoutFigures(client, plan, database.version, missing, steps);
+      });
+    await askSlow();
+    for (const { details } of slowProblems) console.error(`  ${details}`);
+    const all = withoutWrongCases([...counted, ...measured, ...slow], slowProblems);
+    return found.reduce((rest, { problems, ...how }) => {
+      const where = [
+        how.shopName === 'young' && 'In the young shop: ',
+        how.askedInOtherWays && `${inOtherWaysText(client)} `,
+      ];
+      for (const { details } of problems) {
+        console.error(`  ${where.filter(Boolean).join('')}${details}`);
+      }
+      return withoutWrongFigures(client, rest, how, problems);
+    }, all);
   }
 
   const minutesOf = (client: Client) =>
     Math.ceil(
-      stepsOf(plan, client).reduce(
+      [...stepsOf(plan, client), ...slowStepsOf(plan, client)].reduce(
         (sum, { seconds, leftOut }) => sum + (leftOut ? 0 : seconds),
         0,
       ) / 60,

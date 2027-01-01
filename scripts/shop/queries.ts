@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
+import { indexesOf, type SlowCase, slowCasesOf } from './cases.ts';
 import { type Client, type ShopServer, startShop, ToolFailed, youngShopOf } from './clients.ts';
 import type { FilledShops, FreshDatabase, Size } from './database.ts';
 import {
@@ -51,18 +52,18 @@ interface Case {
   readonly taskSize?: TaskSize;
   /** If not that of the server. */
   readonly way?: Way;
+  /** If not those of the shop. */
+  readonly indexes?: SlowCase['indexes'];
   /** Each turn has a cart of its own, because a checkout empties it. */
   next(turn: number): PlannedRequest;
 }
 
 /**
- * For each way of a request one case, or one for each kind of cart if the number of queries depends on that. Each
- * request is sent as when it is measured alone.
+ * For each way of a request one case, or one for each kind of cart if the number of queries depends on that, and the
+ * cases of the slow queries. Each request is sent as when it is measured alone.
  */
-function casesOf(
-  size: Size,
-  { way, requestsWithOptionOnlyAlone = [], otherWays = {} }: Client,
-): Case[] {
+function casesOf(size: Size, client: Client): Case[] {
+  const { way, requestsWithOptionOnlyAlone = [], otherWays = {} } = client;
   const post = (path: string, customer: number, status: number): PlannedRequest => {
     return { method: 'POST', path, token: tokenOf(customer), status };
   };
@@ -94,7 +95,7 @@ function casesOf(
     ],
   };
   const stock = { size, nextCart: () => 1, useOpenOrder() {} };
-  return REQUESTS.flatMap((request) => {
+  const everyday = REQUESTS.flatMap((request) => {
     const planned = request.next(stock, randomOf(request.name));
     const cases = (several[request.name] ?? [{ next: () => planned }]).map((each) => ({
       ...{ request, ...each },
@@ -117,6 +118,25 @@ function casesOf(
         : []),
     ];
   });
+  // Without those that differ only in the distance or the rate, because these change no number of queries.
+  const slow = new Map(
+    slowCasesOf(client)
+      .filter(({ shopName }) => shopName === size.name)
+      .map((each) => [
+        [each.request.name, each.taskSize.name, each.way?.option, each.indexes].join(),
+        each,
+      ]),
+  );
+  return [
+    ...everyday,
+    ...[...slow.values()].map(({ request, taskSize, way: slowWay, indexes }): Case => {
+      const planned = request.next(stock, randomOf([request.name, taskSize.name].join()));
+      return {
+        ...{ request, taskSize, indexes, next: () => planned },
+        ...(slowWay && { way: slowWay }),
+      };
+    }),
+  ];
 }
 
 interface Counted {
@@ -140,8 +160,10 @@ export interface CountedCase extends Omit<Case, 'next'> {
   readonly missing?: Missing;
 }
 
-export const caseNameOf = ({ request, way, taskSize }: Omit<Case, 'next'>) =>
-  [request.name, way?.option, taskSize?.name].filter(Boolean).join(', ');
+export const caseNameOf = ({ request, way, taskSize, indexes }: Omit<Case, 'next'>) =>
+  [...[request.name, way?.option, taskSize?.name], indexes !== 'those of the shop' && indexes]
+    .filter(Boolean)
+    .join(', ');
 
 /** Lets PostgreSQL report what `countQueries` needs, to all servers that connect to this database later. */
 export async function prepareToCount({ url, database }: FreshDatabase): Promise<void> {
@@ -264,6 +286,7 @@ export async function countQueries(
 ): Promise<CountedCase[]> {
   const results: CountedCase[] = [];
   const tables = await tablesIn(database);
+  const setIndexes = indexesOf(database);
   /** Set once the server doesn't come to rest any more. Its late statements would be counted for the next request. */
   let stuck: Missing | undefined;
   for (const one of casesOf(size, shop.client)) {
@@ -273,6 +296,7 @@ export async function countQueries(
       continue;
     }
     try {
+      await setIndexes(one.indexes ?? 'those of the shop');
       results.push({ ...about, counted: await countCase(one, shop, log, database, tables) });
     } catch (error) {
       const missing = missingAfter(error);
@@ -287,6 +311,7 @@ export async function countQueries(
       }
     }
   }
+  await setIndexes('those of the shop');
   return results;
 }
 
@@ -324,15 +349,21 @@ export async function measureQueries(
   plan: Plan,
   { shops, version }: FilledShops,
 ): Promise<CountedQueries> {
-  const recordOf = (shopName: Size['name'], { request, taskSize, way }: Omit<Case, 'next'>) => {
+  const recordOf = (
+    shopName: Size['name'],
+    { request, taskSize, way, indexes }: Omit<Case, 'next'>,
+  ) => {
     const load = { atOnce: 1 };
     const step = { step: 'counting queries' as const, shopName, requests: [request], load };
     const [record] = describe(
-      { ...step, ...(way && { way }), seconds: 0, roundTripMs: HOLD_MS },
+      {
+        ...{ ...step, seconds: 0, roundTripMs: HOLD_MS },
+        ...{ ...(way && { way }), ...(taskSize && { taskSize }), ...(indexes && { indexes }) },
+      },
       ...[load, client, plan, version],
     );
     const { serverCores: _cores, serverMemoryGb: _memory, ...conditions } = record.conditions;
-    return { ...record, conditions: { ...conditions, ...(taskSize && { taskSize }) } };
+    return { ...record, conditions };
   };
   const without = (missing: Missing): CountedQueries => ({
     measurements: (['grown', 'young'] as const).flatMap((name) =>

@@ -14,8 +14,35 @@ const REMOVE_BOUGHT = `
   delete from "CartItem" where "cartId" = $1
   and ("productId", quantity) in (select * from unnest($2::int[], $3::int[]))`;
 
+const LATEST_ORDERS_OF_CUSTOMERS = `
+  select * from (
+    select *, row_number() over (partition by "customerId" order by id desc) place
+    from "Order" where "customerId" = any($1)
+  ) o where place <= 3 order by id desc`;
+
 export const otherWaysOf = (pool: pg.Pool) =>
   ({
+    /**
+     * For a database without an index on the customer of an order. The statement in calls.ts would search all orders
+     * once for each customer, and this one searches them once for all customers.
+     */
+    'orders-in-a-second-statement': {
+      async customerList(after, limit) {
+        const { rows: customers } = await pool.query(
+          'select * from "Customer" where id > $1 order by id limit $2',
+          [after, limit],
+        );
+        const { rows: orders } = await pool.query(LATEST_ORDERS_OF_CUSTOMERS, [
+          customers.map(({ id }) => id),
+        ]);
+        const ordersOf = Map.groupBy(orders, ({ customerId }) => customerId);
+        return customers.map((customer) => ({
+          ...customer,
+          orders: (ordersOf.get(customer.id) ?? []).map(({ place: _, ...order }) => order),
+        }));
+      },
+    },
+
     /**
      * The checkout in the same steps as in Prisma, each in a statement of its own. It is slower than the one statement
      * in calls.ts, and shows how much of Prisma's distance from that comes from the steps.
