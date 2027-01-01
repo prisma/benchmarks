@@ -195,7 +195,7 @@ So about 80% of the difference from `pg` is waiting, about 20% is work in the ap
 
 The rows of Prisma 8 are from a second try, except the last one. With 3 items, the shop's way took 18.4 ms there, and 18.7 in the first. For 3 items, one update and two creates took 12.8 ms with 8.0.1, 12.2 with `dev` and 12.3 on Bun.
 
-**We measure the two ways in bold type,** because they have the fewest statements that we found with the rules of the shop still in TypeScript and without a preview feature. Both versions of Prisma have the same steps and the same SQL in them. Only two creates in Prisma 8 need no raw SQL, but the loop stays, which grows with the order.
+**We measure the two ways in bold type,** because they have the fewest statements that we found with the rules of the shop still in TypeScript and without a preview feature. The code has the same steps in both versions of Prisma, and the same raw update. Only two creates in Prisma 8 need no raw SQL, but the loop stays, which grows with the order.
 
 ```ts
 // Prisma 7. Reading the cart, working out the order and emptying the cart are the same as in the shop.
