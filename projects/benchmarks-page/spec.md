@@ -82,9 +82,9 @@ We measure each pattern beside the better way, most of them on small and on larg
 | Task | Pattern, and what happens in Prisma 7.10.1 and 8.0.1 | How to recognise it | Cause | Better way |
 |---|---|---|---|---|
 | List customers with their latest orders | **N+1 queries in a loop:** one for the orders of each of 50 customers, 51 in both versions | the query log repeats a statement for each record | the app | one call that includes the orders, with a limit |
-| | **No limit:** all orders of each customer are read, or all products of a category | a statement without `LIMIT`; answers grow with the data | the app | a limit |
+| | **No limit:** all orders of each customer are read, or all products of a category | the answer has far more records than the page shows, and grows with the data. The log shows a statement without `LIMIT`. For related records in Prisma 7, that proves nothing, because a call with a limit sends none for them either | the app | a limit. For customers with 1,000 orders each, Prisma 7 still loads all 50,000, as the next row says. There, the limit saves only the work on the answer |
 | | **The latest 3 orders in one call,** of customers who have 1,000 each: the database sends all 50,000 orders to Prisma 7, and only 150 to Prisma 8, as JSON within the rows of the 50 customers | the statement for the orders has no limit, although the call has | Prisma 7 is inefficient | in Prisma 7, the preview feature `relationJoins`, but only with an index on customer and order id |
-| List all orders | **Offset pagination:** for a later page, the database reads all rows before that page, too | a large `OFFSET`; later pages take longer | the app | cursor pagination: the page after the last row seen |
+| List all orders | **Offset pagination:** for a later page, the database reads all rows before that page, too. Prisma 8 also looks up the related records of all these rows, here the customer of each order: for page 1,000, the database looks at 40,001 rows, and at 20,021 with Prisma 7 and `pg` | a large `OFFSET`; later pages take longer. In Prisma 8, `EXPLAIN` shows a part that ran once for each skipped row (`loops`) | with related records, Prisma 8 is inefficient, which is nearly all of the cost on a far page. For the offset itself, the app | cursor pagination: the page after the last row seen. If the app needs page numbers, in Prisma 8 [first only the ids of the page](#a-later-page-by-its-number-in-prisma-8) |
 | | **50 concurrent lookups,** of the customer of each order: 50 queries in Prisma 8. Prisma 7 batches them into one | the log shows the same statement many times at one moment | Prisma 8 lacks batching, which Prisma 7 has | one call that includes the customers |
 | Find an order by its tracking number | **Missing index:** the database scans the whole table | `EXPLAIN` shows a sequential scan of a large table | the database schema | an index |
 | List customers with their latest orders | **Missing index on a foreign key.** An app that comes from Prisma 7 may lack it: Prisma 8 adds none for an old schema and doesn't point it out, as a real upgrade to 8.0.1 has shown. That also slows lists that load all related records, nested lists, counts, and ordering by a count. For customers with 50 orders each, Prisma 8 took 517 ms and Prisma 7 31, in a try on a shared machine | a list with related records is slow with every length of history. `EXPLAIN` shows many "Rows Removed by Filter" for the foreign key, also below an index scan on the primary key | the database schema, and Prisma 8's query: it searches the orders once for each customer. A statement that reads those of all 50 at once took 28 ms with `pg` | an index on the customer |
@@ -111,9 +111,27 @@ We measure each pattern beside the better way, most of them on small and on larg
 
 **Raw SQL counts as a part of Prisma's call if it is only a function or an expression in it,** such as the day in the sales by day. An expression counts only if it works on the record's own fields and on values that are the same for all records. If it has to carry another value for each record, or if the developer has to write a query of their own in SQL, also as a part of a call, Prisma lacks a feature, as with the bulk upsert.
 
-Two causes can come together, as with the missing index on a foreign key: with it, even an inefficient query is fast.
+Two causes can come together, as with the missing index on a foreign key: with it, even an inefficient query is fast. In the same way, Prisma 8's lookups for the rows that an offset skips don't matter with a cursor.
 
 The rule doesn't fit the long-running transaction, because its SQL is fine. What happens while it holds a connection is the app's choice. So we measure how long other requests wait, and how many fail. By default, Prisma 7 ends a transaction after 5 seconds, and Prisma 8 doesn't.
+
+### A later page by its number, in Prisma 8
+
+**If you load related records with an offset, Prisma 8 looks them up for the skipped rows, too.** In a list of orders with their customers, page 1,000 took 39 ms, and 2.3 ms with Prisma 7. A cursor avoids this, and took under 1 ms. But it can't jump to a page by its number. If your app needs that, ask first for the ids of the page, and then for these records with everything that belongs to them:
+
+```ts
+// Prisma 8, instead of one call with offset(), limit() and include()
+const rows = await Order.orderBy((o) => o.id.desc()).select('id').offset((page - 1) * 20).limit(20).all();
+const orders = await Order.where((o) => o.id.in(rows.map(({ id }) => id)))
+  .orderBy((o) => o.id.desc())
+  .include('customer', (customer) => customer.select('name', 'email'))
+  .all();
+```
+
+- **What it gains:** page 1,000 took 2.3 ms in this way. The database still reads the ids of all skipped orders, so later pages still take longer, but much less so.
+- **What it costs:** the second call waits for the first, so it takes one more round trip to the database. On the first pages, that is more than it saves. If an order is deleted between the two calls, the page has one less.
+- **Whom it can meet:** every list with an offset and an `include`. It costs more, the more belongs to each row: page 50 of one customer's orders, 10 on a page with their items and products, took 6.5 ms, and 1.8 in this way. In our shop, "my orders" shows only the latest 10, so it isn't affected. The category page is, but hardly on its first pages ([more](architecture.md#a-later-page-by-offset-with-related-records)).
+- **What the figures are:** medians of 60 calls in each of two tries, one at a time, without an added round trip and without the web server, on a shared machine. We measure the offset and the cursor every night, and not this way.
 
 ## 3. `pg` and Prisma 7 beside every result
 
