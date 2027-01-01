@@ -288,10 +288,30 @@ Nobody is really asked for the payment: the server waits for 300 ms, as for an a
 - **A way that writes has to store the right rows.** The check compares them with those that the usual way of `pg` stores. It also refuses a payment, and expects that no order stays open, and that the stock and the cart are as before.
 - **`relationJoins` of Prisma 7** runs only the cases of the latest orders, with each index.
 
+### Single calls
+
+In a request, the work of the web server hides what a call of the tool costs. So `pnpm shop:measure` also makes twelve kinds of call by themselves, without a server:
+
+| Kind of call | What it does |
+|---|---|
+| Read 1, 50 or 5,000 customers | one by its id, or a list by id |
+| Read 50 customers with their latest 3 orders | the same call as in the shop |
+| Create, update, upsert or delete 1 product | each returns the product. Every second upsert finds one that the shop has |
+| Create 100 products | one call for all of them |
+| Add up the orders of 50 customers | the number of orders and their sum for each. Prisma 8 does it in one call with a sum inside `include`, and Prisma 7 in two calls |
+| Read the latest order of each of 50 customers | Prisma 8 with `distinctOn` in the database. Prisma 7 loads all their orders and picks in the app |
+| Take the next open order | the next free row, with a row lock. Prisma 7 needs raw SQL for it |
+
+- **Each kind is measured one call at a time, and with ten always under way.** One at a time shows how long a call takes. With ten, they wait for each other, because they share the one core of the app and the two of PostgreSQL. So the duration is several times as long there, and shows what changes on a busy server, and not what a call costs. Also, Prisma 7 joins `findUnique` calls that start at the same moment into one query, so reading 1 customer takes it far less CPU time with ten under way.
+- **Nothing is added to the distance to the database.** Each statement goes to PostgreSQL on the same machine and back.
+- **`shop/caller.ts` lists the kinds** and makes the calls, in a process of its own for each tool and runtime. Calls that the shop has anyway come from its own files, and the others are in `shop/<tool>/single-calls.ts`. To add a kind, write it in `KINDS`, and name it in `SINGLE_CALLS` in `scripts/shop/results.ts`, in `scripts/shop/records.ts`, and with its file in `scripts/shop/steps.ts`.
+- **They are checked and counted, too:** `pnpm shop:check` compares their answers and what they stored, and `pnpm shop:count` counts their queries.
+- **The faster options aren't measured here.**
+
 ### Measure it
 
 ```bash
-pnpm shop:measure            # by calculation, about 6 hours: 41 to 46 minutes for each tool on each runtime, and 16 to 17 for its faster option, without the second or so between two steps. A night also has the newest build of Prisma 8, and so takes about 8
+pnpm shop:measure            # by calculation, about 6 1/2 hours: 46 to 51 minutes for each tool on each runtime, and 16 to 17 for its faster option, without the second or so between two steps. A night also has the newest build of Prisma 8, and so takes about 9
 pnpm shop:measure --short    # short steps, fewer carts, and the faster options and slow queries only on Node: to try it out, and not for its numbers
 pnpm shop:show <file>        # the tables of an earlier run
 ```
@@ -320,6 +340,7 @@ One server after the other, in random order, goes through these steps, in the gr
 | Slow queries | each case of the [slow queries](#slow-queries) alone, in random order, but those that write after those that only read: 50 requests, 10 per second. Without the index on the customer and for the customers with 1,000 orders each, it is 1 per second, both ways and with every tool, because the slowest of them takes half a second. The moments are random, but at least half a second apart then, so that hardly any request waits for the one before. 100 products are added or loaded, and the sales of 30 days read, 5 times per second. The usual way of the five tasks that are there only for a pattern gets 250 requests | 5 to 50 |
 | Payments beside product pages | 10 product pages per second, and meanwhile 10 or 50 checkouts with a payment per second, in both ways. The times of both stand in a table of their own | 30 each |
 | The last other ways | "add to cart", the product page and the customers with their latest orders in their [other way](#other-ways-to-do-a-request), as in "Maximum" and "Little traffic", on fresh copies of both shops | 12 and 30 each |
+| Single calls | on a copy of the grown shop of their own, without a server: all [twelve kinds](#single-calls) in turn as a warm-up for 120 seconds, and then each in random order, one call at a time and with ten under way. Deleting a product and taking the next open order end after 5,000 calls in each way, creating 100 products after 1,000, and creating or upserting one after 100,000, if the seconds aren't over before | 5 each |
 
 The slow queries and the payments run on fresh copies of both shops, so that every tool meets the same orders, however many it has placed before. Each case first gets 5 seconds of its own that don't count. One that writes gets a number of requests instead, 100 to 500 by its size, and the payments 150, so that a fast tool doesn't store more rows than a slow one and then work in larger tables. An index that a case adds or drops is as before for the next one. Those with many queries, such as the loops and the lookups, also run with 5 ms to the database, with the larger size.
 
@@ -343,7 +364,7 @@ A faster option of a whole server goes through all but the step "Traffic". Anoth
 
 - **`set-up.sh`** sets up an Ubuntu machine that measures what is on the branch `performance-site` every night, with the last release of Prisma 8 and its newest unreleased build. A build that can't be installed gets no figures, and the others are measured all the same.
 - **Nothing that is installed or measured in a night runs as root,** because it runs the newest builds of many packages. All of it belongs to a user without sudo and without Docker: installing, the servers, and PostgreSQL in Podman. While it measures, this user has no internet.
-- **`publish.ts`** runs on another machine. It has to be started there every morning, when the night has ended: with the time for installing, a night takes up to 14 hours from 21:00 UTC before systemd ends it, and by calculation about 8 1/2. It fetches the new results, writes the page, and pushes both to the branch `shop-nights`. The machine that measures runs many packages by others, so it has no key and can't publish. This script needs none of the repository's packages, so none has to be installed where it runs.
+- **`publish.ts`** runs on another machine. It has to be started there every morning, when the night has ended: with the time for installing, a night takes up to 14 hours from 21:00 UTC before systemd ends it, and by calculation about 9. It fetches the new results, writes the page, and pushes both to the branch `shop-nights`. The machine that measures runs many packages by others, so it has no key and can't publish. This script needs none of the repository's packages, so none has to be installed where it runs.
 - **Nothing that this machine sends is published as it came,** because one of these packages could have changed it. `reader.ts` builds the results anew from the fields, names and forms that it knows, and refuses a file with anything else. So a new field of the results needs a line there, without which the code doesn't compile. A release with another form of version, such as `8.2.0-beta.1`, is refused, too, until `reader.ts` knows it.
 - **After a merge that adds a field or a name, the next night is refused until `publish.ts` has the same code.** The machine that measures fetches the newest code before every night, and the one that publishes doesn't. An issue then says that the results were refused. They stay on the machine that measures, and are published after the update.
 - **A few texts in the published data are by others:** error messages, SQL, and the names of the processor, the system and the packages. They have a limited length, and none of them is on the page or in an issue.

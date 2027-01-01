@@ -54,6 +54,8 @@ const plan = {
   },
   aloneSeconds: 1,
   ...{
+    singleWarmUpSeconds: 1,
+    singleSeconds: 1,
     caseWarmUpSeconds: 1,
     shareOfWarmUpRequests: 1,
     caseAnswers: 50,

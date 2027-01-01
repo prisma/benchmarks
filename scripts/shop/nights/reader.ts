@@ -167,7 +167,7 @@ const failedRequests = object<NonNullable<Missing['failedRequests']>>({
 
 const queries = object<Queries>({
   request: whole(
-    String.raw`(GET|POST) /[a-z-]{1,20}(/(TRACK-)?\d{1,12})?(\?[a-z]{1,10}=[\w-]{1,30}(&[a-z]{1,10}=[\w-]{1,30}){0,2})?`,
+    String.raw`((GET|POST) /[a-z-]{1,20}(/(TRACK-)?\d{1,12})?(\?[a-z]{1,10}=[\w-]{1,30}(&[a-z]{1,10}=[\w-]{1,30}){0,2})?|[a-zA-Z]{1,30}\(((DELETE-)?\d{1,12}(, \d{1,12})?)?\))`,
   ),
   statements: list(
     object<Queries['statements'][number]>({

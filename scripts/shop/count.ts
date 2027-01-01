@@ -17,6 +17,7 @@ import {
   readRun,
   writeRun,
 } from './results.ts';
+import { countSingleCalls } from './single-calls.ts';
 import { tablesWithMachineOf } from './tables.ts';
 
 await main(async () => {
@@ -30,9 +31,11 @@ await main(async () => {
   const sqlTexts: Record<string, ForeignText> = {};
   for (const client of clients) {
     console.error(client.name);
-    const counted = await measureQueries(client, PLANS.full, database);
-    measurements.push(...counted.measurements);
-    Object.assign(sqlTexts, counted.sqlTexts);
+    for (const count of [measureQueries, countSingleCalls]) {
+      const counted = await count(client, PLANS.full, database);
+      measurements.push(...counted.measurements);
+      Object.assign(sqlTexts, counted.sqlTexts);
+    }
   }
   const file = join(output, 'shop-results', `${about.id}-queries.json`);
   writeRun(file, { ...about, sqlTexts, measurements });

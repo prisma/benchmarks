@@ -1,4 +1,10 @@
-import { CATEGORY_PAGE_SIZE, type Calls, CheckoutRefused, newOrderOf } from '../server.ts';
+import {
+  CATEGORY_PAGE_SIZE,
+  type Calls,
+  CheckoutRefused,
+  itemsOfNewOrders,
+  newOrderOf,
+} from '../server.ts';
 import { type Order, Prisma, type PrismaClient } from './client/client.ts';
 
 /** Faster ways to do some of the tasks in calls.ts and more-calls.ts. */
@@ -172,19 +178,11 @@ export const otherWaysOf = (prisma: PrismaClient) =>
       importCustomer: ({ orders, ...customer }) =>
         prisma.$transaction(async (tx) => {
           const stored = await tx.customer.create({ data: customer });
-          // Nothing promises that the orders come back in the order given. So each is found by a value that only one
-          // order of this customer has: here, its time. An import often has a number for that.
           const created = await tx.order.createManyAndReturn({
             data: orders.map(({ items: _, ...order }) => ({ ...order, customerId: stored.id })),
             select: { id: true, placedAt: true },
           });
-          await tx.orderItem.createMany({
-            data: created.flatMap(({ id, placedAt }) =>
-              (
-                orders.find((order) => order.placedAt.getTime() === placedAt.getTime())?.items ?? []
-              ).map((item) => ({ ...item, orderId: id })),
-            ),
-          });
+          await tx.orderItem.createMany({ data: itemsOfNewOrders(created, orders) });
           return stored;
         }),
     },

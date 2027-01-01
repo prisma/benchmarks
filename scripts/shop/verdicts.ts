@@ -4,7 +4,14 @@
  * them from here, so that no page claims more than the nights show. It needs no packages.
  */
 
-import { isSlowCase, type Measurement, type Missing, type Run, TOOLS } from './results.ts';
+import {
+  isSingleCall,
+  isSlowCase,
+  type Measurement,
+  type Missing,
+  type Run,
+  TOOLS,
+} from './results.ts';
 import { bottleneckOf } from './tables.ts';
 
 /** One night, named by the UTC day on which it began. */
@@ -139,9 +146,12 @@ const placeOf = ({ task, conditions, step, load }: Measurement) =>
     'shareOfMaximum' in load ? { shareOfMaximum: load.shareOfMaximum } : load,
   ]);
 
-/** The slow queries have a server of their own. */
+/** The slow queries have a server of their own, and the single calls a process without one. */
 const isOfMainServer = (each: Measurement) =>
-  !isSlowCase(each) && each.step !== 'counting queries' && each.step !== 'warm-up';
+  !isSlowCase(each) &&
+  !isSingleCall(each) &&
+  each.step !== 'counting queries' &&
+  each.step !== 'warm-up';
 
 function reasonOf(
   each: Measurement,

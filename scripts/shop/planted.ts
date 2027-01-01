@@ -19,7 +19,8 @@ import {
 } from './answers.ts';
 import { type Client, prepareClients, type ShopServer, startShop, youngShopOf } from './clients.ts';
 import { type FreshDatabase, ordersIn, prepareDatabase } from './database.ts';
-import type { Way } from './results.ts';
+import { SINGLE_CALLS, type Way } from './results.ts';
+import { singleAnswersOf, startCaller } from './single-calls.ts';
 import { productInOpenCart, tokenOf, trackingNumberOf } from './traffic.ts';
 
 const CUSTOMER = 3;
@@ -136,9 +137,18 @@ const answersWith = (
     }
   });
 
+const singleAnswersWith = (client: Client, sql: string) =>
+  withFreshDatabase(async (fresh) => {
+    await fresh.database.query(sql);
+    const caller = startCaller(client, fresh.url, fresh.size);
+    return singleAnswersOf(caller, fresh).finally(caller.stop);
+  });
+
 const [reference] = clients;
 assert(reference);
+// Before the first test(), which would start during an await and use the same database.
 const expected = requireNoneUnexpected(await answersWith(reference, ''));
+const expectedOfCalls = requireNoneUnexpected(await singleAnswersWith(reference, ''));
 
 for (const client of clients) {
   for (const { what, sql, expectedProblems } of PLANTED) {
@@ -155,6 +165,45 @@ for (const client of clients) {
           expectedProblems.toSorted(),
         );
       }
+    });
+  }
+}
+
+const WITHOUT_SERVER = [
+  {
+    what: 'a wrong answer to each single call',
+    sql: `
+      update "Customer" set name = name || ' planted';
+      update "Order" set "totalCents" = "totalCents" + 1;
+      ${trigger(
+        'planted_product',
+        'before insert or update on "Product"',
+        'true',
+        'new."priceCents" = new."priceCents" + 1',
+      )}`,
+    // What the bulk create answers is only a number, so its mistake is among what was stored.
+    expectedKinds: [
+      ...SINGLE_CALLS.filter((name) => name !== 'create 100 products'),
+      'the stored products and orders',
+    ],
+  },
+  {
+    what: 'a wrong stored row of the bulk create, whose answer is right,',
+    sql: trigger(
+      'planted_product',
+      'before insert on "Product"',
+      `new.sku like 'NEW-1000000002-%'`,
+      'new.stock = new.stock - 1',
+    ),
+    expectedKinds: ['the stored products and orders'],
+  },
+];
+for (const client of clients.filter(({ singleCalls }) => singleCalls)) {
+  for (const { what, sql, expectedKinds } of WITHOUT_SERVER) {
+    test(`${what} of ${client.name} is refused`, async () => {
+      const problems = problemsOf(expectedOfCalls, await singleAnswersWith(client, sql));
+      const kinds = problems.map(({ answerName }) => answerName.replace(/, call \d+$/, ''));
+      assert.deepEqual([...new Set(kinds)].sort(), expectedKinds.toSorted());
     });
   }
 }

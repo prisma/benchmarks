@@ -23,6 +23,8 @@ export const plan = {
     caseAnswers: 50,
     manyCaseAnswers: 50,
     paymentSeconds: 1,
+    singleWarmUpSeconds: 1,
+    singleSeconds: 1,
   },
   ...{ warmUpSeconds: FULL_WARM_UP_SECONDS, maximumSeconds: 1, trafficSeconds: 1, aloneSeconds: 1 },
 };
@@ -36,6 +38,7 @@ const clientOf = (build: keyof typeof VERSIONS, about: Omit<Way, 'code'>): Clien
     tool: { ...tool, packages: [] },
     ...{ way, runtime: RUNTIME, command: [] },
     slowQueries: { slowWaysIn: 'shop/prisma8/slow-ways.ts' },
+    ...(about.role === 'main' && { singleCalls: { command: [] } }),
   };
 };
 export const clients: Client[] = [
