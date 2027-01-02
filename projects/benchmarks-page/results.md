@@ -98,7 +98,10 @@ These are the thirteen slow patterns, and how each is stored:
 
 **A maximum is an upper bound for a real app,** which does more work of its own for each request. That takes the same time with each tool, so the tools also lie closer together there. Whoever shows a maximum says so.
 
-**The maximum of a task alone that writes favours `pg`, and whoever shows it beside `pg` says so there.** That holds for checking out, adding to the cart and taking the next order to pack, in every way of doing them, although only the main ways were tried. It doesn't hold for the whole traffic. PostgreSQL's files are in memory, so a commit waits for no disk. [On a disk](architecture.md#what-a-disk-and-encryption-change), `pg` answered 12 to 26% fewer of these requests per second, and Prisma 1 to 8% fewer. A sentence for the checkout is: "PostgreSQL's files are in memory here, which favours `pg`: on a disk, it managed 26% fewer checkouts per second, and Prisma 1 to 2% fewer."
+**Whoever shows the maximum of a task alone that writes adds a note,** because PostgreSQL's files are in memory, so a commit waits for no disk. That holds for checking out, adding to the cart and taking the next order to pack, and not for the whole traffic. [What a disk changes](architecture.md#what-a-disk-and-encryption-change) was measured once, with the main ways on Node and on a fast disk:
+
+- **Beside the main ways on Node,** the note says that this favours `pg`, and names the disk, the date and the versions. For the checkout: "PostgreSQL's files are in memory here, which favours `pg`. On a fast disk, on 1 January 2027 and with Node, `pg` 8.23.1 managed 26% fewer checkouts per second, Prisma 7.10.1 2% fewer and Prisma 8.0.1 1% fewer."
+- **Beside every other way, and on Bun,** it says only that the files are in memory, and that a disk would lower the maximum by an amount that we don't know. It doesn't say whom this favours.
 
 ## Which measurements can be compared
 

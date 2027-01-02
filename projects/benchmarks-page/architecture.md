@@ -463,7 +463,7 @@ The rule is to use what users have by default. These are all the choices that to
 | Connection pool | 10 | 10, in all three tools | With 10 and 32 requests under way, `pg` carried 3 to 7% less than with 30 in four side trials, and Prisma 8 showed no clear difference. Shop requests send more queries, so the pool may hold `pg` back more. Each limit says whether the connections set it, and the maximum is then marked "at least" |
 | Cores for Node | 1 of the virtual machine's 4 | often 1, such as Vercel's default | With two, in one run, Prisma 8 had 52 answers over 30 ms instead of 186. The results say that there is one core |
 | Memory for the web server | 2 GB | 2 GB is Vercel's default for one core | Node adapts its garbage collection to it, so another size gives other pauses |
-| PostgreSQL's files | in memory | on a disk | Commits don't wait for a disk. With little traffic, this shortens a task that writes by about the same time with every tool, so Prisma's part of the time looks slightly larger. At the maximum of a single task that writes, it favours `pg`. [Measured once](#what-a-disk-and-encryption-change) |
+| PostgreSQL's files | in memory | on a disk | Commits don't wait for a disk. With little traffic, this shortened a task that writes by about the same time with every tool, so Prisma's part of the time looks slightly larger. At the maximum of a single task that writes, it favoured `pg`. [Measured once](#what-a-disk-and-encryption-change), on Node and on one fast disk. Whether the nights get a delay for each commit is open |
 | Encrypted connection | no | mostly yes with managed databases | Costs each tool CPU time, and time when connecting, so also at the start of a server. [Measured once](#what-a-disk-and-encryption-change) |
 | PostgreSQL's settings | 1 GB of buffers. Automatic vacuum is off, and we run `vacuum` before each step instead | vary, with automatic vacuum on | Same for all tools. See "The app's test" for the reason |
 | Telemetry of the tools | off | on | Our rule. As far as we know, only the command line tools send any. Before the nightly run, we check that the clients send nothing while they serve |
@@ -473,9 +473,9 @@ What departs, and by how much, is part of each result.
 
 ### What a disk and encryption change
 
-**The nightly run keeps PostgreSQL's files in memory and the connection unencrypted, although we had first set a rule that asks for the opposite.** It said that the run uses a disk, or encryption, if one of them changes the order of the tools, or a result by over 10%. We measured both once, on the machine of the nights, on 1 January 2027. Neither changed the order of the tools in any figure that is steady enough to tell, but each changed single results by over 10%. We dropped the rule after we had seen these figures.
+**For now, the nightly run keeps PostgreSQL's files in memory. It also keeps the connection unencrypted. Our first rule had asked for the opposite.** It said that the run uses a disk, or encryption, if one of them changes the order of the tools, or a result by over 10%. We measured both once, on the machine of the nights, on 1 January 2027. Neither changed the order of the tools in any figure that is steady enough to tell, but each changed single results by over 10%. We dropped the rule after we had seen these figures. For the connection, that is decided. For the files, a slow commit is measured first, as described below.
 
-**The price is that the maximum of a single task that writes favours `pg`.** On a disk, `pg` answers up to 26% fewer of these requests per second, and Prisma up to 8% fewer. So whoever shows such a maximum [says so beside it](results.md#the-steps-and-what-each-measures). These are the requests per second on Node, in memory and on the disk:
+**The price is that the files in memory can favour `pg` at the maximum of a single task that writes.** With the main ways on Node, `pg` answered up to 26% fewer of these requests per second on our disk, and Prisma up to 8% fewer. So whoever shows such a maximum [adds a note](results.md#the-steps-and-what-each-measures). These are the requests per second of the main ways on Node, in memory and on the disk:
 
 | At the maximum | `pg` | Prisma 7 | Prisma 8 |
 |---|---:|---:|---:|
@@ -486,24 +486,30 @@ What departs, and by how much, is part of each result.
 
 Each condition was measured first in some rounds and last in others, and the percentages for the checkout and the whole traffic weigh both orders the same. So they can differ from what the two figures beside them give: for the whole traffic with Prisma 8, these give -3%. The other two tasks had two rounds in one order only, so their losses may be overstated a little. In the checkout, `pg` answered 6.2 times as many requests as Prisma 7 in memory and 4.7 times on the disk, and 8.5 and 6.5 times as many as Prisma 8.
 
-- **Why `pg` loses more:** each of the three tasks waits for the disk once, when it commits. Prisma's server keeps its core busy meanwhile with other requests. That of `pg` uses only about half of its core, so its maximum probably depends on how long each request holds one of the 10 connections.
-- **Why the whole traffic hardly changes:** only 10% of its requests write, and the database's cores limit `pg` there.
-- **With little traffic,** at 10 requests per second, the disk added 0.3 to 0.6 ms to the median response time of each of the three tasks. Whether a tool needs 0.1 or 0.2 ms more than another can't be told, nor what the disk adds to the p95, which differed by up to 15% between two identical databases. For `pg`, whose times are short, this is 8 to 12%, and for Prisma 2 to 7%. So the disk hardly changes [which tasks are far from `pg`](spec.md#3-pg-and-prisma-7-beside-every-result).
+- **Why `pg` lost more:** each of the three tasks waits for the disk once, when it commits. On Node, Prisma's server kept its core busy meanwhile with other requests. That of `pg` used only about half of its core, so its maximum probably depends on how long each request holds one of the 10 connections.
+- **So these figures don't hold for other ways, or for Bun.** In the first whole night, the next order to pack in one statement, with Prisma 7 on Bun, used only 0.78 of its core. It may lose about as much as `pg`. So it isn't known there how much each tool loses, and whether `pg` is favoured.
+- **Why the whole traffic hardly changed:** only 10% of its requests write, and the database's cores limit `pg` there.
+- **With little traffic,** at 10 requests per second and on Node, the disk added 0.3 to 0.6 ms to the median response time of each of the three tasks. Whether a tool needs 0.1 or 0.2 ms more than another can't be told, nor what the disk adds to the p95, which differed by up to 15% between two identical databases. For `pg`, whose times are short, this is 8 to 12%, and for Prisma 2 to 7%. So a disk as fast as ours hardly changes [which tasks are far from `pg`](spec.md#3-pg-and-prisma-7-beside-every-result).
 
-**Why there is no disk all the same:**
+**Why the nights don't use a disk:**
 
 - **It would be one particular disk, and a visitor's may be many times slower.** Ours made a small write safe in about 0.15 ms. In [another company's test under load](https://clickhouse.com/blog/posette-talk-recap-postgres-isnt-slow-your-storage-is), that took 11 ms at a commit with a common network disk of a cloud, and 1.5 ms with a local one. So figures from our disk wouldn't be those of a visitor either.
 - **A shared machine's disk can be faster on one night than on another.** That would blur the comparison over time. We expect this, and haven't measured it.
-- **What a commit adds is about the same with every tool,** so a visitor can add the time of their own disk. If a commit takes 2 ms there, each of the three tasks takes about 2 ms longer. That is calculated.
-- **The order of the tools stays the same,** in every figure that is steady enough to tell.
+- **With little traffic, a commit adds about the same with every tool,** so a visitor can add the time of their own disk. If a commit takes 2 ms there, each of the three tasks takes about 2 ms longer. That is calculated.
+- **On our fast disk, the order of the tools stayed the same,** in every figure that is steady enough to tell. With a slower one, we don't know it.
 
-**Why there is no encryption all the same:** it costs little, and hardly moves the tools against each other. We used TLS 1.3, on Node and on Bun.
+**Open: a fixed delay for each commit,** like the one that we add for the network. It would be the same every night and not the speed of one disk, so the first two reasons don't apply to it. Before the page is published, we measure a slow commit once, on Node and on Bun. Depending on the result, the nights get such a delay. What it would probably change, calculated from how long each request holds one of the 10 connections, for a commit that takes 11 ms:
+
+- **The checkout alone, on Node:** `pg` would answer about twice as many requests as Prisma 7, and not about six times as many.
+- **The whole traffic:** Prisma 7 could lose up to about 13%. Prisma 8 would probably lose less, because its core is the limit. So the two could come close, where Prisma 7 was 23% ahead in this test.
+
+**Why there is no encryption all the same:** it costs little, and hardly moved the tools against each other in the whole traffic. We used TLS 1.3, with the main ways on Node and on Bun.
 
 - **The maximum of the whole traffic** fell by 4% with `pg`, 6% with Prisma 7 and 8% with Prisma 8 on Node, and by 3, 3 and 1% on Bun. So no tool gained or lost more than 4% against another. On Node, Prisma seems to lose slightly more than `pg`, but differences this small can be chance.
 - **What changed by over 10%** is mostly the CPU time of `pg` on Node, because it is so short: 16% more for a request of the whole traffic at the maximum, which is 0.02 ms. In the two tasks that we measured alone, it was 0.03 and 0.07 ms, or 19 and 11%. With both versions of Prisma, a request of the whole traffic needed 0.06 to 0.07 ms more, or 8 to 10%. In the checkout alone, the CPU time of Prisma 8 fell by 11% against that of `pg`, but the three rounds lie between 2 and 15%.
 - **Connecting takes longer:** the first answer of a new server came 6 to 8 ms later with `pg` and Prisma 8, and 10 to 19 ms later with Prisma 7. With `pg`, that is 23 ms instead of 16 on Node. Later answers show no clear difference.
 
-**What we haven't measured:** a slower disk, with which we expect `pg` to lose more, and the whole traffic could change, too; the disk on Bun; data that doesn't fit into memory; encryption with a longer round trip; and a disk for the slow patterns and the single calls. There, we expect that it matters how often a way commits: creating 100 products in a loop commits 100 times, and one bulk create once. So on a disk, the better way should gain more than we show.
+**What we haven't measured:** a slower disk, and any disk on Bun or with other ways than the main ones; data that doesn't fit into memory; encryption with a longer round trip or with other ways; and a disk for the slow patterns and the single calls. There, we expect that it matters how often a way commits: creating 100 products in a loop commits 100 times, and one bulk create once. So on a disk, the better way should gain more than we show.
 
 ## The two sizes of the data
 
