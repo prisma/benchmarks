@@ -98,6 +98,8 @@ These are the thirteen slow patterns, and how each is stored:
 
 **A maximum is an upper bound for a real app,** which does more work of its own for each request. That takes the same time with each tool, so the tools also lie closer together there. Whoever shows a maximum says so.
 
+**The maximum of a task alone that writes favours `pg`, and whoever shows it beside `pg` says so there.** That holds for checking out, adding to the cart and taking the next order to pack, in every way of doing them, although only the main ways were tried. It doesn't hold for the whole traffic. PostgreSQL's files are in memory, so a commit waits for no disk. [On a disk](architecture.md#what-a-disk-and-encryption-change), `pg` answered 12 to 26% fewer of these requests per second, and Prisma 1 to 8% fewer. A sentence for the checkout is: "PostgreSQL's files are in memory here, which favours `pg`: on a disk, it managed 26% fewer checkouts per second, and Prisma 1 to 2% fewer."
+
 ## Which measurements can be compared
 
 | Question | What differs | What must be the same |
