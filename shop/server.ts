@@ -256,7 +256,8 @@ async function* linesOf(items: AsyncIterable<OrderItem>): AsyncGenerator<string>
       part = '';
     }
   }
-  yield part;
+  // Bun asks no more after an empty part, and the answer would never end.
+  if (part !== '') yield part;
 }
 
 type Answer = readonly [status: number, body: unknown];

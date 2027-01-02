@@ -214,6 +214,7 @@ const observedFields: Fields<Observed> = {
   ),
   memoryOverTime: optional(memoryOverTime),
   memoryInUse: optional(memoryOverTime),
+  sharedCoreBusy: optional(number),
 };
 const figures = object<Figures>({
   perSecond: optional(number),

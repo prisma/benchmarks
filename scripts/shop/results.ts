@@ -265,6 +265,11 @@ export const REASONS = [
   'the tool failed',
   /** So is this: the server needed more memory than it has, and ended. */
   'ran out of memory',
+  /**
+   * And this: of the servers that ran at the same time, it had grown most when they had nearly used up what they have
+   * together. It was ended so that the others could go on. By itself, this doesn't say that it leaks.
+   */
+  'stopped to leave memory for the others',
   /** This says nothing about the tool. */
   'the test failed',
   /** Neither does this: nothing was sent, because of what happened in an earlier step. */
@@ -290,7 +295,13 @@ export interface Missing {
  */
 export type Observed = Pick<
   Figures,
-  'responseTimes' | 'sendDelays' | 'pauses' | 'machine' | 'memoryOverTime' | 'memoryInUse'
+  | 'responseTimes'
+  | 'sendDelays'
+  | 'pauses'
+  | 'machine'
+  | 'memoryOverTime'
+  | 'memoryInUse'
+  | 'sharedCoreBusy'
 >;
 
 /** What a server used up in its copy of one shop, and how many there were. When none is left, the test itself fails. */
@@ -368,7 +379,7 @@ export interface Figures {
   /** Answers per second. At the maximum, this is the throughput. Only the counting of queries has none. */
   readonly perSecond?: number;
   readonly queries?: Queries;
-  /** Requests that failed, if any did. They don't count in the other figures. */
+  /** Requests that failed, if any did. They don't count in the other figures. Of a cold start: new servers that failed. */
   readonly failedRequests?: FailedRequests;
   /** The times from when a request was due until its answer was complete. */
   readonly responseTimes?: Counts;
@@ -389,7 +400,9 @@ export interface Figures {
   readonly memoryOverTime?: MemoryAt[];
   /** Only on Node: what its heap held right after each full garbage collection. */
   readonly memoryInUse?: MemoryAt[];
-  /** Of a cold start: the ms until the answer, of each new server in the order of their starts. */
+  /** When all servers ran at the same time: how busy the core was that they share, on average. At 1, it was full. */
+  readonly sharedCoreBusy?: number;
+  /** Of a cold start: the ms until the answer, of each new server that gave one, in the order of their starts. */
   readonly firstAnswersMs?: number[];
   readonly machine?: {
     /** How many cores were busy on average. The load generator counts together with what feeds it. */

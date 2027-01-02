@@ -1,7 +1,28 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { test } from 'node:test';
 import { inUseAfterCollections } from './memory.ts';
 import { memoryAtQuarter } from './tables.ts';
+import { highestMemoryOf, isRunning, memoryOf } from './usage.ts';
+
+test('a process that has just ended has no memory, and not a wrong number', async () => {
+  // Nobody asks how the inner one ended, so Linux goes on listing it.
+  const parent = spawn('sh', ['-c', 'sleep 0 & echo $!; exec sleep 30']);
+  try {
+    const pid = Number(String((await once(parent.stdout, 'data'))[0]));
+    for (let tries = 0; memoryOf(pid) !== undefined && tries < 100; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(isRunning(pid));
+    assert.equal(memoryOf(pid), undefined);
+    assert.equal(highestMemoryOf(pid), undefined);
+    assert.ok((memoryOf(process.pid) ?? 0) > 10);
+  } finally {
+    parent.kill();
+  }
+  assert.equal(memoryOf(2 ** 30), undefined);
+});
 
 test('what was in use after a full garbage collection, and not after a small one', () => {
   const text = `38211

@@ -2,6 +2,7 @@
 
 import { once } from 'node:events';
 import http from 'node:http';
+import { setTimeout as waitFor } from 'node:timers/promises';
 import { start } from '../processes.ts';
 import { shuffled } from '../tools.ts';
 import { type Client, type Limits, LONGEST_ERROR, ToolFailed, watchMemoryOf } from './clients.ts';
@@ -16,6 +17,8 @@ export const coldStartStep: PlannedStep = {
 };
 
 const TIMEOUT_MS = 60_000;
+/** Then the server isn't started again, because each could take up the whole time. */
+const MOST_FAILED_STARTS = 5;
 
 /** Less than `fetch` does for a first request. */
 async function get(url: string): Promise<{ status: number | undefined; body: string }> {
@@ -24,6 +27,14 @@ async function get(url: string): Promise<{ status: number | undefined; body: str
   let body = '';
   for await (const part of response.setEncoding('utf8')) body += part;
   return { status: response.statusCode, body };
+}
+
+function isProduct(body: string, id: number): boolean {
+  try {
+    return JSON.parse(body)?.id === id;
+  } catch {
+    return false;
+  }
 }
 
 /** The ms until the whole answer was there. */
@@ -39,14 +50,18 @@ export async function timeOfColdStart(
   const program = start(name, limits.cores, [...withMemoryLimit(limits.memoryGb), ...waiting]);
   // If it is gone already, its end says so.
   program.stdin.on('error', () => {});
+  let isStarted = false;
   const ended = program.ended.then((how = 'ended by itself') => {
-    const message = program.failure(how).message.slice(-LONGEST_ERROR);
-    return Promise.reject(errorOf(how, message));
+    const error = program.failure(how);
+    throw isStarted ? errorOf(how, error.message.slice(-LONGEST_ERROR)) : error;
   });
   ended.catch(() => {});
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new ToolFailed(`${name} did not answer in time`)), TIMEOUT_MS);
+    timer = setTimeout(() => {
+      const message = `${name} did not answer in time`;
+      reject(isStarted ? new ToolFailed(message) : new Error(message));
+    }, TIMEOUT_MS);
   });
   let printed = '';
   let onLine = () => {};
@@ -64,12 +79,19 @@ export async function timeOfColdStart(
     });
   const answered = async () => {
     await printedLine(/^(ready)\n/m);
+    isStarted = true;
     const began = performance.now();
     program.stdin.write('\n');
     const port = await printedLine(/^(\d+)\n/m);
-    const { status, body } = await get(`http://127.0.0.1:${port}/products/${product}`);
+    const { status, body } = await get(`http://127.0.0.1:${port}/products/${product}`).catch(
+      async (error: Error) => {
+        // If the server has ended, its end says more, and follows a moment later.
+        await waitFor(2000, undefined, { ref: false });
+        throw new ToolFailed(`The first request failed: ${error.message}`);
+      },
+    );
     const ms = performance.now() - began;
-    if (status !== 200 || JSON.parse(body).id !== product) {
+    if (status !== 200 || !isProduct(body, product)) {
       throw new ToolFailed(`The first answer had the status ${status}: ${body.slice(0, 1000)}`);
     }
     return Math.round(ms * 10) / 10;
@@ -101,6 +123,7 @@ export async function measureColdStarts({
     client,
     about: describe(coldStartStep, { atOnce: 1 }, client, plan, database.version)[0],
     firstAnswersMs: [] as number[],
+    failures: [] as Missing[],
     missing: problemOf(client),
   }));
   const began = new Date().toISOString();
@@ -110,21 +133,36 @@ export async function measureColdStarts({
     // The first round reads the files from the disk and isn't counted, because only chance says what is in memory already.
     for (let round = 0; round <= plan.coldStarts; round++) {
       for (const one of shuffled(all)) {
-        const { client, firstAnswersMs } = one;
-        if (one.missing || !client.bundle || 'error' in client.bundle) continue;
+        const { client, firstAnswersMs, failures } = one;
+        if (one.missing || failures.length >= MOST_FAILED_STARTS) continue;
+        if (!client.bundle || 'error' in client.bundle) continue;
         try {
           const { command } = client.bundle;
           const product = size.largeCategory + 1 + round;
           const ms = await timeOfColdStart({ name: client.name, command }, product, limits);
           if (round > 0) firstAnswersMs.push(ms);
         } catch (error) {
-          one.missing = missingAfter(error);
-          console.error(`  ${client.name}: ${plainTextOf(one.missing.details)}`);
+          const failure = missingAfter(error);
+          failures.push(failure);
+          console.error(`  ${client.name}, start ${round}: ${plainTextOf(failure.details)}`);
         }
       }
     }
   });
-  return all.map(({ about, firstAnswersMs, missing }) =>
-    missing ? { ...about, missing } : { ...about, start: began, figures: { firstAnswersMs } },
-  );
+  return all.map(({ about, firstAnswersMs, failures, missing }) => {
+    if (missing) return { ...about, missing };
+    // A failure of ours says nothing about the tool, and only leaves one time fewer.
+    const ofTool = failures.filter(({ reason }) => reason !== 'the test failed');
+    const [first] = ofTool.length > 0 ? ofTool : failures;
+    if (firstAnswersMs.length === 0) {
+      return { ...about, start: began, missing: first ?? missingAfter(new Error('No start.')) };
+    }
+    const failed = ofTool.length;
+    const failedRequests = first &&
+      failed > 0 && { failed, sent: failed + firstAnswersMs.length, firstFailure: first.details };
+    return {
+      ...{ ...about, start: began },
+      figures: { firstAnswersMs, ...(failedRequests && { failedRequests }) },
+    };
+  });
 }

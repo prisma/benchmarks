@@ -322,8 +322,15 @@ await main(async () => {
     );
   const measurements: Measurement[] = [];
   const sqlTexts: Record<string, ForeignText> = {};
-  const store = (state: { readonly isUnfinished?: boolean }) =>
-    writeRun(file, { ...about, sqlTexts, suppliesUsed, ...state, measurements });
+  const store = (
+    state: { readonly isUnfinished?: boolean },
+    /** Of a part that isn't over yet. */
+    soFar: readonly Measurement[] = [],
+  ) =>
+    writeRun(file, {
+      ...{ ...about, sqlTexts, suppliesUsed, ...state },
+      measurements: [...measurements, ...soFar],
+    });
   for (const [i, client] of order.entries()) {
     console.error(`${i + 1} of ${order.length}: ${client.name}, about ${minutesOf(client)} min`);
     // Nothing is timed here, so the answers may come without a delay on the network.
@@ -373,7 +380,11 @@ await main(async () => {
     {
       what: `The memory of all servers at the same time, about ${Math.ceil((plan.memoryLittleSeconds + plan.memorySteadySeconds) / 60)} min`,
       stepsOf: () => memoryStepsOf(plan),
-      measure: () => measureMemory({ ...setting, generator, loadCore, id: about.id }),
+      measure: () =>
+        measureMemory({
+          ...{ ...setting, generator, loadCore, id: about.id },
+          onStep: (soFar) => store({ isUnfinished: true }, soFar),
+        }),
     },
   ]) {
     console.error(what);

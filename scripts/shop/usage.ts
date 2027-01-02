@@ -36,10 +36,19 @@ export function coreBusyMs(core: number): number {
   );
 }
 
-const memoryFrom = (field: 'VmHWM' | 'VmRSS') => (pid: number) => {
-  const status = readFileSync(`/proc/${pid}/status`, 'utf8');
-  return Number(new RegExp(`^${field}:\\s*(\\d+) kB$`, 'm').exec(status)?.[1]) / 1024;
-};
+/** Nothing if the process is gone, or has just ended: Linux then still lists it for a moment, without its memory. */
+const memoryFrom =
+  (field: 'VmHWM' | 'VmRSS') =>
+  (pid: number): number | undefined => {
+    let status: string;
+    try {
+      status = readFileSync(`/proc/${pid}/status`, 'utf8');
+    } catch {
+      return undefined;
+    }
+    const kb = new RegExp(`^${field}:\\s*(\\d+) kB$`, 'm').exec(status)?.[1];
+    return kb === undefined ? undefined : Number(kb) / 1024;
+  };
 /** The memory of a process in MB: its resident set. */
 export const memoryOf = memoryFrom('VmRSS');
 /** The most that it has had so far. */

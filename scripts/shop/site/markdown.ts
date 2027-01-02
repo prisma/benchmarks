@@ -27,6 +27,8 @@ export const WORDS: Readonly<Record<string, string>> = {
   'no result': 'no result',
   'the tool failed': 'failed',
   'ran out of memory': 'its server ran out of memory',
+  'stopped to leave memory for the others':
+    'its server had grown most and was stopped, to leave memory for the others',
   'above 80% of the maximum': "the load was above 80% of the tool's maximum",
   'the test failed': 'the test itself failed',
   'wrong answers': 'its answers were wrong',

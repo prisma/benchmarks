@@ -37,6 +37,7 @@ const WITHOUT_FIGURES: Record<Missing['reason'], string> = {
   'wrong answers': 'it gave wrong answers',
   'the tool failed': 'it failed',
   'ran out of memory': 'it ran out of memory',
+  'stopped to leave memory for the others': 'it was stopped to leave memory for the others',
   'the test failed': 'the benchmark itself failed',
   'not measured': 'it was not measured',
   'left out on purpose': 'all was left out on purpose',

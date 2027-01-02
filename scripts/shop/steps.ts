@@ -77,7 +77,7 @@ export function missingAfter(error: unknown): Missing {
 
 type Failures = Pick<LoadResult, 'kind' | 'failedKinds' | 'firstFailure'>;
 
-function countFailed(
+export function countFailed(
   { kind, failedKinds, firstFailure }: Failures,
   wanted?: number,
 ): FailedRequests {

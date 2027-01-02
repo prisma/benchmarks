@@ -6,41 +6,53 @@ import { type Client, type Limits, type ShopServer, startShop, ToolFailed } from
 import type { FreshDatabase, MeasuredDatabase } from './database.ts';
 import { send } from './load.ts';
 import {
+  type FailedRequests,
   foreignText,
   type Measurement,
   type MemoryAt,
   type Missing,
+  type Observed,
   plainTextOf,
   type Task,
 } from './results.ts';
 import { openSliceTogether, SERVERS_TOGETHER } from './server-slice.ts';
 import {
+  countFailed,
   describe,
-  failuresIn,
   measurementsWithoutFigures,
   missingAfter,
   type Plan,
   type PlannedStep,
   seedOf,
   stockOf,
-  TooManyFailed,
 } from './steps.ts';
-import { type Load, pathInWay, REQUESTS, randomOf, tokenOf, trafficOf } from './traffic.ts';
-import { highestMemoryOf, isRunning, memoryOf } from './usage.ts';
+import { pathInWay, REQUESTS, randomOf, tokenOf, trafficOf } from './traffic.ts';
+import { coreBusyMs, highestMemoryOf, isRunning, memoryOf } from './usage.ts';
 
 /**
  * What all servers may use at the same time. Each has its usual limit, but together these would be more than the machine
  * has. With 12 GB, 4 are left for the files of PostgreSQL, 1 for its buffers, and 2 for all else.
  */
 const TOGETHER_MEMORY_GB = 4.5;
+/** Of that. The rest is for what the servers need between two looks, and until the one that was stopped is gone. */
+const STOP_AT_SHARE = 0.9;
+const LIMIT_EVERY_MS = 250;
+/**
+ * With half of the answers, 1 KB that is lost in each request is still about 180 MB after the hour, more than the memory
+ * of a server moves without a leak. With fewer, such a leak could go unseen.
+ */
+const LOWEST_SHARE_ANSWERED = 0.5;
+const STEADY_PER_SECOND = 100;
 
 const TRAFFIC = REQUESTS.filter(({ share }) => share > 0);
 
-export const memoryStepsOf = (plan: Plan): (PlannedStep & { readonly load: Load })[] => {
+export const memoryStepsOf = (
+  plan: Plan,
+): (PlannedStep & { readonly load: { readonly perSecond: number } })[] => {
   const rest = { step: 'memory', shopName: 'grown', requests: TRAFFIC, roundTripMs: 1 } as const;
   return [
     { ...rest, load: { perSecond: 10 }, seconds: plan.memoryLittleSeconds },
-    { ...rest, load: { perSecond: 100 }, seconds: plan.memorySteadySeconds },
+    { ...rest, load: { perSecond: STEADY_PER_SECOND }, seconds: plan.memorySteadySeconds },
   ];
 };
 
@@ -91,7 +103,13 @@ interface Watched {
   readonly over: MemoryAt[];
   readonly inUse: MemoryAt[];
   shop?: ShopServer;
+  /** Its memory right after its start. */
+  firstMb: number;
+  /** Of this step, if anything was sent. */
+  requests?: FailedRequests;
+  /** Why it doesn't run any more. */
   missing?: Missing;
+  hasEnded: boolean;
 }
 
 /** In MB, or nothing if this process may not read it. */
@@ -107,8 +125,9 @@ const availableMb = () =>
   Number(/^MemAvailable:\s*(\d+) kB$/m.exec(readFileSync('/proc/meminfo', 'utf8'))?.[1]) / 1024;
 
 /**
- * All servers at the same time, on one shop, first with little and then with steady traffic. Their response times say
- * nothing, because they share a core, so only their memory is stored.
+ * All servers at the same time, on one shop, first with little and then with steady traffic. They share a core and their
+ * memory, so what one does can slow down another or leave it without memory. Hence only the end of a server counts
+ * against its tool, and nothing that one server does takes the readings of another away. Response times aren't stored.
  */
 export async function measureMemory(
   setting: PartSetting & {
@@ -116,29 +135,84 @@ export async function measureMemory(
     readonly loadCore: number;
     readonly id: string;
     readonly togetherGb?: number;
+    /** Gets all measurements so far after each step. */
+    readonly onStep?: (soFar: readonly Measurement[]) => void;
   },
 ): Promise<Measurement[]> {
-  const { clients, database, limits, plan, generator, loadCore, id } = setting;
+  const { clients, database, limits, plan, generator, loadCore, id, onStep } = setting;
   const { togetherGb = TOGETHER_MEMORY_GB } = setting;
   const slice = await openSliceTogether(togetherGb);
-  const before = slice.timesOverOwnLimit();
+  let timesOver = slice.timesOverOwnLimit();
   const all: Watched[] = clients.map((client) => ({
-    ...{ client, over: [], inUse: [] },
+    ...{ client, over: [], inUse: [], firstMb: 0, hasEnded: false },
     ...(client.installError && { missing: notInstalled(client.installError) }),
   }));
   const measurements: Measurement[] = [];
-  const steps = memoryStepsOf(plan);
   let least = availableMb();
   let mostFiles = filesOf(database);
   // Not the peak that Linux keeps: it would be that of an earlier run, because systemd keeps the slice.
   let mostTogether = 0;
-  const now = (since: number) => Math.round((Date.now() - since) / 100) / 10;
+  let since = Date.now();
+  const now = () => Math.round((Date.now() - since) / 100) / 10;
+
+  function noteEnd(one: Watched, missing: Missing) {
+    one.missing = missing;
+    console.error(`  ${one.client.name}, after ${now()} seconds: ${plainTextOf(missing.details)}`);
+    one.shop?.stop();
+  }
+
+  function readMemoryOf({ shop, missing, over }: Watched) {
+    const mb = shop && !missing ? memoryOf(shop.pid) : undefined;
+    if (mb !== undefined) over.push({ second: now(), mb });
+  }
+
+  function read() {
+    least = Math.min(least, availableMb());
+    mostFiles = mostFiles && Math.max(mostFiles, filesOf(database) ?? 0);
+    for (const one of all) readMemoryOf(one);
+  }
+
+  /** Ends the server that has grown most before Linux would end one, which would be the largest. */
+  function keepWithinLimit() {
+    const together = slice.memoryMb();
+    mostTogether = Math.max(mostTogether, together);
+    const isOver = slice.timesOverOwnLimit() > timesOver;
+    timesOver = slice.timesOverOwnLimit();
+    const started = all.flatMap((one) => (one.shop ? [{ one, pid: one.shop.pid }] : []));
+    for (const { one, pid } of started) {
+      if (one.hasEnded || isRunning(pid)) continue;
+      one.hasEnded = true;
+      if (isOver && !one.missing) {
+        const details = `Linux ended it, because all servers together needed more than their ${togetherGb} GB before we could stop one. It had used ${one.firstMb.toFixed(0)} MB after its start, and ${one.over.at(-1)?.mb.toFixed(0) ?? 'an unknown number of'} MB at the last reading.`;
+        noteEnd(one, {
+          reason: 'stopped to leave memory for the others',
+          details: foreignText(details),
+        });
+      }
+    }
+    if (together < togetherGb * 1024 * STOP_AT_SHARE) return;
+    // One that was stopped gives its memory back only when it is gone.
+    if (started.some(({ one }) => one.missing && !one.hasEnded)) return;
+    const [most] = started
+      .flatMap(({ one, pid }) => {
+        const mb = one.missing ? undefined : memoryOf(pid);
+        return mb === undefined ? [] : [{ one, mb, grown: mb - one.firstMb }];
+      })
+      .sort((a, b) => b.grown - a.grown);
+    if (!most) return;
+    const { one, mb } = most;
+    readMemoryOf(one);
+    const details = `It used ${one.firstMb.toFixed(0)} MB after its start and ${mb.toFixed(0)} MB after ${now()} seconds of this step, and had grown more than any other server. All of them together used ${together.toFixed(0)} MB, and may use ${togetherGb} GB. So we stopped it, and the others went on.`;
+    noteEnd(one, {
+      reason: 'stopped to leave memory for the others',
+      details: foreignText(details),
+    });
+  }
 
   async function load(
     one: Watched,
-    planned: (typeof steps)[number],
+    planned: ReturnType<typeof memoryStepsOf>[number],
     stock: ReturnType<typeof stockOf>,
-    since: number,
   ) {
     const { client, shop } = one;
     if (shop === undefined) return;
@@ -148,23 +222,55 @@ export async function measureMemory(
     const traffic = trafficOf(requests, load, seconds, stock, random);
     try {
       const sent = await send(generator, [loadCore], shop.url, traffic, load, seconds);
+      keepWithinLimit();
+      if (one.missing) return;
       if (!isRunning(shop.pid)) throw await shop.howItEnded();
-      const failed = failuresIn(sent);
-      if (failed instanceof TooManyFailed) throw failed;
+      one.requests = countFailed(sent);
     } catch (error) {
-      one.missing = missingAfter(error);
-      console.error(
-        `  ${client.name}, after ${now(since)} seconds: ${plainTextOf(one.missing.details)}`,
-      );
-      shop.stop();
+      if (!one.missing) noteEnd(one, missingAfter(error));
     }
   }
+
+  /** Of a server that runs until the end of the step. */
+  function resultOf(
+    { over, requests }: Watched,
+    isSteady: boolean,
+    observed: Observed,
+  ): Pick<Measurement, 'figures' | 'missing'> {
+    const last = over.at(-1);
+    const testFailed = (details: string): Pick<Measurement, 'missing'> => ({
+      missing: {
+        ...{ reason: 'the test failed', details: foreignText(details), observed },
+        ...(requests && { failedRequests: requests }),
+      },
+    });
+    if (last === undefined || requests === undefined) {
+      return testFailed('Its memory could not be read.');
+    }
+    const { failed, sent, firstFailure } = requests;
+    if (sent - failed < sent * LOWEST_SHARE_ANSWERED) {
+      return testFailed(
+        `Only ${sent - failed} of ${sent} requests were answered, too few to judge its memory by. All servers share a core, which was ${(100 * (observed.sharedCoreBusy ?? Number.NaN)).toFixed(0)}% busy, so this does not say which of them is the cause. The first failure: ${plainTextOf(firstFailure)}`,
+      );
+    }
+    const { sharedCoreBusy } = observed;
+    return {
+      figures: {
+        ...(isSteady
+          ? observed
+          : { memoryMb: last.mb, ...(sharedCoreBusy !== undefined && { sharedCoreBusy }) }),
+        ...(failed > 0 && { failedRequests: requests }),
+      },
+    };
+  }
+
+  const busyMs = () => limits.cores.reduce((sum, core) => sum + coreBusyMs(core), 0);
 
   await database.shops.grown(async (fresh) => {
     await fresh.database.query('checkpoint');
     database.network.setRoundTrip(1);
     const stock = stockOf(fresh.size);
-    let since = Date.now();
+    const watching = setInterval(keepWithinLimit, LIMIT_EVERY_MS);
     try {
       for (const one of all) {
         if (one.missing) continue;
@@ -173,85 +279,64 @@ export async function measureMemory(
           one.shop = await startShop({ ...client, command: tracing(client) }, fresh.url, {
             limits: { ...limits, slice: SERVERS_TOGETHER },
             onOutput(text) {
-              for (const mb of inUseAfterCollections(text)) {
-                one.inUse.push({ second: now(since), mb });
-              }
+              for (const mb of inUseAfterCollections(text)) one.inUse.push({ second: now(), mb });
             },
           });
+          one.firstMb = memoryOf(one.shop.pid) ?? 0;
         } catch (error) {
-          one.missing = missingAfter(error);
-          console.error(`  ${client.name}: ${plainTextOf(one.missing.details)}`);
+          noteEnd(one, missingAfter(error));
         }
       }
-      for (const planned of steps) {
-        for (const { over, inUse } of all) {
-          over.length = 0;
-          inUse.length = 0;
+      for (const planned of memoryStepsOf(plan)) {
+        for (const one of all) {
+          one.over.length = 0;
+          one.inUse.length = 0;
+          delete one.requests;
         }
         since = Date.now();
         const start = new Date(since).toISOString();
-        const failedBefore = new Set(all.filter(({ missing }) => missing));
-        const read = () => {
-          least = Math.min(least, availableMb());
-          mostTogether = Math.max(mostTogether, slice.memoryMb());
-          mostFiles = mostFiles && Math.max(mostFiles, filesOf(database) ?? 0);
-          for (const { shop, missing, over } of all) {
-            if (!shop || missing || !isRunning(shop.pid)) continue;
-            over.push({ second: now(since), mb: memoryOf(shop.pid) });
-          }
-        };
-        const timer = setInterval(read, plan.memoryEverySeconds * 1000);
-        await Promise.all(
-          all.filter(({ missing }) => !missing).map((one) => load(one, planned, stock, since)),
-        ).finally(() => clearInterval(timer));
+        const busyBefore = busyMs();
+        const missingBefore = new Set(all.filter(({ missing }) => missing));
         read();
-        const isOverTogether = slice.timesOverOwnLimit() > before;
+        const reading = setInterval(read, plan.memoryEverySeconds * 1000);
+        await Promise.all(
+          all.filter(({ missing }) => !missing).map((one) => load(one, planned, stock)),
+        ).finally(() => clearInterval(reading));
+        read();
+        const sharedCoreBusy =
+          (busyMs() - busyBefore) / (Date.now() - since) / (limits.cores.length || 1);
         for (const one of all) {
-          const { client, shop } = one;
+          const { client, shop, missing } = one;
           const [about] = describe(planned, planned.load, client, plan, database.version);
-          const memoryOverTime = [...one.over];
-          const observed = {
-            memoryOverTime,
-            ...(one.inUse.length > 0 && { memoryInUse: [...one.inUse] }),
-          };
-          if (isOverTogether && !failedBefore.has(one)) {
-            // Linux ends the largest server then, which may have needed less than its own limit.
-            const details = `All servers together needed more than their ${togetherGb} GB.`;
-            one.missing = { reason: 'the test failed', details: foreignText(details), observed };
-          }
-          if (one.missing) {
-            const { missing } = one;
-            const isNew = !failedBefore.has(one);
+          if (missing && missingBefore.has(one)) {
+            const isKnown = missing.reason === 'not installed' || shop === undefined;
+            const details = foreignText('The server had ended in an earlier step.');
             measurements.push({
               ...about,
-              ...(isNew && { start }),
-              missing: isNew
-                ? { ...missing, observed: { ...missing.observed, ...observed } }
-                : missing.reason === 'not installed' || shop === undefined
-                  ? missing
-                  : {
-                      reason: 'not measured',
-                      details: foreignText('The server had failed in an earlier step.'),
-                    },
+              missing: isKnown ? missing : { reason: 'not measured', details },
             });
-            if (isOverTogether) shop?.stop();
             continue;
           }
-          const last = memoryOverTime.at(-1);
-          if (last === undefined) throw new Error('The memory of a server was never read.');
-          const figures =
-            'perSecond' in planned.load && planned.load.perSecond === 10
-              ? { memoryMb: last.mb }
-              : observed;
-          measurements.push({ ...about, start, figures });
+          const observed: Observed = {
+            ...{ memoryOverTime: [...one.over], sharedCoreBusy },
+            ...(one.inUse.length > 0 && { memoryInUse: [...one.inUse] }),
+          };
+          measurements.push({
+            ...{ ...about, start },
+            ...(missing
+              ? { missing: { ...missing, observed } }
+              : resultOf(one, planned.load.perSecond === STEADY_PER_SECOND, observed)),
+          });
         }
+        onStep?.(measurements);
       }
     } finally {
+      clearInterval(watching);
       for (const { shop } of all) shop?.stop();
     }
   });
   console.error(
-    `  At the highest reading, all servers together used ${mostTogether.toFixed(0)} MB with the files that Linux had read for them, and the files of PostgreSQL ${mostFiles?.toFixed(0) ?? 'an unknown number of'} MB. At least ${least.toFixed(0)} MB of the machine were available.`,
+    `  At the highest reading, all servers together used ${mostTogether.toFixed(0)} MB, and the files of PostgreSQL ${mostFiles?.toFixed(0) ?? 'an unknown number of'} MB. At least ${least.toFixed(0)} MB of the machine were available.`,
   );
   return measurements;
 }
@@ -327,33 +412,36 @@ async function memoryOfExport(
     const { status } = await shop.ask('GET', `/products/${size.largeCategory + 1}`);
     if (status !== 200) throw new ToolFailed(`The first request was answered with ${status}.`);
     const memoryMb = memoryOf(shop.pid);
-    const path = pathInWay(`/order-items?count=${EXPORTED_ITEMS}`, way);
-    const text = await fetch(`${shop.url}${path}`, {
-      headers: { authorization: `Bearer ${tokenOf(1)}` },
-      signal: AbortSignal.timeout(EXPORT_TIMEOUT_MS),
-    })
-      .then(async (response) => {
-        const body = await response.text();
-        if (response.status !== 200) {
-          throw new ToolFailed(`The export was answered with ${response.status}: ${body}`);
-        }
-        return body;
-      })
-      .catch(async (error: unknown) => {
-        if (error instanceof ToolFailed) throw error;
-        // A server that has just been ended is there for a moment yet.
-        for (let tries = 0; tries < 20 && isRunning(shop.pid); tries++) {
-          await new Promise((resolve) => setTimeout(resolve, 100));
-        }
-        if (!isRunning(shop.pid)) throw await shop.howItEnded();
-        throw new ToolFailed(`The export failed: ${String(error)}`);
-      });
+    const response = await fetch(
+      `${shop.url}${pathInWay(`/order-items?count=${EXPORTED_ITEMS}`, way)}`,
+      {
+        headers: { authorization: `Bearer ${tokenOf(1)}` },
+        signal: AbortSignal.timeout(EXPORT_TIMEOUT_MS),
+      },
+    );
+    const text = await response.text();
+    if (response.status !== 200) {
+      throw new ToolFailed(`The export was answered with ${response.status}: ${text}`);
+    }
     const highestMemoryMb = highestMemoryOf(shop.pid);
     if (hashOf(text) !== expected) {
       const lines = text.split('\n').length - 1;
       throw new WrongExport(`The export has ${lines} lines, and not all are as in the database.`);
     }
+    if (memoryMb === undefined || highestMemoryMb === undefined) {
+      throw new Error('Its memory could not be read.');
+    }
     return { memoryMb, highestMemoryMb };
+  } catch (error) {
+    if (error instanceof WrongExport) throw error;
+    // A server that has just been ended is there for a moment yet.
+    for (let tries = 0; tries < 20 && isRunning(shop.pid); tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (!isRunning(shop.pid)) throw await shop.howItEnded();
+    throw error instanceof ToolFailed
+      ? error
+      : new ToolFailed(`The export failed: ${String(error)}`);
   } finally {
     shop.stop();
   }

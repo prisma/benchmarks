@@ -12,7 +12,7 @@ import { quantile } from '../report.ts';
 import { allowedCores, requireOnlyRun } from '../tools.ts';
 import { CHECK_SIZE } from './answers.ts';
 import { type Client, type ShopServer, startShop } from './clients.ts';
-import { timeOfColdStart } from './cold-starts.ts';
+import { measureColdStarts, timeOfColdStart } from './cold-starts.ts';
 import { countsOf, quantileOf, sizeOf } from './counts.ts';
 import { type FreshDatabase, prepareMeasuredDatabase } from './database.ts';
 import { prepareLoadGenerator, send } from './load.ts';
@@ -23,9 +23,9 @@ import { PLANS } from './plans.ts';
 import { postgresFromParent, rerunInNetworkOf, startMeasuredPostgres } from './postgres.ts';
 import { type CountedCase, countQueries, prepareToCount } from './queries.ts';
 import { type QueryLog, startQueryLog } from './query-log.ts';
-import type { Measurement } from './results.ts';
+import { type Measurement, plainTextOf } from './results.ts';
 import { withMemoryLimit } from './server-slice.ts';
-import { measureSlowQueries } from './steps.ts';
+import { measureSlowQueries, missingAfter } from './steps.ts';
 import { memoryAtQuarter } from './tables.ts';
 import {
   type Load,
@@ -234,17 +234,19 @@ async function measureLeaks(
     seconds,
     memoryGb = 2,
     togetherGb,
-  }: { seconds: number; memoryGb?: number; togetherGb?: number },
+    isBeside = false,
+  }: { seconds: number; memoryGb?: number; togetherGb?: number; isBeside?: boolean },
 ) {
   const data = await database();
   const code = 'scripts/shop/planted-memory-app.ts';
+  const how = isBeside ? ['beside'] : [];
   const clients = leaks.map(
-    (bytes): Client => ({
-      ...{ name: `pg that keeps ${bytes} bytes`, runtime: 'Node' },
-      tool: { name: 'pg', version: String(bytes), packages: [] },
+    (bytes, i): Client => ({
+      ...{ name: `pg ${i} that keeps ${bytes} bytes`, runtime: 'Node' },
+      tool: { name: 'pg', version: String(i), packages: [] },
       ...{
         way: { role: 'main', code },
-        command: [process.execPath, join(root, code), String(bytes)],
+        command: [process.execPath, join(root, code), String(bytes), ...how],
       },
     }),
   );
@@ -257,8 +259,8 @@ async function measureLeaks(
       ...{ memoryEverySeconds: 1, sizes: { grown: CHECK_SIZE, young: CHECK_SIZE } },
     },
   });
-  return leaks.map((bytes) => {
-    const [little, steady] = measurements.filter(({ tool }) => tool.version === String(bytes));
+  return leaks.map((_, i) => {
+    const [little, steady] = measurements.filter(({ tool }) => tool.version === String(i));
     assert.ok(little && steady);
     return { little, steady };
   });
@@ -282,19 +284,33 @@ test('a server that leaks is told from one that does not', async () => {
   isBetween(usual?.little.figures?.memoryMb ?? 0, 50, 200, 'MB with little traffic');
 });
 
-test('a server that needs more than its memory has a reason of its own, and the other goes on', async () => {
-  const [leaking, usual] = await measureLeaks([500_000, 0], { seconds: 15, memoryGb: 0.3 });
-  const { missing } = leaking?.steady ?? {};
-  assert.equal(missing?.reason, 'ran out of memory');
-  assert.ok((missing?.observed?.memoryOverTime?.length ?? 0) > 1);
-  assert.ok(usual?.steady.figures?.memoryOverTime);
-});
+for (const isBeside of [false, true]) {
+  const who = isBeside ? 'Linux' : 'V8';
+  test(`a server that ${who} ends for its memory has a reason of its own, and the other goes on`, async () => {
+    const setting = { seconds: 15, memoryGb: 0.3, isBeside };
+    const [leaking, usual] = await measureLeaks([500_000, 0], setting);
+    const { missing } = leaking?.steady ?? {};
+    assert.equal(missing?.reason, 'ran out of memory');
+    assert.match(plainTextOf(missing.details), isBeside ? /SIGKILL/ : /heap out of memory/);
+    assert.ok((missing.observed?.memoryOverTime?.length ?? 0) > 1);
+    assert.ok(usual?.steady.figures?.memoryOverTime);
+  });
+}
 
-test('all servers together over their limit are a failure of the test, which says what each used', async () => {
-  const servers = await measureLeaks([500_000, 0], { seconds: 15, togetherGb: 0.5 });
-  for (const { steady } of servers) {
-    assert.equal(steady.missing?.reason, 'the test failed');
-    assert.ok(steady.missing.observed?.memoryOverTime?.length);
+test('servers that leak are stopped before all together reach their limit, and the others go on', async () => {
+  const seconds = 20;
+  const servers = await measureLeaks([500_000, 500_000, 0, 0], { seconds, togetherGb: 1 });
+  const [first, second, ...usual] = servers.map(({ steady }) => steady);
+  const stopped = [first, second].filter((each) => each?.missing);
+  assert.ok(stopped.length > 0);
+  for (const each of stopped) {
+    assert.equal(each?.missing?.reason, 'stopped to leave memory for the others');
+    const over = each.missing.observed?.memoryOverTime ?? [];
+    assert.ok((over.at(-1)?.mb ?? 0) > 2 * (over[0]?.mb ?? Number.NaN));
+  }
+  for (const { figures } of usual) {
+    assert.ok((figures?.memoryOverTime?.at(-1)?.second ?? 0) >= seconds);
+    isBetween(figures?.sharedCoreBusy ?? 0, 0.05, 1.05, 'of the shared core');
   }
 });
 
@@ -312,6 +328,56 @@ test('a cold start is timed from the start of the runtime', async () => {
     timeOfColdStart({ name: 'known', command }, 8, limits),
     /The first answer had the status 200/,
   );
+});
+
+test('a server that fails at its first request has failed by itself, and not in the test', async () => {
+  const limits = { cores: [serverCore], memoryGb: 0.3 };
+  const reasonAfter = async (handler: string) => {
+    const code = `
+      const server = require('node:http').createServer((_, response) => { ${handler} });
+      server.listen(0, '127.0.0.1', () => console.log(server.address().port));`;
+    const command = [process.execPath, '-e', code];
+    return timeOfColdStart({ name: 'known', command }, 7, limits).then(
+      () => assert.fail('It answered.'),
+      missingAfter,
+    );
+  };
+  const [crash, closed, noJson, tooMuch] = [
+    await reasonAfter("throw new Error('planted')"),
+    await reasonAfter('response.destroy()'),
+    await reasonAfter("response.end('<p>')"),
+    await reasonAfter('const all = []; for (;;) all.push(Buffer.alloc(1e7, 1));'),
+  ];
+  for (const { reason } of [crash, closed, noJson]) assert.equal(reason, 'the tool failed');
+  assert.match(plainTextOf(crash.details), /planted/);
+  assert.equal(tooMuch.reason, 'ran out of memory');
+});
+
+test('if some new servers fail, the times of the others stay', async () => {
+  const data = await database();
+  const code = `
+    const server = require('node:http').createServer(({ url }, response) => {
+      const id = Number(url.split('/').pop());
+      if (id % 2 === 0) throw new Error('planted');
+      response.end(JSON.stringify({ id }));
+    });
+    server.listen(0, '127.0.0.1', () => console.log(server.address().port));`;
+  const command = [process.execPath, '-e', code];
+  const client: Client = {
+    ...{ name: 'known', runtime: 'Node', command, bundle: { command } },
+    ...{ tool: { name: 'pg', version: '', packages: [] }, way: { role: 'main', code: '' } },
+  };
+  const [measurement] = await measureColdStarts({
+    clients: [client],
+    database: { ...data, shops: { grown: data.shops.shop, young: data.shops.other } },
+    limits: { cores: [serverCore], memoryGb: 2 },
+    plan: { ...PLANS.short, coldStarts: 4 },
+  });
+  const { firstAnswersMs, failedRequests } = measurement?.figures ?? {};
+  // The round that isn't counted is the fifth, and its product is an odd or an even one.
+  assert.equal(firstAnswersMs?.length, 2);
+  assert.ok(failedRequests?.failed === 2 || failedRequests?.failed === 3);
+  assert.match(plainTextOf(failedRequests.firstFailure), /planted/);
 });
 
 test('planted queries, in a chain and side by side', async () => {

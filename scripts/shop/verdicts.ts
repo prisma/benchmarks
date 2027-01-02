@@ -123,12 +123,14 @@ export interface Seen {
 const WORST: readonly Reason[] = [
   'the tool failed',
   'ran out of memory',
+  'stopped to leave memory for the others',
   'its server did not run',
   'above 80% of the maximum',
 ];
 const FAILED: readonly Reason[] = [
   'the tool failed',
   'ran out of memory',
+  'stopped to leave memory for the others',
   'its server did not run',
 ];
 
