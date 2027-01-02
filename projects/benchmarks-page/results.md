@@ -98,6 +98,11 @@ These are the thirteen slow patterns, and how each is stored:
 
 **A maximum is an upper bound for a real app,** which does more work of its own for each request. That takes the same time with each tool, so the tools also lie closer together there. Whoever shows a maximum says so.
 
+**Whoever shows the maximum of a task alone that writes adds a note,** because PostgreSQL's files are in memory, so a commit waits for no disk. That holds for checking out, adding to the cart and taking the next order to pack, and not for the whole traffic. [What a disk changes](architecture.md#what-a-disk-and-encryption-change) was measured once, with the main ways on Node and on a fast disk:
+
+- **Beside the main ways on Node,** the note says that this favours `pg`, and names the disk, the date and the versions. For the checkout: "PostgreSQL's files are in memory here, which favours `pg`. On a fast disk, on 1 January 2027 and with Node, `pg` 8.23.1 managed 26% fewer checkouts per second, Prisma 7.10.1 2% fewer and Prisma 8.0.1 1% fewer."
+- **Beside every other way, and on Bun,** it says only that the files are in memory, and that a disk would lower the maximum by an amount that we don't know. It doesn't say whom this favours.
+
 ## Which measurements can be compared
 
 | Question | What differs | What must be the same |
