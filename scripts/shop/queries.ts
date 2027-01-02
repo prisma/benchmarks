@@ -382,7 +382,12 @@ export function recordOfCounting(
     },
     ...[load, client, plan, version],
   );
-  const { serverCores: _cores, serverMemoryGb: _memory, ...conditions } = record.conditions;
+  const {
+    serverCores: _cores,
+    serverMemoryGb: _memory,
+    logWriteMs: _write,
+    ...conditions
+  } = record.conditions;
   return { ...record, conditions };
 }
 

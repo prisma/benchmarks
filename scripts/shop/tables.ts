@@ -1,5 +1,12 @@
 import { quantile } from '../report.ts';
 import { type Counts, meanOf, quantileOf, sizeOf } from './counts.ts';
+import {
+  isWritingTask,
+  noteOnCalls,
+  noteOnMaximum,
+  noteOnRest,
+  WRITING_CALLS,
+} from './log-writes.ts';
 import { DELAY_THRESHOLD_MS } from './pauses.ts';
 import type { RecordCounts } from './records.ts';
 import {
@@ -27,6 +34,13 @@ const toolOf = ({ tool, conditions }: Measurement) =>
 const isCounting = ({ step }: Measurement) => step === 'counting queries';
 
 const isMain = ({ way }: Measurement) => way.role === 'main';
+
+/** What to say about PostgreSQL's log beside some measurements. Older runs had no delay there. */
+const logNote = (some: readonly Measurement[], textFor: (ms: number) => string): string[] => {
+  const ms = some.find(({ conditions }) => conditions.logWriteMs !== undefined)?.conditions
+    .logWriteMs;
+  return ms === undefined ? [] : [textFor(ms)];
+};
 
 function loadLabel({ load, conditions, step }: Measurement): string {
   if ('shareOfMaximum' in load) return `${load.shareOfMaximum * 100}% of its maximum`;
@@ -446,6 +460,11 @@ function singleCallTablesOf({ measurements }: Run): string[] {
             : undefined,
       ),
     ),
+    ...logNote(
+      timed.filter(({ task }) => WRITING_CALLS.some((name) => name === task.name)),
+      (ms) =>
+        `The kinds of call that write are ${WRITING_CALLS.map((name) => `"${name}"`).join(', ')}. ${noteOnCalls(ms)}`,
+    ),
     ...show(
       counted,
       'Single calls: the number of queries, and how many stand in the longest chain',
@@ -535,6 +554,10 @@ function queryTablesOf({ measurements }: Run): string[] {
       'Where the time of a request alone goes with the faster options and in the other ways of a single request, in ms and in the same parts',
       withParts.filter((each) => !isMain(each)),
     ),
+    ...logNote(
+      withParts.filter(({ task }) => isWritingTask(task.name)),
+      (ms) => noteOnRest(ms, 'For a request that writes, the rest'),
+    ),
   ];
 }
 
@@ -623,6 +646,12 @@ function timedTablesOf(run: Run): string[] {
       ];
     }),
     ...mainWayNotesOf(run),
+    ...logNote(
+      run.measurements.filter(
+        ({ step, task }) => step === 'alone, maximum' && isWritingTask(task.name),
+      ),
+      (ms) => `About the maximum of a request alone that writes: ${noteOnMaximum(ms)}`,
+    ),
   ];
 }
 

@@ -499,6 +499,11 @@ function conditionsText(conditions: ViewAnswer['conditions']): string {
     `**Conditions:** ${listed([...(runtimes ?? [runtime ?? '']), database ?? ''])}${roundTripMs === undefined ? '' : `, ${roundTripMs} ms away, there and back`}, with ${conditions.connections} connections`,
     ...(alsoMeasuredWith ? [`Some of the nights had ${listed(alsoMeasuredWith)}`] : []),
     `${conditions.serverCores} CPU core and ${conditions.serverMemoryGb} GB of memory for the server that runs the app, on ${conditions.machine}`,
+    ...(conditions.logWriteMs === undefined
+      ? []
+      : [
+          `Each time PostgreSQL makes its write-ahead log (WAL) safe, that takes at least ${conditions.logWriteMs} ms`,
+        ]),
     ...(loadText ? [loadText] : []),
     `A request that takes over ${conditions.requestTimeoutSeconds} seconds has failed`,
     ...(shop && sizes
@@ -641,7 +646,7 @@ function causesText({ causes, whatToWrite }: ViewAnswer): string {
 ${texts.length > 0 ? 'This is what a person concluded from the code, and not a result of these nights.\n\n' : ''}${[...(texts.length > 0 ? texts : ["The cause isn't known yet: nobody has looked into this task."]), ...(better ? [better] : [])].join('\n\n')}`;
 }
 
-function timeText({ timeParts }: ViewAnswer): string {
+function timeText({ timeParts, logNotes }: ViewAnswer): string {
   if (timeParts.length === 0) return '';
   const parts = table(
     ['Tool', 'Way', 'Whole', 'Distance', 'Database', 'App', 'Not explained'],
@@ -654,12 +659,17 @@ function timeText({ timeParts }: ViewAnswer): string {
 
 These are means, because only they add up, so the whole differs from the median. Distance is the time on the way to the database and back, for the queries that wait for each other. App is the CPU time of the server that runs the app. With few requests per second, each takes more of it than with many, so a maximum cannot be worked out from it.
 
-${parts}${timeParts.some(({ notExplainedMs }) => notExplainedMs < 0) ? '\n\nBelow zero means that the parts overlap by so much.' : ''}`;
+${parts}${logNotes?.notExplained ? `\n\n${logNotes.notExplained}` : ''}${timeParts.some(({ notExplainedMs }) => notExplainedMs < 0) ? '\n\nBelow zero means that the parts overlap by so much.' : ''}`;
 }
 
 const OTHER_LOADS = 'Each tool had another load here, so these times are not for comparing tools.';
 
-function elsewhereText({ calculated, atOtherConditions, resultsFile }: ViewAnswer): string {
+function elsewhereText({
+  calculated,
+  atOtherConditions,
+  logNotes,
+  resultsFile,
+}: ViewAnswer): string {
   const worked =
     calculated.length === 0
       ? []
@@ -685,7 +695,9 @@ function elsewhereText({ calculated, atOtherConditions, resultsFile }: ViewAnswe
     return `- **${capital(what)}:** ${wordsFor(figure)} ${all.join(', ')}.${loads} [This answer](${address})`;
   });
   const all = [...worked, ...others];
-  return all.length === 0 ? '' : `## Under other conditions\n\n${all.join('\n')}`;
+  const hasMaximum = atOtherConditions.some(({ figure }) => figure === 'requestsPerSecond');
+  const note = hasMaximum && logNotes?.maximum ? `\n\nAbout the maximum: ${logNotes.maximum}` : '';
+  return all.length === 0 ? '' : `## Under other conditions\n\n${all.join('\n')}${note}`;
 }
 
 function viewText(answer: ViewAnswer): string {
@@ -693,6 +705,10 @@ function viewText(answer: ViewAnswer): string {
   const runtime = conditions.runtime ?? '';
   const isWhole = task.sharesPercent !== undefined;
   const isOnlyRequest = view.startsWith('alone');
+  const noteFor = (some: readonly ShownFigure[]) =>
+    answer.logNotes?.maximum && some.some(({ requestsPerSecond }) => requestsPerSecond)
+      ? [answer.logNotes.maximum]
+      : [];
   const shares = task.sharesPercent
     ? ` The shares of the tasks: ${shareText(task.sharesPercent)}.`
     : '';
@@ -701,12 +717,13 @@ function viewText(answer: ViewAnswer): string {
     `${headline(answer, isWhole ? 'a request' : `"${task.name}"`, runtime, isOnlyRequest || isWhole)} ${verdictSentence(answer)}`.trimEnd(),
     figuresTable(figures, resultsFile),
     notesOnFigures(figures),
+    ...noteFor(figures),
     `**The task** (version ${task.version} of its definition)**:** ${task.description}${shares}`,
     conditionsText(conditions),
     `## Comparisons\n\n${comparisonsText(answer.comparisons, answer.withoutComparison)}`,
     ...(maximum
       ? [
-          `## The maximum of these ways, alone\n\nWith as many requests as possible. [The maximum of all ways](${maximum.address})\n\n${figuresTable(maximum.figures, resultsFile)}\n\n${notesOnFigures(maximum.figures)}\n\n${comparisonsText(maximum.comparisons, maximum.withoutComparison)}`,
+          `## The maximum of these ways, alone\n\nWith as many requests as possible. [The maximum of all ways](${maximum.address})\n\n${figuresTable(maximum.figures, resultsFile)}\n\n${[notesOnFigures(maximum.figures), ...noteFor(maximum.figures)].join('\n\n')}\n\n${comparisonsText(maximum.comparisons, maximum.withoutComparison)}`,
         ]
       : []),
     keptText(answer.keptInMainWay),

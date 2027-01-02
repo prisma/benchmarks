@@ -1,34 +1,21 @@
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { output, root } from '../builds.ts';
-import { findEngine } from '../container.ts';
-import { run, start } from '../processes.ts';
+import { start } from '../processes.ts';
 import { REQUEST_TIMEOUT_SECONDS } from './clients.ts';
+import { buildInContainer } from './container-build.ts';
 import type { Samples } from './pauses.ts';
 import type { DueRequest, Load } from './traffic.ts';
 
 const GO =
   'docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa';
-const source = join(root, 'scripts/shop/load');
 
-/** Builds the load generator in a container without network, unless it is there, and returns its path. */
-export async function prepareLoadGenerator(): Promise<string> {
-  const hash = createHash('sha256').update(GO);
-  for (const file of ['go.mod', 'main.go']) hash.update(readFileSync(join(source, file)));
-  const name = `load-${hash.digest('hex').slice(0, 12)}`;
-  const path = join(output, name);
-  if (existsSync(path)) return path;
-  console.error('Building the load generator, which downloads Go the first time');
-  mkdirSync(output, { recursive: true });
-  const options = [
-    ...['--rm', '--network', 'none', '--volume', `${source}:/source:ro`, '--workdir', '/source'],
-    ...['--volume', `${output}:/output`, '--env', 'CGO_ENABLED=0', '--env', 'GOTELEMETRY=off'],
-  ];
-  await run([findEngine(), 'run', ...options, GO, 'go', 'build', '-o', `/output/${name}`], root);
-  return path;
-}
+/** Builds the load generator, unless it is there, and returns its path. */
+export const prepareLoadGenerator = (): Promise<string> =>
+  buildInContainer({
+    what: 'the load generator, which downloads Go the first time',
+    ...{ name: ['load', ''], image: GO, source: 'scripts/shop/load', files: ['go.mod', 'main.go'] },
+    environment: ['CGO_ENABLED=0', 'GOTELEMETRY=off'],
+    command: (file) => ['go', 'build', '-o', file],
+  });
 
 export interface LoadResult extends Samples {
   /** Unix time in ms. */
@@ -65,7 +52,8 @@ export async function send(
   const options =
     'atOnce' in load ? ['-at-once', String(load.atOnce), '-seconds', String(seconds)] : [];
   const requestTimeout = ['-timeout', String(REQUEST_TIMEOUT_SECONDS)];
-  const timeout = (seconds + 60) * 1000;
+  // Node takes only whole ms, and the seconds can be a fraction.
+  const timeout = Math.ceil((seconds + 60) * 1000);
   const program = start(
     'The load generator',
     cores,

@@ -53,8 +53,8 @@ jobs:
       - run: sudo modprobe --all sch_netem sch_prio cls_u32 || { sudo apt-get update -q && sudo apt-get install -yq "linux-modules-extra-$(uname -r)" && sudo modprobe --all sch_netem sch_prio cls_u32; }
       # The nights measure with Podman without root, in the network of PostgreSQL's container. The scripts take Podman
       # where Docker doesn't answer. The other tests of known.ts need a quieter machine.
-      - name: Check the delay of PostgreSQL and the counting of queries with Podman
-        run: node --test --test-name-pattern='round trip|planted queries' scripts/shop/known.ts
+      - name: Check the delays of PostgreSQL's log and network and the counting of queries with Podman
+        run: node --test --test-name-pattern="PostgreSQL's log|round trip|planted queries" scripts/shop/known.ts
         env:
           DOCKER_HOST: unix:///nowhere
       # With Docker as root. Fails when a tool answers wrongly, the benchmark itself fails, or a server has no figures at all. Its numbers are not judged.

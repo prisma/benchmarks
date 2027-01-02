@@ -8,6 +8,8 @@ import { foreignText, type Run, toolNameOf } from './results.ts';
 export async function aboutRun(
   clients: readonly Client[],
   databaseContainer: Run['databaseContainer'],
+  /** Only where something is timed. */
+  measuredCommitMs?: number,
 ): Promise<Omit<Run, 'format' | 'measurements' | 'sqlTexts'>> {
   const start = new Date().toISOString();
   return {
@@ -22,6 +24,7 @@ export async function aboutRun(
     },
     databaseSettings: POSTGRES_SETTINGS,
     databaseContainer,
+    ...(measuredCommitMs !== undefined && { measuredCommitMs }),
     clientOrder: clients.map(({ name }) => name),
     packages: Object.fromEntries(clients.map(({ tool }) => [toolNameOf(tool), tool.packages])),
   };

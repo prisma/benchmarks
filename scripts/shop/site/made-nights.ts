@@ -95,3 +95,11 @@ export const limitedBy =
       figures: { ...each.figures, machine: { ...machine, busyCores, connections } },
     };
   };
+
+/** As if each write of PostgreSQL's log had taken so long. */
+export const logWrites =
+  (logWriteMs: number): Change =>
+  (each) =>
+    each.step === 'counting queries'
+      ? undefined
+      : { ...each, conditions: { ...each.conditions, logWriteMs } };

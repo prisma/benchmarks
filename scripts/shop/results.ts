@@ -140,6 +140,8 @@ export interface Run {
    * down, so runs with different ones don't belong into one median.
    */
   readonly databaseContainer: { readonly engine: string; readonly network: string };
+  /** The median of 200 small commits before anything was measured. It shows that `logWriteMs` was true. */
+  readonly measuredCommitMs?: number;
   /** The names of tools and runtimes, in the random order in which they were measured. */
   readonly clientOrder: string[];
   /** All packages of each tool, by its name and version. */
@@ -227,6 +229,11 @@ export interface Measurement {
     /** Not limited while queries are counted. */
     readonly serverCores?: number;
     readonly serverMemoryGb?: number;
+    /**
+     * How long each write of PostgreSQL's write-ahead log takes at least. Older files don't say it: they had no delay.
+     * Nor does the counting of queries, where nothing is timed.
+     */
+    readonly logWriteMs?: number;
     /**
      * The kind of this request, such as `3 items`, if the number of queries depends on it, and how many percent
      * of these requests are of this kind in the other steps. A case of a slow query always has a size, and no share.

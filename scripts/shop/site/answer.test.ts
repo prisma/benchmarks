@@ -10,6 +10,7 @@ import {
   checkoutOf,
   dayOf,
   limitedBy,
+  logWrites,
   maximumOf,
   nightOf,
   PLANTED,
@@ -146,6 +147,7 @@ function missingIn(text: string, value: unknown, path = ''): string[] {
 for (const [name, nights] of [
   ['one real night', [nightOf(1, [], { sqlTexts })]],
   ['ten made nights', NIGHTS],
+  ["a night with the wait for PostgreSQL's log", [nightOf(1, [logWrites(1)], { sqlTexts })]],
 ] as const) {
   test(`${name}: all that the data hold stands in the text, and nothing by others in either`, () => {
     const answers = allAnswers(nights);
@@ -363,6 +365,22 @@ test('a false id in a file does not show SQL that somebody has read', () => {
   const swapped = nightOf(1, [], { sqlTexts: { ...texts, [id]: other } });
   assert.ok(texts[id]);
   assert.ok(!shownIn(swapped).includes(id));
+});
+
+test("where a figure holds the wait for PostgreSQL's log, the text says so, and only there", () => {
+  const textOf = (address: string, ...changes: Change[]) =>
+    markdownOf(answer([nightOf(1, changes)], address, SOURCES));
+  const alone = textOf(CHECKOUT, logWrites(1));
+  assert.match(alone, /\*\*Conditions:.*log \(WAL\) safe, that takes at least 1 ms\./);
+  assert.match(alone, /"Not explained" includes about 1 ms in which PostgreSQL/);
+  assert.match(alone, /About the maximum: We make PostgreSQL wait 1 ms each time/);
+  const most = CHECKOUT.replace(/alone$/, 'alone-maximum');
+  assert.match(textOf(most, logWrites(1)), /We make PostgreSQL wait 1 ms each time/);
+  const whole = textOf(MAXIMUM, logWrites(1));
+  assert.match(whole, /that takes at least 1 ms\./);
+  assert.doesNotMatch(whole, /We make PostgreSQL wait|"Not explained" includes/);
+  // The nights before had no delay.
+  for (const address of [CHECKOUT, most]) assert.doesNotMatch(textOf(address), /write-ahead log/);
 });
 
 test('at another load for each tool, the first sentence says so, with each load', () => {

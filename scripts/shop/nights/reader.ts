@@ -251,6 +251,7 @@ const conditions = object<Conditions>({
   connections: count,
   serverCores: optional(count),
   serverMemoryGb: optional(number),
+  logWriteMs: optional(number),
   taskSize: optional(
     object<NonNullable<Conditions['taskSize']>>({
       name: oneOf(TASK_SIZES),
@@ -331,6 +332,7 @@ const run = object<Run>({
     engine: whole(String.raw`(docker|podman) \d{1,4}(\.\d{1,4}){1,3}`),
     network: oneOf(['none', 'pasta', 'slirp4netns', 'bridge', 'default', 'host']),
   }),
+  measuredCommitMs: optional(number),
   clientOrder: atLeastOne(clientName),
   packages: map(
     whole(TOOL),

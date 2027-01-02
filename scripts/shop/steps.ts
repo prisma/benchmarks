@@ -18,6 +18,7 @@ import type { FreshDatabase, MeasuredDatabase, Size, WithFreshDatabase } from '.
 import { type LoadResult, send } from './load.ts';
 import { measureRoundTrip } from './network.ts';
 import { DELAY_THRESHOLD_MS, pausesOf } from './pauses.ts';
+import { LOG_WRITE_MS } from './postgres-settings.ts';
 import {
   type FailedRequests,
   type Figures,
@@ -66,6 +67,7 @@ const WHOLE_TRAFFIC = { name: 'whole traffic', version: 2 } as const;
 
 export function missingAfter(error: unknown): Missing {
   const details = foreignText(error instanceof Error ? error.message : String(error));
+  if (error instanceof StoppedWhileBusy) return { reason: 'not measured', details };
   if (!(error instanceof ToolFailed)) return { reason: 'the test failed', details };
   return {
     reason: error instanceof RanOutOfMemory ? 'ran out of memory' : 'the tool failed',
@@ -404,6 +406,7 @@ export function describe(
         openOrders: sizes[shopName].openOrders,
       },
       ...{ connections: CONNECTIONS, serverCores: 1, serverMemoryGb: SERVER_MEMORY_GB },
+      logWriteMs: LOG_WRITE_MS,
       requestTimeoutSeconds: REQUEST_TIMEOUT_SECONDS,
     },
     ...{ step, load, seconds },
@@ -509,6 +512,7 @@ type TimedFigures = Figures & { readonly perSecond: number };
 /** What measures the steps of one server, in the copies of the shops that were opened with `open`. */
 async function measuringOf(setting: MeasuringOptions) {
   const { client, shop, database, generator, loadCore, plan, id } = setting;
+  if (stoppedWhileBusy.has(shop)) throw new StoppedWhileBusy();
   if (!isRunning(shop.pid)) throw await shop.howItEnded();
   const readServer = cpuReaderOf(shop.pid);
   const readDatabase = cpuReaderOf(database.pid);
@@ -644,8 +648,6 @@ async function measuringOf(setting: MeasuringOptions) {
 
   const measurements: Measurement[] = [];
   let maximum: number | undefined;
-  const oldWorkIsDone = async () =>
-    isRunning(shop.pid) && (await waitUntilIdle(Object.values(shops).map(({ server }) => server)));
   const measureAll = async (steps: readonly PlannedStep[]) => {
     let failedPreparation: Missing | undefined;
     for (const planned of steps) {
@@ -657,7 +659,10 @@ async function measuringOf(setting: MeasuringOptions) {
         skip(leftOutBecause(planned.leftOut));
         continue;
       }
-      const isIdle = await oldWorkIsDone();
+      const isIdle = await hasFinished(
+        shop,
+        Object.values(shops).map(({ server }) => server),
+      );
       if (planned.onlyPrepares) {
         // If the tool fails here, it fails in the next steps, too, and they say so.
         if (isKnown(load) && isRunning(shop.pid)) {
@@ -675,7 +680,11 @@ async function measuringOf(setting: MeasuringOptions) {
       if (!isRunning(shop.pid)) {
         skip({
           reason: 'not measured',
-          details: foreignText('The server had ended in an earlier step.'),
+          details: foreignText(
+            stoppedWhileBusy.has(shop)
+              ? new StoppedWhileBusy().message
+              : 'The server had ended in an earlier step.',
+          ),
         });
         continue;
       }
@@ -734,7 +743,7 @@ async function measuringOf(setting: MeasuringOptions) {
   };
   const suppliesUsed = () =>
     Object.fromEntries(Object.entries(shops).map(([name, { stock }]) => [name, stock.used()]));
-  return { open, measureAll, oldWorkIsDone, measurements, suppliesUsed };
+  return { open, measureAll, measurements, suppliesUsed };
 }
 
 export async function measureSteps({
@@ -743,19 +752,17 @@ export async function measureSteps({
   noteSupplies,
   ...setting
 }: MeasureStepsOptions): Promise<Measurement[]> {
-  const { open, measureAll, oldWorkIsDone, measurements, suppliesUsed } =
-    await measuringOf(setting);
+  const { open, measureAll, measurements, suppliesUsed } = await measuringOf(setting);
   await open(grown, 'grown');
   const steps = stepsOf(setting.plan, setting.client);
   const firstInYoung = steps.findIndex(({ shopName }) => shopName === 'young');
   try {
     await measureAll(steps.slice(0, firstInYoung));
     // `withYoung` asks the server questions first, and it could answer them too late while it is busy.
-    await oldWorkIsDone();
+    await finishOrStop(setting.shop, setting.shop);
     await withYoung(async (young) => {
       await open(young, 'young');
       await measureAll(steps.slice(firstInYoung));
-      await oldWorkIsDone();
     });
   } finally {
     noteSupplies(suppliesUsed());
@@ -772,12 +779,10 @@ export async function measureSlowQueries({
   young,
   ...setting
 }: MeasuringOptions & Readonly<Record<ShopName, FreshDatabase>>): Promise<Measurement[]> {
-  const { open, measureAll, oldWorkIsDone, measurements } = await measuringOf(setting);
+  const { open, measureAll, measurements } = await measuringOf(setting);
   await open(grown, 'grown');
   await open(young, 'young');
   await measureAll(slowStepsOf(setting.plan, setting.client));
-  // The databases are dropped now, which would end a server on `pg` that still works on requests of the last step.
-  await oldWorkIsDone();
   return measurements;
 }
 
@@ -811,6 +816,69 @@ export async function waitUntilIdle(
     await setTimeout(everyMs);
   }
   return false;
+}
+
+class StoppedWhileBusy extends Error {
+  constructor() {
+    super(
+      'The server was still busy with old requests long after they had been sent, so it was stopped.',
+    );
+  }
+}
+const stoppedWhileBusy = new WeakSet<ShopServer>();
+/** Servers that didn't finish in time once. Each later wait for one of them is short, or it could hold up a run for hours. */
+const slowToFinish = new WeakSet<ShopServer>();
+
+interface Patience {
+  readonly seconds?: number;
+  readonly secondsOnceSlow?: number;
+}
+
+/** Whether a server has worked off all requests to some of its shops. This waits for it, and a server that has ended has not. */
+export async function hasFinished(
+  server: ShopServer,
+  shops: readonly Pick<ShopServer, 'ask'>[],
+  { seconds = 60, secondsOnceSlow = 5 }: Patience = {},
+): Promise<boolean> {
+  if (!isRunning(server.pid)) return false;
+  const isIdle = await waitUntilIdle(shops, {
+    seconds: slowToFinish.has(server) ? secondsOnceSlow : seconds,
+  });
+  if (!isIdle) slowToFinish.add(server);
+  return isIdle;
+}
+
+/** What is left to measure on a server that is stopped here is then not measured, and its figures so far stay. */
+async function finishOrStop(
+  server: ShopServer,
+  shop: Pick<ShopServer, 'ask'>,
+  patience?: Patience,
+) {
+  if ((await hasFinished(server, [shop], patience)) || !isRunning(server.pid)) return;
+  console.error(`  ${new StoppedWhileBusy().message} What is left is not measured.`);
+  stoppedWhileBusy.add(server);
+  server.stop();
+  await server.howItEnded();
+}
+
+/**
+ * Copies of the shops for one server. The next copy of a shop takes the place of the one before, and dropping a database
+ * ends a server on `pg` that still works with it. Right figures would then become a failure of the tool. So after each use,
+ * this waits until the server has finished its work there.
+ */
+export function copiesFor(
+  server: ShopServer,
+  shops: Readonly<Record<ShopName, WithFreshDatabase>>,
+  patience?: Patience,
+): Record<ShopName, WithFreshDatabase> {
+  const copiesOf =
+    (withCopy: WithFreshDatabase, shop: ShopServer): WithFreshDatabase =>
+    (use) =>
+      withCopy((fresh) => use(fresh).finally(() => finishOrStop(server, shop, patience)));
+  return {
+    grown: copiesOf(shops.grown, server),
+    young: copiesOf(shops.young, youngShopOf(server)),
+  };
 }
 
 /** Asks the server again and again how many of its connections are in use, until it is stopped. */

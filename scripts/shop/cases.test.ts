@@ -123,6 +123,18 @@ test('a case warms up first, and then gets its number of answers, none of which 
   }
 });
 
+test('adding 100 products is asked for less often than every other case with 100 rows', () => {
+  const rates = new Set(
+    slowStepsOf(plan, client)
+      .filter(({ step, taskSize }) => step === 'slow queries' && taskSize?.name === '100 products')
+      .map(({ requests, load }) => `${requests[0]?.name}: ${JSON.stringify(load)}`),
+  );
+  assert.deepEqual([...rates].sort(), [
+    'add new products: {"perSecond":3}',
+    'load a price list: {"perSecond":5}',
+  ]);
+});
+
 test('the payments come last, each beside product pages', () => {
   const steps = slowStepsOf(plan, client);
   const first = steps.findIndex(({ requests }) => isPayment(requests));

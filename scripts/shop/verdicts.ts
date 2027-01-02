@@ -95,6 +95,20 @@ const speedOf = (version: string) => {
 const surroundingsOf = ({ databaseContainer: { engine, network } }: Run) =>
   `${engine.split(' ')[0]}, ${network}`;
 
+/** What we ourselves chose about a night. The counting of queries names no length of a write, because nothing is timed there. */
+const ownConditionsOf = (run: Run) => {
+  const timed = run.measurements.find(({ step }) => step !== 'counting queries');
+  return `${surroundingsOf(run)}, ${timed?.conditions.logWriteMs}`;
+};
+
+/** If we changed one of them, nothing from the nights before is shown, because it would stand beside figures of another condition. */
+function underSameConditions(nights: readonly Night[], date: string): Night[] {
+  const [newest, ...others] = upTo(nights, date);
+  if (newest === undefined) return [];
+  const own = ownConditionsOf(newest.run);
+  return [newest, ...others.filter(({ run }) => ownConditionsOf(run) === own)];
+}
+
 /** A request within the whole traffic doesn't have the shares in its own record. */
 const sharesIn = ({ measurements }: Run) =>
   measurements.find(({ task }) => task.name === 'whole traffic' && task.shares)?.task.shares;
@@ -246,16 +260,18 @@ export const lastTwoWeeks = (nights: readonly Night[], date: string): Night[] =>
 
 /** Of these, the nights that belong to the newest series. */
 function seriesUpTo(nights: readonly Night[], date: string, find: Finder): Seen[] {
-  const all = lastTwoWeeks(nights, date).map((night) => seenIn(night, find(night.run)));
+  const all = lastTwoWeeks(underSameConditions(nights, date), date).map((night) =>
+    seenIn(night, find(night.run)),
+  );
   // The version of a build that couldn't be installed may not be known.
   const isKnown = ({ measurement }: Seen) => measurement && measurement.tool.version !== 'unknown';
   const newest = all.find(isKnown);
   if (!newest?.measurement) return all.filter(({ measurement }) => measurement);
   const series = seriesOf(newest.night.run, newest.measurement);
-  const belongs = (each: Seen) =>
-    each.measurement && isKnown(each)
-      ? seriesOf(each.night.run, each.measurement) === series
-      : surroundingsOf(each.night.run) === surroundingsOf(newest.night.run);
+  const belongs = ({ night, measurement, ...each }: Seen) =>
+    !measurement ||
+    !isKnown({ night, measurement, ...each }) ||
+    seriesOf(night.run, measurement) === series;
   // A night without any measurement of the tool says nothing about the time before the series began.
   const first = all.findLastIndex((each) => isKnown(each) && belongs(each));
   return all.slice(0, first + 1).filter(belongs);
@@ -553,16 +569,17 @@ export interface LastVerdict {
 
 /**
  * The newest verdict from before, which stands until there is a new one, such as after a release. Each night counts with
- * the versions and the limits that it had.
+ * the versions and the limits that it had. It doesn't stand once we changed a condition of ours.
  */
 export function lastVerdictBefore(
   nights: readonly Night[],
   date: string,
   ...how: [sides: Sides, kind: Kind, figure: Figure, limits?: typeof LIMITS]
 ): LastVerdict | undefined {
-  for (const night of upTo(nights, date)) {
+  const same = underSameConditions(nights, date);
+  for (const night of same) {
     if (night.date === date) continue;
-    const verdict = verdictOn(nights, night.date, ...how);
+    const verdict = verdictOn(same, night.date, ...how);
     if (verdict.ratio !== undefined) return { date: night.date, verdict };
   }
   return undefined;

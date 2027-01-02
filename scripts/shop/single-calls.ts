@@ -222,7 +222,8 @@ const MOST_CALLS: Partial<Record<KindName, number>> = {
   'create 1 product': 100_000,
   'upsert 1 product': 100_000,
   'create 100 products': 1_000,
-  // These get slower with each call, because the next ones pass the rows that are gone. So all tools make as many.
+  // These get slower with each call, because the next ones pass the rows that are gone. One at a time, each waits for
+  // PostgreSQL's log, so no tool gets that far, and a fast one makes more. That changes its median by under 3%.
   'delete 1 product': 5_000,
   'take the next open order': 5_000,
 };

@@ -61,7 +61,9 @@ import {
   startCaller,
   withoutWrongCalls,
 } from './single-calls.ts';
+import { measureCommit, prepareSlowLog, requireSlowLog } from './slow-log.ts';
 import {
+  copiesFor,
   measurementsWithoutFigures,
   measureSlowQueries,
   measureSteps,
@@ -144,13 +146,15 @@ await main(async () => {
     : all;
   const [reference] = clients;
   if (reference === undefined) throw new Error('There is nothing to measure.');
-  const postgres = fromParent ?? startMeasuredPostgres([databaseCore, secondDatabaseCore]);
+  const postgres =
+    fromParent ?? startMeasuredPostgres([databaseCore, secondDatabaseCore], await prepareSlowLog());
   if (postgres.isIsolated && fromParent === undefined)
     process.exit(await rerunInNetworkOf(postgres));
 
   // This process sends the load generator its requests, so it stays away from the other cores.
   const [pin, pinArgs] = onCores([loadCore], []);
   await runProgram([pin, '--all-tasks', '--pid', ...pinArgs.slice(1), String(process.pid)], root);
+  const measuredCommitMs = await requireSlowLog(() => measureCommit(postgres.url));
   console.error(
     `Filling two shops: a grown one with ${ordersIn(plan.sizes.grown)} orders, and a young one with ${ordersIn(plan.sizes.young)}`,
   );
@@ -159,7 +163,7 @@ await main(async () => {
   network.setRoundTrip(1);
 
   const order = shuffled(clients);
-  const about = await aboutRun(order, postgres.databaseContainer);
+  const about = await aboutRun(order, postgres.databaseContainer, measuredCommitMs);
   const file = join(output, 'shop-results', `${about.id}.json`);
 
   const serve = (client: Client) =>
@@ -178,8 +182,8 @@ await main(async () => {
         throw error;
       });
   const shopsOn = (server: ShopServer) => ({ grown: server, young: youngShopOf(server) });
-  const answersIn = (name: 'grown' | 'young', shop: ShopServer) =>
-    shops[name]((fresh) => answersOf(shop, fresh));
+  const answersIn = (name: 'grown' | 'young', shop: ShopServer, copies = shops) =>
+    copies[name]((fresh) => answersOf(shop, fresh));
 
   const model = await serve(reference);
   const expected = await (async () => ({
@@ -247,6 +251,7 @@ await main(async () => {
     shop: ShopServer,
     counted: readonly Measurement[],
   ): Promise<Measurement[]> {
+    const copies = copiesFor(shop, shops);
     const found = (['grown', 'young'] as const).flatMap((shopName) => {
       const usual = shopsOn(shop)[shopName];
       const other = serverInOtherWays(usual);
@@ -258,19 +263,19 @@ await main(async () => {
       for (const { asked, problems } of found.filter(({ shopName }) => shopName === name)) {
         // A server that has ended can't be asked, and its measurements say so.
         if (!isRunning(shop.pid)) return;
-        problems.push(...problemsOf(expected[name], await answersIn(name, asked)));
+        problems.push(...problemsOf(expected[name], await answersIn(name, asked, copies)));
       }
     };
     const slowProblems: Awaited<ReturnType<typeof slowProblemsOf>> = [];
     const askSlow = async () => {
       if (!isRunning(shop.pid)) return;
       slowProblems.push(
-        ...(await shops.grown((fresh) => slowProblemsOf(shop, fresh, expected.slow))),
+        ...(await copies.grown((fresh) => slowProblemsOf(shop, fresh, expected.slow))),
       );
     };
     const setting = { client, shop, database, generator, loadCore, plan, id: about.id };
     await ask('grown');
-    const measured = await shops.grown((grown) =>
+    const measured = await copies.grown((grown) =>
       measureSteps({
         ...{ ...setting, grown },
         noteSupplies(used) {
@@ -278,15 +283,15 @@ await main(async () => {
         },
         async withYoung(use) {
           await ask('young');
-          return shops.young(use);
+          return copies.young(use);
         },
       }),
     );
     await ask('grown');
     await ask('young');
     await askSlow();
-    const slow = await shops
-      .grown((grown) => shops.young((young) => measureSlowQueries({ ...setting, grown, young })))
+    const slow = await copies
+      .grown((grown) => copies.young((young) => measureSlowQueries({ ...setting, grown, young })))
       .catch((error: unknown) => {
         // The figures of the other steps stay.
         const missing = missingAfter(error);
