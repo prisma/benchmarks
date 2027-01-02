@@ -502,7 +502,7 @@ function conditionsText(conditions: ViewAnswer['conditions']): string {
     ...(conditions.minWalWriteMs === undefined
       ? []
       : [
-          `We make PostgreSQL wait at least ${conditions.minWalWriteMs} ms each time it makes its write-ahead log (WAL) safe, as on a network disk`,
+          `A commit in PostgreSQL waits until its write-ahead log (WAL) is on disk. Our database is in memory, so we make each such write take at least ${conditions.minWalWriteMs} ms, as on a network disk`,
         ]),
     ...(loadText ? [loadText] : []),
     `A request that takes over ${conditions.requestTimeoutSeconds} seconds has failed`,

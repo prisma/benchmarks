@@ -88,20 +88,24 @@ export function nightProblemsOf(run: Run): string[] {
     const lost = ofServer.filter(
       ({ missing }) => missing && plainTextOf(missing.details) === STOPPED_WHILE_BUSY,
     );
-    if (lost.length > 0) {
+    const ofServerReason = reasonWithoutFigures(ofServer);
+    if (lost.length > 0 && !ofServerReason) {
       const tasks = [...new Set(lost.map(taskOf))].sort().join(', ');
       problems.push(
         `${client} was still busy with old requests after a minute, so its server was stopped. It has no figures for what was left of ${tasks}`,
       );
     }
-    const ofServerReason = reasonWithoutFigures(ofServer);
     const ofCallsReason = calls.length > 0 ? reasonWithoutFigures(calls) : undefined;
     const ofCalls = ofCallsReason
       ? [`The single calls of ${client} have no figures, because ${WITHOUT_FIGURES[ofCallsReason]}`]
       : whatHappenedTo(calls).map((what) => `${client}: ${what}`);
     ofCalls.push(...whatHappenedTo(ofOwnServers).map((what) => `${client}: ${what}`));
     if (ofServerReason) {
-      problems.push(`${client} has no figures, because ${WITHOUT_FIGURES[ofServerReason]}`);
+      const why =
+        lost.length > 0
+          ? 'its server was still busy with old requests after a minute, so it was stopped'
+          : WITHOUT_FIGURES[ofServerReason];
+      problems.push(`${client} has no figures, because ${why}`);
       if (ofCallsReason !== ofServerReason) problems.push(...ofCalls);
     } else {
       const withoutFigures = [

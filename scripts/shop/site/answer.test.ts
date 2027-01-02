@@ -376,15 +376,18 @@ test("where a figure holds the wait for PostgreSQL's log, the text says so, and 
   const alone = textOf(CHECKOUT, withMinWalWriteMs(1));
   assert.match(
     alone,
-    /\*\*Conditions:.*We make PostgreSQL wait at least 1 ms each time.*log \(WAL\) safe, as on/,
+    /\*\*Conditions:.*A commit in PostgreSQL waits.* each such write take at least 1 ms, as on a network disk/,
   );
-  assert.match(alone, /"Not explained" includes about 1 ms in which PostgreSQL/);
-  assert.match(alone, /About the maximum: We make PostgreSQL wait 1 ms each time/);
+  assert.match(alone, /"Not explained" includes about 1 ms in which the commit waits/);
+  assert.match(alone, /About the maximum: A commit in PostgreSQL waits until/);
   const most = CHECKOUT.replace(/alone$/, 'alone-maximum');
-  assert.match(textOf(most, withMinWalWriteMs(1)), /We make PostgreSQL wait 1 ms each time/);
+  assert.match(
+    textOf(most, withMinWalWriteMs(1)),
+    /With a slower disk, this maximum would be lower/,
+  );
   const whole = textOf(MAXIMUM, withMinWalWriteMs(1));
-  assert.match(whole, /We make PostgreSQL wait at least 1 ms/);
-  assert.doesNotMatch(whole, /We make PostgreSQL wait 1 ms|"Not explained" includes/);
+  assert.match(whole, /each such write take at least 1 ms, as on a network disk/);
+  assert.doesNotMatch(whole, /With a slower disk|"Not explained" includes/);
   // Results from before we added the delay don't name a length.
   for (const address of [CHECKOUT, most]) assert.doesNotMatch(textOf(address), /write-ahead log/);
 });

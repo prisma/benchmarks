@@ -422,7 +422,7 @@ test('the tables show a faster option after the main way, with its limit and CPU
     /whole traffic, maximum, 5 ms to the database \| 1234, app → 1234, app \| 1234, app → 1234, app/,
   );
   has(/whole traffic, maximum, 5 ms to the database \| 4\.00 → 2\.00 \| 4\.00 → 3\.00/);
-  assert.match(tables, /a request alone that writes: We make PostgreSQL wait 1 ms each time/);
+  assert.match(tables, /a request alone that writes: A commit in PostgreSQL waits until/);
   assert.match(tables, /with prepared queries sends "next order to pack" as without the option/);
 });
 

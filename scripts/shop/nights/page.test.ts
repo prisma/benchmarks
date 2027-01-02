@@ -92,6 +92,12 @@ test('a night in which a server was stopped while it was busy is not complete', 
   assert.deepEqual(nightProblemsOf(run), [
     `${first?.name} was still busy with old requests after a minute, so its server was stopped. It has no figures for what was left of "checkout"`,
   ]);
+  const withoutAny = without(first, missing('not measured', STOPPED_WHILE_BUSY));
+  const calls = measured(first).filter(isSingleCall);
+  const ofServer = withoutAny.filter((each) => !isSingleCall(each));
+  assert.deepEqual(nightProblemsOf(night([...ofServer, ...calls, ...others.flatMap(measured)])), [
+    `${first?.name} has no figures, because its server was still busy with old requests after a minute, so it was stopped`,
+  ]);
 });
 
 test('the single calls of a tool do not hide that its server failed, nor does the server hide them', () => {

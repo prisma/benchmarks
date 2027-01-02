@@ -20,18 +20,18 @@ export const WRITING_CALLS: readonly KindName[] = [
 
 /** Beside the most requests per second, where only one kind of request is sent, and that kind writes. */
 export const noteOnMaximum = (ms: number): string =>
-  `We make PostgreSQL wait ${ms} ms each time it makes its write-ahead log (WAL) safe, about as long as on Amazon's standard network disk. A slower disk lowers this maximum and a faster one raises it, most for a tool whose own processor core isn't full, such as \`pg\`.`;
+  `A commit in PostgreSQL waits until its write-ahead log (WAL) is on disk. Our database is in memory, so we make each such write take at least ${ms} ms, about as long as on Amazon's standard network disk. With a slower disk, this maximum would be lower, and with a faster one higher. That matters most for tools that leave part of the app server's CPU unused at this maximum, such as \`pg\`.`;
 
 export const noteOnWritingCalls = (ms: number): string =>
-  `Each of these calls waits at least ${ms} ms until PostgreSQL's write-ahead log (WAL) is safe, with every tool. The CPU time shows what the tools themselves cost.`;
+  `Each of these calls ends with a commit, which waits until PostgreSQL's write-ahead log (WAL) is on disk. Our database is in memory, so we make each such write take at least ${ms} ms, with every tool. The duration includes this wait. The CPU time doesn't, so it shows better what the tool itself costs.`;
 
 /** Where the time of a request that writes is divided into its parts. `label` is what the text there calls the time that no part explains. */
 export const noteOnNotExplained = (ms: number, label: string): string =>
-  `${label} includes about ${ms} ms in which PostgreSQL makes its write-ahead log (WAL) safe. PostgreSQL doesn't count that as time of a statement.`;
+  `${label} includes about ${ms} ms in which the commit waits until PostgreSQL's write-ahead log (WAL) is on disk. PostgreSQL doesn't count that as time of a statement.`;
 
 /** The cases of the slow queries that write, but for the payments, whose table shows no parts of the time. */
 export const isWritingCase = (name: string): boolean => WRITING_CASES.some((each) => each === name);
 
 /** Below the table that shows their CPU time and their time in the database. */
 export const noteOnWritingCases = (ms: number): string =>
-  `${WRITING_CASES.map((name) => `"${name}"`).join(', ')}: PostgreSQL makes its write-ahead log (WAL) safe at each commit, which takes at least ${ms} ms. Neither the CPU time nor the time in the database includes that. A loop of 100 creates commits 100 times.`;
+  `${WRITING_CASES.map((name) => `"${name}"`).join(', ')}: each commit waits at least ${ms} ms until PostgreSQL's write-ahead log (WAL) is on disk. Neither the CPU time nor the time in the database includes that. A loop of 100 creates commits 100 times.`;

@@ -368,9 +368,9 @@ A faster option of a whole server goes through all but the step "Traffic". Anoth
 
 #### The write-ahead log takes 1 ms
 
-**PostgreSQL waits at least 1 ms each time it makes its write-ahead log (WAL) safe,** in everything that `pnpm shop:measure` times. Its files are in memory, so without this, a commit would wait for nothing, while the databases of users wait for a disk. 1 ms is about what one small write takes on Amazon's standard network disk. [The architecture](projects/benchmarks-page/architecture.md#what-a-disk-and-encryption-change) has the sources. What only reads doesn't wait.
+**A commit in PostgreSQL waits until its write-ahead log (WAL) is on disk, and we make each such write take at least 1 ms,** in everything that `pnpm shop:measure` times. Our database is in memory, so without this, a commit would hardly wait, while the databases of users wait for a disk. 1 ms is about what one small write takes on Amazon's standard network disk. [The architecture](projects/benchmarks-page/architecture.md#what-a-disk-and-encryption-change) has the sources. What only reads doesn't wait.
 
-**A small library of ours does it,** `scripts/shop/wal-delay/wal-delay.c`. Linux loads it into PostgreSQL before the usual libraries, and then no call of `fdatasync`, with which PostgreSQL makes the log safe, returns earlier. As on a disk, commits that arrive during a write wait for it and then share the next one, so a commit can take about 2 ms when many arrive at once. PostgreSQL's own setting `commit_delay` would let them share the write that is being waited for, and so about twice as many would get through.
+**A small library of ours does it,** `scripts/shop/wal-delay/wal-delay.c`. Linux loads it into PostgreSQL before the usual libraries, and then no call of `fdatasync`, with which PostgreSQL waits until the log is on disk, returns earlier. As on a disk, commits that arrive during a write wait for it and then share the next one, so a commit can take about 2 ms when many arrive at once. PostgreSQL's own setting `commit_delay` would let them share the write that is being waited for, and so about twice as many would get through.
 
 `pnpm shop:measure` builds the library by itself. These commands build it and check it by hand, on any computer with Docker, or with Podman if you write `podman` instead:
 

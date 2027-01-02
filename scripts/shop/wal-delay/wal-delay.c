@@ -1,7 +1,7 @@
 /*
  * Every fdatasync takes at least MIN_WAL_WRITE_US microseconds, as on a slower disk. Linux loads this into PostgreSQL before
- * the program's own libraries (LD_PRELOAD), so PostgreSQL calls this function instead of the usual one. It does so to make its
- * write-ahead log safe, and for nothing else that a request waits for.
+ * the program's own libraries (LD_PRELOAD), so PostgreSQL calls this function instead of the usual one. It does so to wait until
+ * its write-ahead log is on disk, and for nothing else that a request waits for.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
