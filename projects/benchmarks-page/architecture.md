@@ -463,7 +463,7 @@ The rule is to use what users have by default. These are all the choices that to
 | Connection pool | 10 | 10, in all three tools | With 10 and 32 requests under way, `pg` carried 3 to 7% less than with 30 in four side trials, and Prisma 8 showed no clear difference. Shop requests send more queries, so the pool may hold `pg` back more. Each limit says whether the connections set it, and the maximum is then marked "at least" |
 | Cores for Node | 1 of the virtual machine's 4 | often 1, such as Vercel's default | With two, in one run, Prisma 8 had 52 answers over 30 ms instead of 186. The results say that there is one core |
 | Memory for the web server | 2 GB | 2 GB is Vercel's default for one core | Node adapts its garbage collection to it, so another size gives other pauses |
-| PostgreSQL's files | in memory | on a disk | Commits don't wait for a disk. With little traffic, this shortened a task that writes by about the same time with every tool, so Prisma's part of the time looks slightly larger. At the maximum of a single task that writes, it favoured `pg`. [Measured once](#what-a-disk-and-encryption-change), on Node and on one fast disk. Whether the nights get a delay for each commit is open |
+| PostgreSQL's files | in memory | on a disk | Commits don't wait for a disk. With little traffic, this shortened a task that writes by about the same time with every tool, so Prisma's part of the time looks slightly larger. At the maximum of a single task that writes, it favoured `pg`. [Measured once](#what-a-disk-and-encryption-change), on Node and on one fast disk. The nights will probably get a fixed delay for each commit |
 | Encrypted connection | no | mostly yes with managed databases | Costs each tool CPU time, and time when connecting, so also at the start of a server. [Measured once](#what-a-disk-and-encryption-change) |
 | PostgreSQL's settings | 1 GB of buffers. Automatic vacuum is off, and we run `vacuum` before each step instead | vary, with automatic vacuum on | Same for all tools. See "The app's test" for the reason |
 | Telemetry of the tools | off | on | Our rule. As far as we know, only the command line tools send any. Before the nightly run, we check that the clients send nothing while they serve |
@@ -498,10 +498,15 @@ Each condition was measured first in some rounds and last in others, and the per
 - **With little traffic, a commit adds about the same with every tool,** so a visitor can add the time of their own disk. If a commit takes 2 ms there, each of the three tasks takes about 2 ms longer. That is calculated.
 - **On our fast disk, the order of the tools stayed the same,** in every figure that is steady enough to tell. With a slower one, we don't know it.
 
-**Open: a fixed delay for each commit,** like the one that we add for the network. It would be the same every night and not the speed of one disk, so the first two reasons don't apply to it. Before the page is published, we measure a slow commit once, on Node and on Bun. Depending on the result, the nights get such a delay. What it would probably change, calculated from how long each request holds one of the 10 connections, for a commit that takes 11 ms:
+**Open: a fixed delay for each commit,** like the one that we add for the network. It would be the same every night and not the speed of one disk, so the first two reasons don't apply to it. Before the page is published, we measure a slow commit once, with the main ways on Node and on Bun. **The nights get the delay if one of these is true on either runtime:**
+
+- The order of two tools changes at the maximum of the whole traffic.
+- The ratio of two tools at a maximum changes by more than [the limit from which we call two tools different](results.md#when-a-tool-counts-as-faster-or-slower): 15% for the whole traffic, and 30% for a single task.
+
+How long the slow commit takes is chosen from published measurements of managed databases, and is written down before the measurement, too. We set this criterion before we measured a slow commit, but after we had seen the fast disk. There, the ratio to `pg` in the checkout on Node had already changed by 32% for Prisma 7 and 33% for Prisma 8. **So the delay will probably come.** What it would change, calculated from how long each request holds one of the 10 connections, for a commit that takes 11 ms, as an example:
 
 - **The checkout alone, on Node:** `pg` would answer about twice as many requests as Prisma 7, and not about six times as many.
-- **The whole traffic:** Prisma 7 could lose up to about 13%. Prisma 8 would probably lose less, because its core is the limit. So the two could come close, where Prisma 7 was 23% ahead in this test.
+- **The whole traffic, on Node:** Prisma 7 could lose up to about 13%. Prisma 8 would probably lose less, because its core is the limit. So the two could come close, where Prisma 7 was 23% ahead in this test.
 
 **Why there is no encryption all the same:** it costs little, and hardly moved the tools against each other in the whole traffic. We used TLS 1.3, with the main ways on Node and on Bun.
 
