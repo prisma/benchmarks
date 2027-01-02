@@ -5,8 +5,8 @@ import { CATEGORY_PAGE_SIZE, type Calls, CheckoutRefused, newOrderOf } from '../
 import type { Contract } from './contract.d.ts';
 import contractJson from './contract.json' with { type: 'json' };
 
-export const openDatabase = (url: string) =>
-  postgres({ contract: contractFromJson<Contract>(contractJson), url });
+export const openDatabase = (url: string, options: { readonly cursor?: object } = {}) =>
+  postgres({ contract: contractFromJson<Contract>(contractJson), url, ...options });
 
 export function callsOf(db: ReturnType<typeof openDatabase>): Calls {
   const { CartItem, Customer, Order, Product, Session } = db.orm.public;

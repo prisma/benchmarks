@@ -480,6 +480,7 @@ test('for the highest memory, a night counts if the server ended, and not if onl
     lastNightsOfMemory([nightOf(1, [change])], dayOf(1), maxima.of)[0]?.countsAs;
   assert.equal(countsWith(ended), 'worst');
   assert.equal(countsWith(maximumOf('Prisma 8', 'the tool failed')), 'skipped');
+  assert.equal(countsWith(maximumOf('Prisma 8', 'ran out of memory')), 'worst');
 });
 
 test('other shares of the traffic begin a new median, also for a request within it', () => {

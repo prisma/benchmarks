@@ -52,6 +52,7 @@ const plan = {
   },
   aloneSeconds: 1,
   ...{
+    ...{ memoryLittleSeconds: 1, memorySteadySeconds: 1, memoryEverySeconds: 1, coldStarts: 1 },
     singleWarmUpSeconds: 1,
     singleSeconds: 1,
     caseWarmUpSeconds: 1,

@@ -27,6 +27,9 @@ test('a missing night, one that ended early, and none at all are noticed', () =>
   assert.deepEqual(nightProblemsOf(night(measured(latest))), [
     'it ended early: 1 of 3 servers were measured',
   ]);
+  const stopped = { ...good, isUnfinished: true };
+  assert.ok(!isComplete(stopped));
+  assert.match(nightProblemsOf(stopped).join(), /^it ended early: every server was measured, but/);
   assert.match(lastNightProblem(undefined, morning) ?? '', /no results of a night/);
 });
 

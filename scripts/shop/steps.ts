@@ -7,6 +7,7 @@ import type { Problem } from './answers.ts';
 import { indexesOf, type SlowCase, slowCasesOf } from './cases.ts';
 import {
   type Client,
+  RanOutOfMemory,
   REQUEST_TIMEOUT_SECONDS,
   type ShopServer,
   ToolFailed,
@@ -67,7 +68,7 @@ export function missingAfter(error: unknown): Missing {
   const details = foreignText(error instanceof Error ? error.message : String(error));
   if (!(error instanceof ToolFailed)) return { reason: 'the test failed', details };
   return {
-    reason: 'the tool failed',
+    reason: error instanceof RanOutOfMemory ? 'ran out of memory' : 'the tool failed',
     details,
     ...(error.failedRequests && { failedRequests: error.failedRequests }),
     ...(error instanceof TooManyFailed && error.observed && { observed: error.observed.inAll }),
@@ -76,7 +77,7 @@ export function missingAfter(error: unknown): Missing {
 
 type Failures = Pick<LoadResult, 'kind' | 'failedKinds' | 'firstFailure'>;
 
-function countFailed(
+export function countFailed(
   { kind, failedKinds, firstFailure }: Failures,
   wanted?: number,
 ): FailedRequests {
@@ -156,6 +157,11 @@ export interface Plan {
   /** For the calls without a web server: all kinds together, and then each by itself, in each of its two ways. */
   readonly singleWarmUpSeconds: number;
   readonly singleSeconds: number;
+  /** For the memory of all servers at the same time: with little traffic, and then with steady traffic. */
+  readonly memoryLittleSeconds: number;
+  readonly memorySteadySeconds: number;
+  readonly memoryEverySeconds: number;
+  readonly coldStarts: number;
 }
 
 export interface PlannedStep {
@@ -366,7 +372,7 @@ const leftOutBecause = (why: string): Missing => ({
 
 const measuresOneRequest = (step: Step) =>
   step.startsWith('alone') ||
-  ['slow queries', 'single calls', 'counting queries'].some((one) => one === step);
+  ['slow queries', 'single calls', 'counting queries', 'cold start'].some((one) => one === step);
 
 type Description = Omit<Measurement, 'start' | 'figures' | 'missing'>;
 
@@ -381,7 +387,7 @@ export function describe(
   const { runtime, requestsWithOptionOnlyAlone } = client;
   const { name, version, build, commit } = client.tool;
   const { customers, ordersPerCustomer, products, reviewsPerProduct } = sizes[shopName];
-  const isAlone = measuresOneRequest(step);
+  const isAlone = measuresOneRequest(step) || (step === 'memory' && requests.length === 1);
   const rest = {
     way: way ?? {
       ...client.way,
@@ -415,7 +421,7 @@ export function describe(
   if (only !== undefined && isAlone) return [only];
   const shares = Object.fromEntries(requests.map((each) => [each.name, each.share]));
   const whole = { task: { ...WHOLE_TRAFFIC, shares }, ...rest };
-  return step === 'warm-up' ? [whole] : [whole, ...single];
+  return step === 'warm-up' || step === 'memory' ? [whole] : [whole, ...single];
 }
 
 const loadOf = ({ load }: PlannedStep, maximum: number | undefined): Measurement['load'] =>
@@ -503,7 +509,7 @@ type TimedFigures = Figures & { readonly perSecond: number };
 /** What measures the steps of one server, in the copies of the shops that were opened with `open`. */
 async function measuringOf(setting: MeasuringOptions) {
   const { client, shop, database, generator, loadCore, plan, id } = setting;
-  if (!isRunning(shop.pid)) throw new ToolFailed(await shop.howItEnded());
+  if (!isRunning(shop.pid)) throw await shop.howItEnded();
   const readServer = cpuReaderOf(shop.pid);
   const readDatabase = cpuReaderOf(database.pid);
   const opened = async ({ database }: FreshDatabase, name: ShopName) => {
@@ -562,7 +568,7 @@ async function measuringOf(setting: MeasuringOptions) {
     const sent = await send(generator, [loadCore], server.url, traffic, load, longest).finally(() =>
       stopWatching(),
     );
-    if (!isRunning(shop.pid)) throw new ToolFailed(await shop.howItEnded());
+    if (!isRunning(shop.pid)) throw await shop.howItEnded();
     const failed = failuresIn(sent, undefined, { showsFailures });
     const tooMany = failed instanceof TooManyFailed;
     const answers = sent.end.length;
@@ -749,6 +755,7 @@ export async function measureSteps({
     await withYoung(async (young) => {
       await open(young, 'young');
       await measureAll(steps.slice(firstInYoung));
+      await oldWorkIsDone();
     });
   } finally {
     noteSupplies(suppliesUsed());
@@ -765,10 +772,12 @@ export async function measureSlowQueries({
   young,
   ...setting
 }: MeasuringOptions & Readonly<Record<ShopName, FreshDatabase>>): Promise<Measurement[]> {
-  const { open, measureAll, measurements } = await measuringOf(setting);
+  const { open, measureAll, oldWorkIsDone, measurements } = await measuringOf(setting);
   await open(grown, 'grown');
   await open(young, 'young');
   await measureAll(slowStepsOf(setting.plan, setting.client));
+  // The databases are dropped now, which would end a server on `pg` that still works on requests of the last step.
+  await oldWorkIsDone();
   return measurements;
 }
 

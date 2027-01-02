@@ -1,5 +1,6 @@
 import {
   clientNameOf,
+  hasOwnServers,
   isSingleCall,
   isWayOfOneRequest,
   type Measurement,
@@ -20,8 +21,9 @@ const byClientOf = ({ measurements }: Run) =>
     clientNameOf(tool, way, conditions.runtime),
   );
 
-/** Whether every server had its turn. */
-export const isComplete = (run: Run) => byClientOf(run).size === run.clientOrder.length;
+const hadAllServers = (run: Run) => byClientOf(run).size === run.clientOrder.length;
+/** Whether every server had its turn, and the run went on to its end. */
+export const isComplete = (run: Run) => hadAllServers(run) && !run.isUnfinished;
 
 const WHAT_HAPPENED = {
   'wrong answers': (tasks: string) => `it gave wrong answers, so it has no figures for ${tasks}`,
@@ -34,6 +36,8 @@ const WITHOUT_FIGURES: Record<Missing['reason'], string> = {
   'above 80% of the maximum': 'its maximum is too low',
   'wrong answers': 'it gave wrong answers',
   'the tool failed': 'it failed',
+  'ran out of memory': 'it ran out of memory',
+  'stopped to leave memory for the others': 'it was stopped to leave memory for the others',
   'the test failed': 'the benchmark itself failed',
   'not measured': 'it was not measured',
   'left out on purpose': 'all was left out on purpose',
@@ -41,16 +45,20 @@ const WITHOUT_FIGURES: Record<Missing['reason'], string> = {
 };
 
 /** The task, and the way if only this request is done in it. The name of the server doesn't say that one. */
-const taskOf = ({ task, way }: Pick<Measurement, 'task' | 'way'>) =>
-  `"${task.name}"${isWayOfOneRequest(way) ? ` in the way "${way.option}"` : ''}`;
+const taskOf = ({ task, way, step }: Pick<Measurement, 'task' | 'way' | 'step'>) =>
+  `${step === 'memory' ? 'the memory of ' : ''}"${task.name}"${isWayOfOneRequest(way) ? ` in the way "${way.option}"` : ''}`;
 
 /** What is wrong with a night, in words for the page and for the issue. Nothing if it is complete. */
 export function nightProblemsOf(run: Run): string[] {
   const byClient = byClientOf(run);
   const problems: string[] = [];
-  if (!isComplete(run)) {
+  if (!hadAllServers(run)) {
     problems.push(
       `it ended early: ${byClient.size} of ${run.clientOrder.length} servers were measured`,
+    );
+  } else if (run.isUnfinished) {
+    problems.push(
+      'it ended early: every server was measured, but not all of what comes last, which is the new servers, the exports and the memory',
     );
   }
   for (const [client, all] of byClient) {
@@ -68,7 +76,9 @@ export function nightProblemsOf(run: Run): string[] {
       });
     // They have a process of their own, so its figures must not hide a server that never ran, nor the other way round.
     const calls = timed.filter(isSingleCall);
-    const ofServer = timed.filter((each) => !isSingleCall(each));
+    const ofServer = timed.filter((each) => !isSingleCall(each) && !hasOwnServers(each));
+    // They have servers of their own, too, and a night that ended early has none of them.
+    const ofOwnServers = timed.filter(hasOwnServers);
     const reasonWithoutFigures = (some: typeof all) =>
       some.every(({ figures }) => figures === undefined)
         ? (some[0]?.missing?.reason ?? 'not measured')
@@ -78,6 +88,7 @@ export function nightProblemsOf(run: Run): string[] {
     const ofCalls = ofCallsReason
       ? [`The single calls of ${client} have no figures, because ${WITHOUT_FIGURES[ofCallsReason]}`]
       : whatHappenedTo(calls).map((what) => `${client}: ${what}`);
+    ofCalls.push(...whatHappenedTo(ofOwnServers).map((what) => `${client}: ${what}`));
     if (ofServerReason) {
       problems.push(`${client} has no figures, because ${WITHOUT_FIGURES[ofServerReason]}`);
       if (ofCallsReason !== ofServerReason) problems.push(...ofCalls);

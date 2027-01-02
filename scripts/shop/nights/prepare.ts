@@ -4,7 +4,7 @@
  */
 import { pullPostgres } from '../../container.ts';
 import { main, requireNode } from '../../tools.ts';
-import { prepareClients, writePreparedClients } from '../clients.ts';
+import { bundleClients, prepareClients, writePreparedClients } from '../clients.ts';
 import { prepareLoadGenerator } from '../load.ts';
 import { toolNameOf } from '../results.ts';
 
@@ -12,7 +12,9 @@ await main(async () => {
   requireNode();
   pullPostgres();
   await prepareLoadGenerator();
-  const clients = await prepareClients(process.argv.slice(2), { keepGoing: true });
+  const clients = await bundleClients(
+    await prepareClients(process.argv.slice(2), { keepGoing: true }),
+  );
   const failed = new Map(clients.map(({ tool, installError }) => [toolNameOf(tool), installError]));
   for (const [name, error] of failed) {
     if (error) console.error(`${name} could not be installed, so it is left out: ${error}`);

@@ -93,7 +93,7 @@ const client: Client = {
 test('a request is asked in its other way in both shops, and a question of no request is refused', async () => {
   const asked: string[] = [];
   const server: ShopServer = {
-    ...{ client, url: '', pid: 0, howItEnded: async () => '', stop() {} },
+    ...{ client, url: '', pid: 0, howItEnded: async () => new ToolFailed(''), stop() {} },
     async ask(method, path) {
       asked.push(`${method} ${path}`);
       return { status: 200, body: null };

@@ -17,11 +17,11 @@ const start = (script: string) =>
 test('a server that ends says how, with the last that it wrote', async () => {
   const shop = await start(`
     console.log(1);
-    console.error('x'.repeat(5000) + 'out of heap');
+    console.error('x'.repeat(20_000) + 'out of heap');
     setTimeout(() => process.kill(process.pid, 'SIGKILL'), 100);`);
-  const how = await shop.howItEnded();
+  const { message: how } = await shop.howItEnded();
   assert.match(how, /^The server was stopped by SIGKILL\. .*\n.*out of heap$/);
-  assert.ok(how.length < 2100);
+  assert.ok(how.length < 8100);
 });
 
 test('a server that does not start is a failure of the tool, with what it wrote', async () => {

@@ -50,6 +50,10 @@ export const TASKS = [
   ...(['check out with a payment', 'add new products', 'load a price list'] as const),
   ...(['import a customer', 'sales by day'] as const),
   ...SINGLE_CALLS,
+  /** Many order items, as a file. Only for the memory that it takes. */
+  'export',
+  /** From starting the runtime to the first answer that needed the database. */
+  'cold start',
 ] as const;
 export type Task = (typeof TASKS)[number];
 export const TASK_SIZES = [
@@ -74,6 +78,7 @@ export const INDEXES = [
   ...(['also one on customer and order id', 'without the one on the tracking number'] as const),
 ] as const;
 const WAYS_OF_SERVERS = ['named statements', 'relationJoins', 'prepared queries'] as const;
+export const EXPORT_WAYS = ['all at once', 'in a loop', 'with cursor', 'page by page'] as const;
 /** Ways to do a single request. The server of the main way has them beside the usual one. */
 const WAYS_OF_ONE_REQUEST = [
   ...(['links counted', 'fewer calls', 'one statement', 'same steps as Prisma'] as const),
@@ -82,16 +87,18 @@ const WAYS_OF_ONE_REQUEST = [
   ...(['ids first', 'orders in raw SQL', 'one SQL statement', 'three creates'] as const),
   /** A main way of `pg`, where an index is missing. */
   'orders in a second statement',
+  ...EXPORT_WAYS,
 ] as const;
 
 export const WAYS = [...WAYS_OF_SERVERS, ...WAYS_OF_ONE_REQUEST] as const;
-export const ROLES = ['main', 'faster option', 'slow way'] as const;
+export const ROLES = ['main', 'faster option', 'slow way', 'one of several'] as const;
 
 /** One way to use a tool, for all tasks or for a single one. */
 export interface Way {
   /**
    * `main` is how users of the tool do it, as its documentation teaches. `faster option` takes an extra step.
-   * `slow way` is code that makes an app slow.
+   * `slow way` is code that makes an app slow. `one of several` is a way of a task that has no main way, which is the
+   * export.
    */
   readonly role: (typeof ROLES)[number];
   /** What is different from the main way. */
@@ -145,6 +152,8 @@ export interface Run {
    * of the shops of their own, and don't count here.
    */
   readonly suppliesUsed?: SuppliesUsed;
+  /** Until the last measurement is stored. A run that was stopped keeps it. Older files don't say it. */
+  readonly isUnfinished?: boolean;
   readonly measurements: Measurement[];
 }
 
@@ -173,6 +182,10 @@ export const STEPS = [
   'single calls',
   /** One request at a time, without timing. */
   'counting queries',
+  /** The whole traffic for all tools at the same time, or an export by itself. Nothing is timed. */
+  'memory',
+  /** A new server each time, from a bundle. */
+  'cold start',
 ] as const;
 export type Step = (typeof STEPS)[number];
 
@@ -242,10 +255,21 @@ export const isSlowCase = ({ step, conditions: { taskSize } }: Measurement): boo
 export const isSingleCall = ({ task }: Measurement): boolean =>
   SINGLE_CALLS.some((name) => name === task.name);
 
+/** In servers of their own, after all others. */
+export const hasOwnServers = ({ step }: Pick<Measurement, 'step'>): boolean =>
+  step === 'memory' || step === 'cold start';
+
 export const REASONS = [
   ...(['above 80% of the maximum', 'wrong answers'] as const),
   /** A result of the tool in this step. */
   'the tool failed',
+  /** So is this: the server needed more memory than it has, and ended. */
+  'ran out of memory',
+  /**
+   * And this: of the servers that ran at the same time, it had grown most when they had nearly used up what they have
+   * together. It was ended so that the others could go on. By itself, this doesn't say that it leaks.
+   */
+  'stopped to leave memory for the others',
   /** This says nothing about the tool. */
   'the test failed',
   /** Neither does this: nothing was sent, because of what happened in an earlier step. */
@@ -269,7 +293,16 @@ export interface Missing {
  * and stolen cores are averages over the whole step here, and in `Figures` from the first request to the last answer.
  * Without `machine`, its state could not be read. Older files don't have any of this.
  */
-export type Observed = Pick<Figures, 'responseTimes' | 'sendDelays' | 'pauses' | 'machine'>;
+export type Observed = Pick<
+  Figures,
+  | 'responseTimes'
+  | 'sendDelays'
+  | 'pauses'
+  | 'machine'
+  | 'memoryOverTime'
+  | 'memoryInUse'
+  | 'sharedCoreBusy'
+>;
 
 /** What a server used up in its copy of one shop, and how many there were. When none is left, the test itself fails. */
 export interface Supplies {
@@ -335,12 +368,18 @@ export interface Queries {
   readonly recordsNotCounted?: { readonly details: ForeignText };
 }
 
+/** `second` is counted from the start of the step. */
+export interface MemoryAt {
+  readonly second: number;
+  readonly mb: number;
+}
+
 /** Each step has only the figures that it can measure. */
 export interface Figures {
   /** Answers per second. At the maximum, this is the throughput. Only the counting of queries has none. */
   readonly perSecond?: number;
   readonly queries?: Queries;
-  /** Requests that failed, if any did. They don't count in the other figures. */
+  /** Requests that failed, if any did. They don't count in the other figures. Of a cold start: new servers that failed. */
   readonly failedRequests?: FailedRequests;
   /** The times from when a request was due until its answer was complete. */
   readonly responseTimes?: Counts;
@@ -353,7 +392,18 @@ export interface Figures {
   readonly cpuOverTime?: { readonly second: number; readonly cpuMsPerRequest: number }[];
   /** The time that PostgreSQL reports for planning and running its statements. */
   readonly databaseMsPerRequest?: number;
+  /** Of an export, it includes the memory before it. */
   readonly highestMemoryMb?: number;
+  /** At the end of the step with little traffic. Before an export: of the new server after one small request. */
+  readonly memoryMb?: number;
+  /** The memory of the process (its resident set) during the steady traffic. */
+  readonly memoryOverTime?: MemoryAt[];
+  /** Only on Node: what its heap held right after each full garbage collection. */
+  readonly memoryInUse?: MemoryAt[];
+  /** When all servers ran at the same time: how busy the core was that they share, on average. At 1, it was full. */
+  readonly sharedCoreBusy?: number;
+  /** Of a cold start: the ms until the answer, of each new server that gave one, in the order of their starts. */
+  readonly firstAnswersMs?: number[];
   readonly machine?: {
     /** How many cores were busy on average. The load generator counts together with what feeds it. */
     readonly busyCores: {
