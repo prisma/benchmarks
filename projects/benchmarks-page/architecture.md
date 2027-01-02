@@ -489,7 +489,6 @@ What departs, and by how much, is part of each result.
 The percentages for the checkout and the whole traffic can differ from what the two figures beside them give, because they weigh the order of the measurements. For the whole traffic with Prisma 8, the figures give -3%. The losses of the other two tasks may be overstated a little. In the checkout, `pg` answered 6.2 times as many requests as Prisma 7 in memory and 4.7 times on the disk, and 8.5 and 6.5 times as many as Prisma 8.
 
 - **Why `pg` lost more:** each of the three tasks waited for the disk once, when it committed. On Node, Prisma's server kept its core busy meanwhile with other requests. That of `pg` used only about half of its core, so its maximum probably depended on how long each request held one of the 10 connections.
-- **With Bun or in another way, Prisma could lose as much,** if its core isn't full there either. We haven't measured that.
 - **Why the whole traffic hardly changed:** only 10% of its requests write, and the database's cores limited `pg` there.
 
 **Why the nights have a delay, and not a disk:**
@@ -506,12 +505,15 @@ The percentages for the checkout and the whole traffic can differ from what the 
 **Every effect of the delay is calculated or expected so far,** because all measured figures in these documents are from before it. Before the page is published, we measure the effect once, with and without the delay, on the same code, on Node and on Bun. That is to tell readers how much our choice changes, and decides nothing.
 
 - **A commit can take longer than a write.** It waits for the rest of a write that is under way, and then for its own. So when many arrive at once, each can take about 2 ms.
-- **With little traffic,** each of the three tasks takes about 1 ms longer with every tool, so it should hardly change [which tasks are far from `pg`](spec.md#3-pg-and-prisma-7-beside-every-result). If a write takes 2.5 ms on your disk, add another 1.5 ms.
-- **At the maximum of a single task that writes, `pg` loses most, and Prisma looks better beside it than before.** `pg` lost 26% of its checkouts on a disk with 0.15 ms for each write. So with 1 ms, we expect it to lose more, perhaps 40% or above. It would then answer about 4 times as many requests as Prisma 7 or fewer, and not about 6 times. The reason is that each request holds one of the 10 connections for 1.1 to 2.2 ms longer. With `pg`, a checkout holds it for only about 3.5 ms without the delay, and the core of its server was at most 0.6 busy in the first whole night, on both runtimes. With Prisma 7, it is about 20 ms, and on Node the core is nearly full in any case.
+- **With little traffic,** each of the three tasks takes about 1 ms longer with every tool. By PostgreSQL's own count, each request waits once, also if the product is already in the cart. So the delay should hardly change [which tasks are far from `pg`](spec.md#3-pg-and-prisma-7-beside-every-result). If a write takes 2.5 ms on your disk, add another 1.5 ms.
+- **At the maximum of a single task that writes, every tool can lose, and `pg` loses most.** So Prisma looks better beside it than before. Each request holds one of the 10 connections for 1.1 to 2.2 ms longer. How much that costs depends on two things: how long the request held the connection before, and whether the tool's core has time to spare. These figures are from the first whole night:
+  - **`pg`** holds it for 2.5 to 3.8 ms, and used at most 0.6 of its core, on both runtimes. It already lost 26% of its checkouts on a disk with 0.15 ms for each write. So with 1 ms, we expect it to lose more there. It would then answer fewer than 5 times as many checkouts as Prisma 7 on Node, and not about 6 times.
+  - **Prisma 7** can lose noticeably, too, above all when adding to the cart and taking the next order: these hold a connection for only 6 to 8 ms, and a checkout for 17 to 20. On Bun, it used only 0.72 to 0.76 of its core, so we expect it to lose more there than on Node, where the core was nearly full.
+  - **Prisma 8.0.1** probably loses least, because its core was nearly full on both runtimes.
 - **The maximum of the whole traffic** changes little, because one request in ten writes. By the time for which the connections are held, `pg` would lose up to about 7% on Node, and Prisma up to about 3%. It can be more, because for the checkout on the fast disk, such a calculation gives `pg` a smaller loss than we measured.
 - **A loop pays for each commit:** creating 100 products one by one takes about a tenth of a second longer, and one bulk create about 1 ms.
 
-**How it works:** a small library of our own (`scripts/shop/slow-log/slow-log.c`) is loaded into PostgreSQL for everything that is timed. With it, no `fdatasync` returns in less than 1 ms. What only reads doesn't wait. Before each run, 200 small commits show whether the delay works, and their median time is stored.
+**How it works:** a small library of our own (`scripts/shop/wal-delay/wal-delay.c`) is loaded into PostgreSQL for everything that is timed. With it, no `fdatasync` returns in less than 1 ms. What only reads doesn't wait. Before each run, 200 small commits show whether the delay works, and their median time is stored.
 
 **What it gets wrong, compared with a real disk:**
 
