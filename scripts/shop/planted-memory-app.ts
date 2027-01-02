@@ -6,6 +6,12 @@ import { callsOf, openPool } from '../../shop/pg/calls.ts';
 import { serve } from '../../shop/server.ts';
 
 const bytes = Number(process.argv[2]);
+/** With `hang`, it stops answering these requests after the first 300, and has nothing to do then. */
+const hangs = process.argv.includes('hang');
+let asked = 0;
+const answerOrHang = async () => {
+  if (hangs && ++asked > 300) await new Promise(() => {});
+};
 const isBeside = process.argv.includes('beside');
 const kept: (number[] | Buffer)[] = [];
 const leak = () =>
@@ -20,12 +26,14 @@ await serve((databaseUrl) => {
   const calls = callsOf(openPool(databaseUrl));
   return {
     ...calls,
-    product(id) {
+    async product(id) {
       leak();
+      await answerOrHang();
       return calls.product(id);
     },
-    productsInCategory(id, page) {
+    async productsInCategory(id, page) {
       leak();
+      await answerOrHang();
       return calls.productsInCategory(id, page);
     },
   };

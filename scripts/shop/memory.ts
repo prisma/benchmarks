@@ -42,6 +42,8 @@ const LIMIT_EVERY_MS = 250;
  * of a server moves without a leak. With fewer, such a leak could go unseen.
  */
 const LOWEST_SHARE_ANSWERED = 0.5;
+/** Above it, we can't tell whether a server hangs by itself or gets too little of the core. */
+const HAS_TIME_LEFT_BELOW = 0.9;
 const STEADY_PER_SECOND = 100;
 
 const TRAFFIC = REQUESTS.filter(({ share }) => share > 0);
@@ -154,6 +156,9 @@ export async function measureMemory(
   let mostTogether = 0;
   let since = Date.now();
   const now = () => Math.round((Date.now() - since) / 100) / 10;
+  const hasHalfOfItsAnswers = ({ requests }: Watched) =>
+    requests !== undefined &&
+    requests.sent - requests.failed >= requests.sent * LOWEST_SHARE_ANSWERED;
 
   function noteEnd(one: Watched, missing: Missing) {
     one.missing = missing;
@@ -176,12 +181,14 @@ export async function measureMemory(
   function keepWithinLimit() {
     const together = slice.memoryMb();
     mostTogether = Math.max(mostTogether, together);
-    const isOver = slice.timesOverOwnLimit() > timesOver;
-    timesOver = slice.timesOverOwnLimit();
+    const timesOverNow = slice.timesOverOwnLimit();
+    const isOver = timesOverNow > timesOver;
     const started = all.flatMap((one) => (one.shop ? [{ one, pid: one.shop.pid }] : []));
     for (const { one, pid } of started) {
       if (one.hasEnded || isRunning(pid)) continue;
       one.hasEnded = true;
+      // Not before: Linux counts some time before the process is gone.
+      timesOver = timesOverNow;
       if (isOver && !one.missing) {
         const details = `Linux ended it, because all servers together needed more than their ${togetherGb} GB before we could stop one. It had used ${one.firstMb.toFixed(0)} MB after its start, and ${one.over.at(-1)?.mb.toFixed(0) ?? 'an unknown number of'} MB at the last reading.`;
         noteEnd(one, {
@@ -233,32 +240,34 @@ export async function measureMemory(
 
   /** Of a server that runs until the end of the step. */
   function resultOf(
-    { over, requests }: Watched,
+    one: Watched,
     isSteady: boolean,
-    observed: Observed,
+    observed: Observed & { readonly sharedCoreBusy: number },
   ): Pick<Measurement, 'figures' | 'missing'> {
+    const { over, requests } = one;
+    const { sharedCoreBusy } = observed;
     const last = over.at(-1);
-    const testFailed = (details: string): Pick<Measurement, 'missing'> => ({
-      missing: {
-        ...{ reason: 'the test failed', details: foreignText(details), observed },
-        ...(requests && { failedRequests: requests }),
-      },
-    });
     if (last === undefined || requests === undefined) {
-      return testFailed('Its memory could not be read.');
+      const details = foreignText('Its memory could not be read.');
+      return { missing: { reason: 'the test failed', details, observed } };
     }
     const { failed, sent, firstFailure } = requests;
-    if (sent - failed < sent * LOWEST_SHARE_ANSWERED) {
-      return testFailed(
-        `Only ${sent - failed} of ${sent} requests were answered, too few to judge its memory by. All servers share a core, which was ${(100 * (observed.sharedCoreBusy ?? Number.NaN)).toFixed(0)}% busy, so this does not say which of them is the cause. The first failure: ${plainTextOf(firstFailure)}`,
-      );
+    if (!hasHalfOfItsAnswers(one)) {
+      const isItsOwnFault = sharedCoreBusy < HAS_TIME_LEFT_BELOW && all.some(hasHalfOfItsAnswers);
+      const why = isItsOwnFault
+        ? 'had time left, and others had their answers, so the cause is this server itself'
+        : 'may have been full, or no server had its answers, so this does not say which of them is the cause';
+      const details = `Only ${sent - failed} of ${sent} requests were answered, too few to judge its memory by. The core that all servers share was ${(100 * sharedCoreBusy).toFixed(0)}% busy. It ${why}. The first failure: ${plainTextOf(firstFailure)}`;
+      return {
+        missing: {
+          reason: isItsOwnFault ? 'the tool failed' : 'the test failed',
+          ...{ details: foreignText(details), failedRequests: requests, observed },
+        },
+      };
     }
-    const { sharedCoreBusy } = observed;
     return {
       figures: {
-        ...(isSteady
-          ? observed
-          : { memoryMb: last.mb, ...(sharedCoreBusy !== undefined && { sharedCoreBusy }) }),
+        ...(isSteady ? observed : { memoryMb: last.mb, sharedCoreBusy }),
         ...(failed > 0 && { failedRequests: requests }),
       },
     };
@@ -317,7 +326,7 @@ export async function measureMemory(
             });
             continue;
           }
-          const observed: Observed = {
+          const observed = {
             ...{ memoryOverTime: [...one.over], sharedCoreBusy },
             ...(one.inUse.length > 0 && { memoryInUse: [...one.inUse] }),
           };
@@ -447,13 +456,16 @@ async function memoryOfExport(
   }
 }
 
-/** If a whole part of a run fails: what each of its measurements would have been. */
+/** If a whole part of a run fails: what each of its measurements would have been, but for those that are finished. */
 export const withoutPart = (
   { clients, plan, database }: Pick<PartSetting, 'clients' | 'plan' | 'database'>,
   stepsOf: (client: Client) => PlannedStep[],
   error: unknown,
-): Measurement[] =>
-  clients.flatMap((client) =>
+  finished: readonly Measurement[] = [],
+): Measurement[] => {
+  const loads = new Set(finished.map(({ load }) => JSON.stringify(load)));
+  const isMissing = ({ load }: Measurement) => !loads.has(JSON.stringify(load));
+  const all = clients.flatMap((client) =>
     measurementsWithoutFigures(
       client,
       plan,
@@ -462,3 +474,5 @@ export const withoutPart = (
       stepsOf(client),
     ),
   );
+  return all.filter(isMissing);
+};

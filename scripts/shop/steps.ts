@@ -755,6 +755,7 @@ export async function measureSteps({
     await withYoung(async (young) => {
       await open(young, 'young');
       await measureAll(steps.slice(firstInYoung));
+      await oldWorkIsDone();
     });
   } finally {
     noteSupplies(suppliesUsed());
@@ -771,10 +772,12 @@ export async function measureSlowQueries({
   young,
   ...setting
 }: MeasuringOptions & Readonly<Record<ShopName, FreshDatabase>>): Promise<Measurement[]> {
-  const { open, measureAll, measurements } = await measuringOf(setting);
+  const { open, measureAll, oldWorkIsDone, measurements } = await measuringOf(setting);
   await open(grown, 'grown');
   await open(young, 'young');
   await measureAll(slowStepsOf(setting.plan, setting.client));
+  // The databases are dropped now, which would end a server on `pg` that still works on requests of the last step.
+  await oldWorkIsDone();
   return measurements;
 }
 

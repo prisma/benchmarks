@@ -366,6 +366,8 @@ await main(async () => {
   }
   // After all others, so that a night that is stopped early loses none of their steps.
   const setting = { clients: mainClientsOf(order), database, limits, plan };
+  /** The finished steps of the hour. */
+  let ofHour: readonly Measurement[] = [];
   for (const { what, stepsOf, measure } of [
     {
       what: `New servers, each started ${plan.coldStarts} times`,
@@ -383,7 +385,10 @@ await main(async () => {
       measure: () =>
         measureMemory({
           ...{ ...setting, generator, loadCore, id: about.id },
-          onStep: (soFar) => store({ isUnfinished: true }, soFar),
+          onStep(soFar) {
+            ofHour = [...soFar];
+            store({ isUnfinished: true }, ofHour);
+          },
         }),
     },
   ]) {
@@ -391,7 +396,7 @@ await main(async () => {
     measurements.push(
       ...(await measure().catch((error: unknown) => {
         console.error(`  ${error instanceof Error ? error.message : String(error)}`);
-        return withoutPart(setting, stepsOf, error);
+        return [...ofHour, ...withoutPart(setting, stepsOf, error, ofHour)];
       })),
     );
     store({ isUnfinished: true });

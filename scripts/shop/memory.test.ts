@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { test } from 'node:test';
-import { inUseAfterCollections } from './memory.ts';
+import { inUseAfterCollections, memoryStepsOf, withoutPart } from './memory.ts';
+import { clients, plan } from './nights/example.ts';
 import { memoryAtQuarter } from './tables.ts';
 import { highestMemoryOf, isRunning, memoryOf } from './usage.ts';
 
@@ -22,6 +23,25 @@ test('a process that has just ended has no memory, and not a wrong number', asyn
     parent.kill();
   }
   assert.equal(memoryOf(2 ** 30), undefined);
+});
+
+test('if the hour fails in its second step, the finished figures of the first stay', () => {
+  const setting = { clients, plan, database: { version: 'PostgreSQL 18.7' } } as unknown;
+  const missingAfter = (finished: Parameters<typeof withoutPart>[3]) =>
+    withoutPart(
+      setting as Parameters<typeof withoutPart>[0],
+      () => memoryStepsOf(plan),
+      new Error('planted'),
+      finished,
+    );
+  const all = missingAfter([]);
+  const isFirst = ({ load }: (typeof all)[number]) => 'perSecond' in load && load.perSecond === 10;
+  const rest = missingAfter(all.filter(isFirst));
+  assert.ok(all.some(isFirst) && rest.length > 0);
+  assert.deepEqual(
+    rest,
+    all.filter((each) => !isFirst(each)),
+  );
 });
 
 test('what was in use after a full garbage collection, and not after a small one', () => {

@@ -654,10 +654,10 @@ export function memoryAtQuarter(
 }
 
 /** If a server ended in the step: what it used at the start and at the end, and why it ended. */
-function memoryUntilItsEnd({ reason, observed }: Missing): string | undefined {
+function memoryUntilItsEnd({ reason, observed, failedRequests }: Missing): string | undefined {
   const [first, last] = [observed?.memoryOverTime?.[0], observed?.memoryOverTime?.at(-1)];
-  // Then it ran on.
-  if (reason === 'the test failed' || !first || !last || first === last) return undefined;
+  const ranOn = reason === 'the test failed' || failedRequests !== undefined;
+  if (ranOn || !first || !last || first === last) return undefined;
   return `${first.mb.toFixed(0)} at the start → ${last.mb.toFixed(0)} after ${digits(last.second / 60)} minutes, then ${NO_FIGURES[reason]}`;
 }
 

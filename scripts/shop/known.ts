@@ -35,7 +35,7 @@ import {
   trackingNumberOf,
   trafficOf,
 } from './traffic.ts';
-import { cpuReaderOf } from './usage.ts';
+import { cpuReaderOf, isRunning } from './usage.ts';
 
 const PLANTED_APP = 'scripts/shop/known-queries-app.ts';
 const [serverCore = 0, databaseCore = 1, secondDatabaseCore = 2, loadCore = 3] = allowedCores;
@@ -162,7 +162,15 @@ test('the round trip to the database', async () => {
 /** The cases of the slow queries on an app with `pg`, in the small shops. */
 async function measureCases(
   code: string,
-  { answers, plant }: { answers: number; plant?: (grown: FreshDatabase) => Promise<unknown> },
+  {
+    answers,
+    plant,
+    afterwards,
+  }: {
+    answers: number;
+    plant?: (grown: FreshDatabase) => Promise<unknown>;
+    afterwards?: (shop: ShopServer, grown: FreshDatabase) => Promise<unknown>;
+  },
 ) {
   const data = await database();
   const both = { ...data, shops: { grown: data.shops.shop, young: data.shops.other } };
@@ -182,10 +190,12 @@ async function measureCases(
         ...{ limits: { cores: [serverCore], memoryGb: 2 }, youngDatabaseUrl: young.url },
       });
       try {
-        return await measureSlowQueries({
+        const measured = await measureSlowQueries({
           ...{ client, shop, database: both, generator, loadCore, plan, id: 'known' },
           ...{ grown, young },
         });
+        await afterwards?.(shop, grown);
+        return measured;
       } finally {
         shop.stop();
       }
@@ -209,6 +219,21 @@ test('a case whose index can not be made has no figures, and all others have the
   }
 });
 
+test('the database can go away after the last step, because the server has finished its work', async () => {
+  const measurements = await measureCases('scripts/shop/planted-slow-release-app.ts', {
+    answers: 2,
+    async afterwards(shop, { database }) {
+      // As dropping the database does. In `pg`, it ends a process that uses one of these connections.
+      await database.query(
+        'select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()',
+      );
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.ok(isRunning(shop.pid));
+    },
+  });
+  for (const { figures } of measurements) assert.ok(figures);
+});
+
 test('a step in which half of the requests fail says what was seen all the same', async () => {
   const answers = 4;
   const measurements = await measureCases('scripts/shop/planted-failures-app.ts', { answers });
@@ -227,9 +252,12 @@ test('a step in which half of the requests fail says what was seen all the same'
   }
 });
 
-/** Each server keeps so many bytes of each product page and each page of a category. They run at the same time. */
+/**
+ * Each server keeps so many bytes of each product page and each page of a category, or soon stops answering these. They
+ * run at the same time.
+ */
 async function measureLeaks(
-  leaks: readonly number[],
+  leaks: readonly (number | 'hang')[],
   {
     seconds,
     memoryGb = 2,
@@ -242,11 +270,14 @@ async function measureLeaks(
   const how = isBeside ? ['beside'] : [];
   const clients = leaks.map(
     (bytes, i): Client => ({
-      ...{ name: `pg ${i} that keeps ${bytes} bytes`, runtime: 'Node' },
+      ...{ name: `pg ${i}, planted: ${bytes}`, runtime: 'Node' },
       tool: { name: 'pg', version: String(i), packages: [] },
       ...{
         way: { role: 'main', code },
-        command: [process.execPath, join(root, code), String(bytes), ...how],
+        command: [
+          ...[process.execPath, join(root, code)],
+          ...(bytes === 'hang' ? ['0', 'hang'] : [String(bytes), ...how]),
+        ],
       },
     }),
   );
@@ -312,6 +343,16 @@ test('servers that leak are stopped before all together reach their limit, and t
     assert.ok((figures?.memoryOverTime?.at(-1)?.second ?? 0) >= seconds);
     isBetween(figures?.sharedCoreBusy ?? 0, 0.05, 1.05, 'of the shared core');
   }
+});
+
+test('a server that stops answering while the core has time left has failed by itself', async () => {
+  const servers = await measureLeaks(['hang', 0], { seconds: 15 });
+  const [hanging, usual] = servers.map(({ steady }) => steady);
+  assert.equal(hanging?.missing?.reason, 'the tool failed');
+  assert.ok((hanging.missing.failedRequests?.failed ?? 0) > 500);
+  assert.ok(hanging.missing.observed?.memoryOverTime?.length);
+  assert.ok(usual?.figures?.memoryOverTime);
+  assert.equal(usual.figures.failedRequests, undefined);
 });
 
 test('a cold start is timed from the start of the runtime', async () => {
