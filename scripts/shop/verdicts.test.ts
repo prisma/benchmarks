@@ -11,6 +11,7 @@ import {
   maximumOf,
   nightOf,
   releaseOf,
+  withMinWalWriteMs,
   without,
 } from './site/made-nights.ts';
 import {
@@ -303,6 +304,42 @@ test('another engine or network begins a new median, and a new version of the en
   }
 });
 
+test('another length of a write of the log begins a new median, and so does the first one', () => {
+  const comparedWith = (before: readonly Change[], now: Change) =>
+    onCheckouts([...[1, 2].map((n) => nightOf(n, before)), nightOf(3, [now])], 3).nights;
+  assert.equal(comparedWith([], withMinWalWriteMs(1)), 1);
+  assert.equal(comparedWith([withMinWalWriteMs(1)], withMinWalWriteMs(2)), 1);
+  assert.equal(comparedWith([withMinWalWriteMs(1)], withMinWalWriteMs(1)), 3);
+});
+
+test('no verdict from before is shown once we changed the log, the engine or the network', () => {
+  const before = nightsWith(checkoutOf, sevenOf(20), sevenOf(16));
+  const release = [
+    ...[checkoutOf('Prisma 8', 20), checkoutOf('Prisma 7', 16)],
+    releaseOf('Prisma 8', '8.1.0'),
+  ];
+  const lastBefore = (night: Night) =>
+    lastVerdictBefore([...before, night], dayOf(8), checkouts, 'responseTime', time);
+  const container = (engine: string, network: string) => ({
+    databaseContainer: { engine, network },
+  });
+  assert.equal(lastBefore(nightOf(8, release))?.date, dayOf(7));
+  assert.equal(lastBefore(nightOf(8, [...release, withMinWalWriteMs(1)])), undefined);
+  assert.equal(lastBefore(nightOf(8, release, container('docker 29.1.0', 'none'))), undefined);
+  assert.equal(lastBefore(nightOf(8, release, container('podman 4.9.3', 'bridge'))), undefined);
+  // Nor if the tool could not even be installed that night, so that it has no figures of the new condition.
+  const notInstalled = [
+    ...[
+      checkoutOf('Prisma 8', 'not installed'),
+      releaseOf('Prisma 8', 'unknown'),
+      withMinWalWriteMs(1),
+    ],
+  ];
+  const nights = [...before, nightOf(8, notInstalled)];
+  assert.equal(onCheckouts(nights, 8).ratio, undefined);
+  assert.equal(lastVerdictBefore(nights, dayOf(8), checkouts, 'responseTime', time), undefined);
+});
+
 test('a new minor version of Bun, or a major one of Node, begins a new median', () => {
   const on =
     (runtime: string): Change =>
@@ -480,6 +517,7 @@ test('for the highest memory, a night counts if the server ended, and not if onl
     lastNightsOfMemory([nightOf(1, [change])], dayOf(1), maxima.of)[0]?.countsAs;
   assert.equal(countsWith(ended), 'worst');
   assert.equal(countsWith(maximumOf('Prisma 8', 'the tool failed')), 'skipped');
+  assert.equal(countsWith(maximumOf('Prisma 8', 'ran out of memory')), 'worst');
 });
 
 test('other shares of the traffic begin a new median, also for a request within it', () => {

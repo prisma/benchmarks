@@ -5,6 +5,7 @@
  */
 
 import {
+  hasOwnServers,
   isSingleCall,
   isSlowCase,
   type Measurement,
@@ -94,6 +95,20 @@ const speedOf = (version: string) => {
 const surroundingsOf = ({ databaseContainer: { engine, network } }: Run) =>
   `${engine.split(' ')[0]}, ${network}`;
 
+/** What we can change about a night so that no verdict from before stands. The counting of queries names no length of a write. */
+const engineNetworkAndWalDelayOf = (run: Run) => {
+  const timed = run.measurements.find(({ step }) => step !== 'counting queries');
+  return `${surroundingsOf(run)}, ${timed?.conditions.minWalWriteMs}`;
+};
+
+/** The nights up to this date that had the same engine, network and delay as the newest one. The others can't stand beside it. */
+function comparableWithNewest(nights: readonly Night[], date: string): Night[] {
+  const [newest, ...others] = upTo(nights, date);
+  if (newest === undefined) return [];
+  const own = engineNetworkAndWalDelayOf(newest.run);
+  return [newest, ...others.filter(({ run }) => engineNetworkAndWalDelayOf(run) === own)];
+}
+
 /** A request within the whole traffic doesn't have the shares in its own record. */
 const sharesIn = ({ measurements }: Run) =>
   measurements.find(({ task }) => task.name === 'whole traffic' && task.shares)?.task.shares;
@@ -121,10 +136,17 @@ export interface Seen {
 
 const WORST: readonly Reason[] = [
   'the tool failed',
+  'ran out of memory',
+  'stopped to leave memory for the others',
   'its server did not run',
   'above 80% of the maximum',
 ];
-const FAILED: readonly Reason[] = ['the tool failed', 'its server did not run'];
+const FAILED: readonly Reason[] = [
+  'the tool failed',
+  'ran out of memory',
+  'stopped to leave memory for the others',
+  'its server did not run',
+];
 
 const serverOf = ({ tool, conditions }: Measurement, option: string | undefined) =>
   JSON.stringify([tool, conditions.runtime, option]);
@@ -146,10 +168,11 @@ const placeOf = ({ task, conditions, step, load }: Measurement) =>
     'shareOfMaximum' in load ? { shareOfMaximum: load.shareOfMaximum } : load,
   ]);
 
-/** The slow queries have a server of their own, and the single calls a process without one. */
+/** The slow queries, the memory and the cold starts have servers of their own, and the single calls a process without one. */
 const isOfMainServer = (each: Measurement) =>
   !isSlowCase(each) &&
   !isSingleCall(each) &&
+  !hasOwnServers(each) &&
   each.step !== 'counting queries' &&
   each.step !== 'warm-up';
 
@@ -175,7 +198,11 @@ function findingsIn(run: Run): Findings {
     servers: new Set(warmUps.map(nameOf)),
     didNotRun: new Set(
       warmUps
-        .filter(({ missing }) => missing?.reason === 'the tool failed' && !missing.failedRequests)
+        .filter(
+          ({ missing }) =>
+            missing?.reason === 'ran out of memory' ||
+            (missing?.reason === 'the tool failed' && !missing.failedRequests),
+        )
         .map(nameOf),
     ),
   };
@@ -233,16 +260,18 @@ export const lastTwoWeeks = (nights: readonly Night[], date: string): Night[] =>
 
 /** Of these, the nights that belong to the newest series. */
 function seriesUpTo(nights: readonly Night[], date: string, find: Finder): Seen[] {
-  const all = lastTwoWeeks(nights, date).map((night) => seenIn(night, find(night.run)));
+  const all = lastTwoWeeks(comparableWithNewest(nights, date), date).map((night) =>
+    seenIn(night, find(night.run)),
+  );
   // The version of a build that couldn't be installed may not be known.
   const isKnown = ({ measurement }: Seen) => measurement && measurement.tool.version !== 'unknown';
   const newest = all.find(isKnown);
   if (!newest?.measurement) return all.filter(({ measurement }) => measurement);
   const series = seriesOf(newest.night.run, newest.measurement);
-  const belongs = (each: Seen) =>
-    each.measurement && isKnown(each)
-      ? seriesOf(each.night.run, each.measurement) === series
-      : surroundingsOf(each.night.run) === surroundingsOf(newest.night.run);
+  const belongs = ({ night, measurement, ...each }: Seen) =>
+    !measurement ||
+    !isKnown({ night, measurement, ...each }) ||
+    seriesOf(night.run, measurement) === series;
   // A night without any measurement of the tool says nothing about the time before the series began.
   const first = all.findLastIndex((each) => isKnown(each) && belongs(each));
   return all.slice(0, first + 1).filter(belongs);
@@ -540,16 +569,17 @@ export interface LastVerdict {
 
 /**
  * The newest verdict from before, which stands until there is a new one, such as after a release. Each night counts with
- * the versions and the limits that it had.
+ * the versions and the limits that it had. It doesn't stand once we changed a condition of ours.
  */
 export function lastVerdictBefore(
   nights: readonly Night[],
   date: string,
   ...how: [sides: Sides, kind: Kind, figure: Figure, limits?: typeof LIMITS]
 ): LastVerdict | undefined {
-  for (const night of upTo(nights, date)) {
+  const same = comparableWithNewest(nights, date);
+  for (const night of same) {
     if (night.date === date) continue;
-    const verdict = verdictOn(nights, night.date, ...how);
+    const verdict = verdictOn(same, night.date, ...how);
     if (verdict.ratio !== undefined) return { date: night.date, verdict };
   }
   return undefined;

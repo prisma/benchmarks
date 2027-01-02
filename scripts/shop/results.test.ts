@@ -52,6 +52,7 @@ const plan = {
   },
   aloneSeconds: 1,
   ...{
+    ...{ memoryLittleSeconds: 1, memorySteadySeconds: 1, memoryEverySeconds: 1, coldStarts: 1 },
     singleWarmUpSeconds: 1,
     singleSeconds: 1,
     caseWarmUpSeconds: 1,
@@ -421,6 +422,7 @@ test('the tables show a faster option after the main way, with its limit and CPU
     /whole traffic, maximum, 5 ms to the database \| 1234, app → 1234, app \| 1234, app → 1234, app/,
   );
   has(/whole traffic, maximum, 5 ms to the database \| 4\.00 → 2\.00 \| 4\.00 → 3\.00/);
+  assert.match(tables, /a request alone that writes: A commit in PostgreSQL waits until/);
   assert.match(tables, /with prepared queries sends "next order to pack" as without the option/);
 });
 
@@ -495,4 +497,23 @@ test('the tables show the queries, and divide the mean response time into its pa
   );
   assert.match(show(withOneMore), /^\| category, young shop \| 0, 0 \|$/m);
   assert.doesNotMatch(show(withOneMore), /Response time/);
+});
+
+test('below the slow queries, a note says where the wait for the log is, if one of them writes', () => {
+  const file = join(folder, 'slow.json');
+  const withSlowWays = { ...client, slowQueries: { slowWaysIn: 'slow-ways.ts' } };
+  const slow = measured(withSlowWays, 1)
+    .filter(({ step }) => step === 'slow queries')
+    .map((each) => ({
+      ...each,
+      ...(each.figures && { figures: { ...each.figures, databaseMsPerRequest: 0.25 } }),
+    }));
+  const tablesWith = (name: string) => {
+    writeRun(file, { ...run, measurements: slow.filter(({ task }) => task.name === name) });
+    return tablesOf(readRun(file));
+  };
+  const note = /Neither the CPU time nor the time in the database includes that/;
+  assert.match(tablesWith('add new products'), note);
+  assert.match(tablesWith('sales by day'), /^Slow queries, each way alone/m);
+  assert.doesNotMatch(tablesWith('sales by day'), note);
 });

@@ -14,6 +14,7 @@ import {
   nightOf,
   PLANTED,
   releaseOf,
+  withMinWalWriteMs,
   without,
 } from './made-nights.ts';
 import { markdownOf, WORDS } from './markdown.ts';
@@ -146,6 +147,10 @@ function missingIn(text: string, value: unknown, path = ''): string[] {
 for (const [name, nights] of [
   ['one real night', [nightOf(1, [], { sqlTexts })]],
   ['ten made nights', NIGHTS],
+  [
+    "a night with the wait for PostgreSQL's log",
+    [nightOf(1, [withMinWalWriteMs(1)], { sqlTexts })],
+  ],
 ] as const) {
   test(`${name}: all that the data hold stands in the text, and nothing by others in either`, () => {
     const answers = allAnswers(nights);
@@ -363,6 +368,28 @@ test('a false id in a file does not show SQL that somebody has read', () => {
   const swapped = nightOf(1, [], { sqlTexts: { ...texts, [id]: other } });
   assert.ok(texts[id]);
   assert.ok(!shownIn(swapped).includes(id));
+});
+
+test("where a figure holds the wait for PostgreSQL's log, the text says so, and only there", () => {
+  const textOf = (address: string, ...changes: Change[]) =>
+    markdownOf(answer([nightOf(1, changes)], address, SOURCES));
+  const alone = textOf(CHECKOUT, withMinWalWriteMs(1));
+  assert.match(
+    alone,
+    /\*\*Conditions:.*A commit in PostgreSQL waits.* each such write take at least 1 ms, as on a network disk/,
+  );
+  assert.match(alone, /"Not explained" includes about 1 ms in which the commit waits/);
+  assert.match(alone, /About the maximum: A commit in PostgreSQL waits until/);
+  const most = CHECKOUT.replace(/alone$/, 'alone-maximum');
+  assert.match(
+    textOf(most, withMinWalWriteMs(1)),
+    /With a slower disk, this maximum would be lower/,
+  );
+  const whole = textOf(MAXIMUM, withMinWalWriteMs(1));
+  assert.match(whole, /each such write take at least 1 ms, as on a network disk/);
+  assert.doesNotMatch(whole, /With a slower disk|"Not explained" includes/);
+  // Results from before we added the delay don't name a length.
+  for (const address of [CHECKOUT, most]) assert.doesNotMatch(textOf(address), /write-ahead log/);
 });
 
 test('at another load for each tool, the first sentence says so, with each load', () => {

@@ -95,3 +95,11 @@ export const limitedBy =
       figures: { ...each.figures, machine: { ...machine, busyCores, connections } },
     };
   };
+
+/** Where queries are counted, nothing is timed, so the records don't name a length. */
+export const withMinWalWriteMs =
+  (minWalWriteMs: number): Change =>
+  (each) =>
+    each.step === 'counting queries'
+      ? undefined
+      : { ...each, conditions: { ...each.conditions, minWalWriteMs } };

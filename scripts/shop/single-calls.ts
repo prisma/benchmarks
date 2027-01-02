@@ -19,7 +19,7 @@ import {
   LONGEST_ERROR,
   REQUEST_TIMEOUT_SECONDS,
   ToolFailed,
-  withMemoryLimit,
+  watchMemoryOf,
 } from './clients.ts';
 import { countsOf } from './counts.ts';
 import type { FilledShops, FreshDatabase, MeasuredDatabase, Size } from './database.ts';
@@ -42,6 +42,7 @@ import {
   SINGLE_CALLS,
   withoutFigures,
 } from './results.ts';
+import { withMemoryLimit } from './server-slice.ts';
 import {
   CONNECTIONS,
   describe,
@@ -84,6 +85,8 @@ export function startCaller(
   process.env['SHOP_DATABASE_URL'] = databaseUrl;
   process.env['SHOP_OF_CALLS'] = JSON.stringify({ customers, products } satisfies ShopOfCalls);
   const { command } = singleCalls;
+  // Not awaited, because its count begins long before the program could need much memory.
+  const errorOf = watchMemoryOf(limits);
   const { stdin, stdout, ended, failure, stop } = start(
     `The single calls of ${name}`,
     limits?.cores ?? [],
@@ -92,9 +95,10 @@ export function startCaller(
   // Whoever waits for a reply hears that the process is gone.
   stdin.on('error', () => {});
   let isRunning = true;
-  const end = ended.then((how) => {
+  const end = ended.then(async (how) => {
     isRunning = false;
-    return new ToolFailed(failure(how ?? 'ended by itself').message.slice(-LONGEST_ERROR));
+    const message = failure(how ?? 'ended by itself').message.slice(-LONGEST_ERROR);
+    return (await errorOf)(how ?? '', message);
   });
   const replies = createInterface({ input: stdout })[Symbol.asyncIterator]();
   let broken: ToolFailed | undefined;
@@ -218,7 +222,9 @@ const MOST_CALLS: Partial<Record<KindName, number>> = {
   'create 1 product': 100_000,
   'upsert 1 product': 100_000,
   'create 100 products': 1_000,
-  // These get slower with each call, because the next ones pass the rows that are gone. So all tools make as many.
+  // These get slower with each call, because the next ones pass the rows that are gone. So with ten under way, all tools
+  // make as many. One at a time, each call waits for PostgreSQL's log, and no tool makes this many in the time that it has.
+  // A fast one then makes more of them than a slow one, which changes its median by under 3%.
   'delete 1 product': 5_000,
   'take the next open order': 5_000,
 };

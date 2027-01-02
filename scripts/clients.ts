@@ -1,5 +1,5 @@
-import { once } from 'node:events';
 import { join } from 'node:path';
+import type { Readable } from 'node:stream';
 import { setTimeout } from 'node:timers/promises';
 import { type Build, readManifest, root } from './builds.ts';
 import { run, start } from './processes.ts';
@@ -53,17 +53,36 @@ export interface Server {
   stop(): void;
 }
 
-/** Starts an app that prints the port on which it listens, and waits for that. */
-export async function startApp(name: string, cores: number[], command: string[]) {
+const portPrintedOn = (stdout: Readable, onOutput?: (text: string) => void) =>
+  new Promise<string>((resolve) => {
+    let printed: string | undefined = '';
+    stdout.on('data', (data) => {
+      onOutput?.(String(data));
+      if (printed === undefined) return;
+      printed += data;
+      const port = /^(\d+)\r?\n/m.exec(printed)?.[1];
+      if (port === undefined) return;
+      printed = undefined;
+      resolve(port);
+    });
+  });
+
+/** Starts an app that prints the port on which it listens, on a line of its own, and waits for that. */
+export async function startApp(
+  name: string,
+  cores: number[],
+  command: string[],
+  onOutput?: (text: string) => void,
+) {
   const { pid, stdout, ended, failure, stop } = start(name, cores, command);
   const port = await Promise.race([
-    once(stdout, 'data').then(String),
+    portPrintedOn(stdout, onOutput),
     ended.then((how) => Promise.reject(failure(`did not start: it ${how ?? 'ended'}`))),
     setTimeout(START_TIMEOUT_MS, undefined, { ref: false }).then(() =>
       Promise.reject(failure('did not start in time')),
     ),
   ]);
-  return { url: `http://127.0.0.1:${port.trim()}`, pid, ended, failure, stop };
+  return { url: `http://127.0.0.1:${port}`, pid, ended, failure, stop };
 }
 
 export async function startServer({ name, folder, app }: Client, cores: number[]): Promise<Server> {

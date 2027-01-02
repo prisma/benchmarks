@@ -180,6 +180,22 @@ test('a text by others keeps its lines, ends with a mark if it was cut, and cann
   }
 });
 
+test('how long a write of the log took is read, and a text in its place is refused', () => {
+  const withLog = (minWalWriteMs: unknown, measuredCommitMs: unknown) => {
+    const run = JSON.parse(REAL);
+    run.measuredCommitMs = measuredCommitMs;
+    run.measurements[0].conditions.minWalWriteMs = minWalWriteMs;
+    return read(JSON.stringify(run));
+  };
+  const run = withLog(1, 1.15);
+  assert.deepEqual(
+    [run.measurements[0]?.conditions.minWalWriteMs, run.measuredCommitMs],
+    [1, 1.15],
+  );
+  assert.throws(() => withLog('1', 1.15), /minWalWriteMs/);
+  assert.throws(() => withLog(1, 'PLANTED'), /measuredCommitMs/);
+});
+
 test('a field that nobody knows is refused in every object', () => {
   const objects = kinds.filter((place) => {
     const value = valueAt(root, place);

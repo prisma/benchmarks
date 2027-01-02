@@ -9,6 +9,7 @@ import {
   foreignText,
   INDEXES,
   type Measurement,
+  type MemoryAt,
   type Missing,
   type Observed,
   type Queries,
@@ -185,6 +186,7 @@ const queries = object<Queries>({
 });
 
 type Machine = NonNullable<Figures['machine']>;
+const memoryOverTime = list(object<MemoryAt>({ second: number, mb: number }));
 /** Also for a step in which too many requests failed. */
 const observedFields: Fields<Observed> = {
   responseTimes: optional(counts),
@@ -210,6 +212,9 @@ const observedFields: Fields<Observed> = {
       measuredRoundTripMs: pair(number),
     }),
   ),
+  memoryOverTime: optional(memoryOverTime),
+  memoryInUse: optional(memoryOverTime),
+  sharedCoreBusy: optional(number),
 };
 const figures = object<Figures>({
   perSecond: optional(number),
@@ -227,6 +232,8 @@ const figures = object<Figures>({
   ),
   databaseMsPerRequest: optional(number),
   highestMemoryMb: optional(number),
+  memoryMb: optional(number),
+  firstAnswersMs: optional(list(number)),
 });
 
 type Conditions = Measurement['conditions'];
@@ -244,6 +251,7 @@ const conditions = object<Conditions>({
   connections: count,
   serverCores: optional(count),
   serverMemoryGb: optional(number),
+  minWalWriteMs: optional(number),
   taskSize: optional(
     object<NonNullable<Conditions['taskSize']>>({
       name: oneOf(TASK_SIZES),
@@ -324,6 +332,7 @@ const run = object<Run>({
     engine: whole(String.raw`(docker|podman) \d{1,4}(\.\d{1,4}){1,3}`),
     network: oneOf(['none', 'pasta', 'slirp4netns', 'bridge', 'default', 'host']),
   }),
+  measuredCommitMs: optional(number),
   clientOrder: atLeastOne(clientName),
   packages: map(
     whole(TOOL),
@@ -336,6 +345,7 @@ const run = object<Run>({
       object<SuppliesUsed[string]>({ young: optional(supplies), grown: optional(supplies) }),
     ),
   ),
+  isUnfinished: optional(oneOf([true, false])),
   measurements: atLeastOne(measurement),
 });
 

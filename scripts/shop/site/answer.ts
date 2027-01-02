@@ -41,6 +41,7 @@ import {
   type Verdict,
   verdictOn,
 } from '../verdicts.ts';
+import { isWritingShopRequest, noteOnMaximum, noteOnNotExplained } from '../wal-notes.ts';
 import { cutCode } from './code.ts';
 import type {
   Answer,
@@ -1013,18 +1014,31 @@ export class Answers {
     const kept = isWhole ? this.#keptInMainWay([place]) : undefined;
     const maximum = this.#maximumOfWays(place, shown);
     const shares = this.#task(place).sharesPercent ?? {};
+    const conditions = this.#conditions([place]);
+    const part = this.#part(place);
+    const timeParts = view.step === 'alone, little traffic' ? this.#timeParts(place) : [];
+    const atOtherConditions = this.#atOtherConditions(place);
+    const ms = isWritingShopRequest(task) ? conditions.minWalWriteMs : undefined;
+    const hasMaximum =
+      [...part.figures, ...(maximum?.figures ?? [])].some((each) => each.requestsPerSecond) ||
+      atOtherConditions.some(({ figure }) => figure === 'requestsPerSecond');
+    const walNotes = ms !== undefined && {
+      ...(hasMaximum && { maximum: noteOnMaximum(ms) }),
+      ...(timeParts.length > 0 && { notExplained: noteOnNotExplained(ms, '"Not explained"') }),
+    };
     return {
       kind: 'view',
       ...this.#head(address, [place]),
       ...{
         view: viewText(view, isWhole),
         task: this.#task(place),
-        conditions: this.#conditions([place]),
+        conditions,
       },
-      ...this.#part(place),
+      ...part,
       ...(maximum && { maximum }),
       ...(kept?.length && { keptInMainWay: kept }),
-      timeParts: view.step === 'alone, little traffic' ? this.#timeParts(place) : [],
+      timeParts,
+      ...(walNotes && { walNotes }),
       queries,
       code: this.#code(place, isWhole ? (Object.keys(shares) as Task[]) : [task]),
       sql: this.#sql(queries),
@@ -1039,7 +1053,7 @@ export class Answers {
             }
           : null,
       calculated: this.#calculated(place),
-      atOtherConditions: this.#atOtherConditions(place),
+      atOtherConditions,
       ...this.#foot(task, view, leftOut),
     };
   }

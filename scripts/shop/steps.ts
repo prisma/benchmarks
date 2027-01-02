@@ -7,6 +7,7 @@ import type { Problem } from './answers.ts';
 import { indexesOf, type SlowCase, slowCasesOf } from './cases.ts';
 import {
   type Client,
+  RanOutOfMemory,
   REQUEST_TIMEOUT_SECONDS,
   type ShopServer,
   ToolFailed,
@@ -17,6 +18,7 @@ import type { FreshDatabase, MeasuredDatabase, Size, WithFreshDatabase } from '.
 import { type LoadResult, send } from './load.ts';
 import { measureRoundTrip } from './network.ts';
 import { DELAY_THRESHOLD_MS, pausesOf } from './pauses.ts';
+import { MIN_WAL_WRITE_MS } from './postgres-settings.ts';
 import {
   type FailedRequests,
   type Figures,
@@ -27,6 +29,7 @@ import {
   type Observed,
   plainTextOf,
   SINGLE_CALLS,
+  STOPPED_WHILE_BUSY,
   type Step,
   type Supplies,
   type SuppliesUsed,
@@ -65,9 +68,10 @@ const WHOLE_TRAFFIC = { name: 'whole traffic', version: 2 } as const;
 
 export function missingAfter(error: unknown): Missing {
   const details = foreignText(error instanceof Error ? error.message : String(error));
+  if (error instanceof StoppedWhileBusy) return { reason: 'not measured', details };
   if (!(error instanceof ToolFailed)) return { reason: 'the test failed', details };
   return {
-    reason: 'the tool failed',
+    reason: error instanceof RanOutOfMemory ? 'ran out of memory' : 'the tool failed',
     details,
     ...(error.failedRequests && { failedRequests: error.failedRequests }),
     ...(error instanceof TooManyFailed && error.observed && { observed: error.observed.inAll }),
@@ -76,7 +80,7 @@ export function missingAfter(error: unknown): Missing {
 
 type Failures = Pick<LoadResult, 'kind' | 'failedKinds' | 'firstFailure'>;
 
-function countFailed(
+export function countFailed(
   { kind, failedKinds, firstFailure }: Failures,
   wanted?: number,
 ): FailedRequests {
@@ -156,6 +160,11 @@ export interface Plan {
   /** For the calls without a web server: all kinds together, and then each by itself, in each of its two ways. */
   readonly singleWarmUpSeconds: number;
   readonly singleSeconds: number;
+  /** For the memory of all servers at the same time: with little traffic, and then with steady traffic. */
+  readonly memoryLittleSeconds: number;
+  readonly memorySteadySeconds: number;
+  readonly memoryEverySeconds: number;
+  readonly coldStarts: number;
 }
 
 export interface PlannedStep {
@@ -366,7 +375,7 @@ const leftOutBecause = (why: string): Missing => ({
 
 const measuresOneRequest = (step: Step) =>
   step.startsWith('alone') ||
-  ['slow queries', 'single calls', 'counting queries'].some((one) => one === step);
+  ['slow queries', 'single calls', 'counting queries', 'cold start'].some((one) => one === step);
 
 type Description = Omit<Measurement, 'start' | 'figures' | 'missing'>;
 
@@ -381,7 +390,7 @@ export function describe(
   const { runtime, requestsWithOptionOnlyAlone } = client;
   const { name, version, build, commit } = client.tool;
   const { customers, ordersPerCustomer, products, reviewsPerProduct } = sizes[shopName];
-  const isAlone = measuresOneRequest(step);
+  const isAlone = measuresOneRequest(step) || (step === 'memory' && requests.length === 1);
   const rest = {
     way: way ?? {
       ...client.way,
@@ -398,6 +407,7 @@ export function describe(
         openOrders: sizes[shopName].openOrders,
       },
       ...{ connections: CONNECTIONS, serverCores: 1, serverMemoryGb: SERVER_MEMORY_GB },
+      minWalWriteMs: MIN_WAL_WRITE_MS,
       requestTimeoutSeconds: REQUEST_TIMEOUT_SECONDS,
     },
     ...{ step, load, seconds },
@@ -415,7 +425,7 @@ export function describe(
   if (only !== undefined && isAlone) return [only];
   const shares = Object.fromEntries(requests.map((each) => [each.name, each.share]));
   const whole = { task: { ...WHOLE_TRAFFIC, shares }, ...rest };
-  return step === 'warm-up' ? [whole] : [whole, ...single];
+  return step === 'warm-up' || step === 'memory' ? [whole] : [whole, ...single];
 }
 
 const loadOf = ({ load }: PlannedStep, maximum: number | undefined): Measurement['load'] =>
@@ -503,7 +513,8 @@ type TimedFigures = Figures & { readonly perSecond: number };
 /** What measures the steps of one server, in the copies of the shops that were opened with `open`. */
 async function measuringOf(setting: MeasuringOptions) {
   const { client, shop, database, generator, loadCore, plan, id } = setting;
-  if (!isRunning(shop.pid)) throw new ToolFailed(await shop.howItEnded());
+  if (serversStoppedWhileBusy.has(shop)) throw new StoppedWhileBusy();
+  if (!isRunning(shop.pid)) throw await shop.howItEnded();
   const readServer = cpuReaderOf(shop.pid);
   const readDatabase = cpuReaderOf(database.pid);
   const opened = async ({ database }: FreshDatabase, name: ShopName) => {
@@ -562,7 +573,7 @@ async function measuringOf(setting: MeasuringOptions) {
     const sent = await send(generator, [loadCore], server.url, traffic, load, longest).finally(() =>
       stopWatching(),
     );
-    if (!isRunning(shop.pid)) throw new ToolFailed(await shop.howItEnded());
+    if (!isRunning(shop.pid)) throw await shop.howItEnded();
     const failed = failuresIn(sent, undefined, { showsFailures });
     const tooMany = failed instanceof TooManyFailed;
     const answers = sent.end.length;
@@ -638,8 +649,6 @@ async function measuringOf(setting: MeasuringOptions) {
 
   const measurements: Measurement[] = [];
   let maximum: number | undefined;
-  const oldWorkIsDone = async () =>
-    isRunning(shop.pid) && (await waitUntilIdle(Object.values(shops).map(({ server }) => server)));
   const measureAll = async (steps: readonly PlannedStep[]) => {
     let failedPreparation: Missing | undefined;
     for (const planned of steps) {
@@ -651,7 +660,10 @@ async function measuringOf(setting: MeasuringOptions) {
         skip(leftOutBecause(planned.leftOut));
         continue;
       }
-      const isIdle = await oldWorkIsDone();
+      const isIdle = await waitUntilFinished(
+        shop,
+        Object.values(shops).map(({ server }) => server),
+      );
       if (planned.onlyPrepares) {
         // If the tool fails here, it fails in the next steps, too, and they say so.
         if (isKnown(load) && isRunning(shop.pid)) {
@@ -669,7 +681,11 @@ async function measuringOf(setting: MeasuringOptions) {
       if (!isRunning(shop.pid)) {
         skip({
           reason: 'not measured',
-          details: foreignText('The server had ended in an earlier step.'),
+          details: foreignText(
+            serversStoppedWhileBusy.has(shop)
+              ? STOPPED_WHILE_BUSY
+              : 'The server had ended in an earlier step.',
+          ),
         });
         continue;
       }
@@ -728,7 +744,7 @@ async function measuringOf(setting: MeasuringOptions) {
   };
   const suppliesUsed = () =>
     Object.fromEntries(Object.entries(shops).map(([name, { stock }]) => [name, stock.used()]));
-  return { open, measureAll, oldWorkIsDone, measurements, suppliesUsed };
+  return { open, measureAll, measurements, suppliesUsed };
 }
 
 export async function measureSteps({
@@ -737,15 +753,14 @@ export async function measureSteps({
   noteSupplies,
   ...setting
 }: MeasureStepsOptions): Promise<Measurement[]> {
-  const { open, measureAll, oldWorkIsDone, measurements, suppliesUsed } =
-    await measuringOf(setting);
+  const { open, measureAll, measurements, suppliesUsed } = await measuringOf(setting);
   await open(grown, 'grown');
   const steps = stepsOf(setting.plan, setting.client);
   const firstInYoung = steps.findIndex(({ shopName }) => shopName === 'young');
   try {
     await measureAll(steps.slice(0, firstInYoung));
     // `withYoung` asks the server questions first, and it could answer them too late while it is busy.
-    await oldWorkIsDone();
+    await finishOrStop(setting.shop, setting.shop);
     await withYoung(async (young) => {
       await open(young, 'young');
       await measureAll(steps.slice(firstInYoung));
@@ -802,6 +817,70 @@ export async function waitUntilIdle(
     await setTimeout(everyMs);
   }
   return false;
+}
+
+class StoppedWhileBusy extends Error {
+  constructor() {
+    super(STOPPED_WHILE_BUSY);
+  }
+}
+const serversStoppedWhileBusy = new WeakSet<ShopServer>();
+/** Servers that didn't finish in time. Until one has, each wait before a step is short, or it could hold up a run for hours. */
+const slowToFinish = new WeakSet<ShopServer>();
+
+interface Patience {
+  readonly seconds?: number;
+  readonly secondsAfterTimeout?: number;
+}
+
+/** Waits until a server has worked off all requests to some of its shops, and returns whether it did so in time. False if its process has ended. */
+export async function waitUntilFinished(
+  server: ShopServer,
+  shops: readonly Pick<ShopServer, 'ask'>[],
+  { seconds = 60, secondsAfterTimeout = 5 }: Patience = {},
+): Promise<boolean> {
+  if (!isRunning(server.pid)) return false;
+  const isIdle = await waitUntilIdle(shops, {
+    seconds: slowToFinish.has(server) ? secondsAfterTimeout : seconds,
+  });
+  if (isIdle) slowToFinish.delete(server);
+  else slowToFinish.add(server);
+  return isIdle;
+}
+
+/**
+ * Waits until a server has finished its work, and stops it if that takes too long. Its figures so far stay, and its
+ * remaining steps are not measured. That costs so much that a server always gets the whole time here.
+ */
+async function finishOrStop(server: ShopServer, shop: Pick<ShopServer, 'ask'>, seconds = 60) {
+  const patience = { seconds, secondsAfterTimeout: seconds };
+  if ((await waitUntilFinished(server, [shop], patience)) || !isRunning(server.pid)) return;
+  console.error(
+    `  ${server.client.name}: ${STOPPED_WHILE_BUSY} Its remaining steps are not measured.`,
+  );
+  serversStoppedWhileBusy.add(server);
+  server.stop();
+  await server.howItEnded();
+}
+
+/**
+ * Copies of the shops for one server. The next copy of a shop takes the place of the one before, and dropping a database
+ * ends a server on `pg` that still works with it. Right figures would then become a failure of the tool. So after each use,
+ * this waits until the server has finished its work there, and stops it if it doesn't.
+ */
+export function shopsThatWaitFor(
+  server: ShopServer,
+  shops: Readonly<Record<ShopName, WithFreshDatabase>>,
+  seconds?: number,
+): Record<ShopName, WithFreshDatabase> {
+  const copiesOf =
+    (withCopy: WithFreshDatabase, shop: ShopServer): WithFreshDatabase =>
+    (use) =>
+      withCopy((fresh) => use(fresh).finally(() => finishOrStop(server, shop, seconds)));
+  return {
+    grown: copiesOf(shops.grown, server),
+    young: copiesOf(shops.young, youngShopOf(server)),
+  };
 }
 
 /** Asks the server again and again how many of its connections are in use, until it is stopped. */

@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isSingleCall, type Measurement, type Run, type Way } from '../results.ts';
+import {
+  isSingleCall,
+  type Measurement,
+  type Run,
+  STOPPED_WHILE_BUSY,
+  type Way,
+} from '../results.ts';
 import { measurementsWithoutFigures } from '../steps.ts';
 import { clients, measured, missing, night, plan, without } from './example.ts';
 import { isComplete, lastNightProblem, nightProblemsOf, page } from './page.ts';
@@ -27,6 +33,9 @@ test('a missing night, one that ended early, and none at all are noticed', () =>
   assert.deepEqual(nightProblemsOf(night(measured(latest))), [
     'it ended early: 1 of 3 servers were measured',
   ]);
+  const stopped = { ...good, isUnfinished: true };
+  assert.ok(!isComplete(stopped));
+  assert.match(nightProblemsOf(stopped).join(), /^it ended early: every server was measured, but/);
   assert.match(lastNightProblem(undefined, morning) ?? '', /no results of a night/);
 });
 
@@ -70,6 +79,25 @@ test('counting the queries and measuring can fail apart from each other', () => 
     nightWith({ ...rest, figures: { queries } }, ...measured(first)).join(),
     /^The queries of .* or the records that they returned, .*for "whole traffic"$/,
   );
+});
+
+test('a night in which a server was stopped while it was busy is not complete', () => {
+  const [first, ...others] = clients;
+  const isLost = ({ task, step }: Measurement) =>
+    task.name === 'checkout' && step === 'alone, maximum';
+  const lost = without(first, missing('not measured', STOPPED_WHILE_BUSY)).filter(isLost);
+  const rest = measured(first).filter((each) => !isLost(each));
+  const run = night([...rest, ...lost, ...others.flatMap(measured)]);
+  assert.equal(lost.length, 1);
+  assert.deepEqual(nightProblemsOf(run), [
+    `${first?.name} was still busy with old requests after a minute, so its server was stopped. It has no figures for what was left of "checkout"`,
+  ]);
+  const withoutAny = without(first, missing('not measured', STOPPED_WHILE_BUSY));
+  const calls = measured(first).filter(isSingleCall);
+  const ofServer = withoutAny.filter((each) => !isSingleCall(each));
+  assert.deepEqual(nightProblemsOf(night([...ofServer, ...calls, ...others.flatMap(measured)])), [
+    `${first?.name} has no figures, because its server was still busy with old requests after a minute, so it was stopped`,
+  ]);
 });
 
 test('the single calls of a tool do not hide that its server failed, nor does the server hide them', () => {
