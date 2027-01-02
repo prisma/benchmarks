@@ -18,7 +18,7 @@ import type { FreshDatabase, MeasuredDatabase, Size, WithFreshDatabase } from '.
 import { type LoadResult, send } from './load.ts';
 import { measureRoundTrip } from './network.ts';
 import { DELAY_THRESHOLD_MS, pausesOf } from './pauses.ts';
-import { LOG_WRITE_MS } from './postgres-settings.ts';
+import { MIN_WAL_WRITE_MS } from './postgres-settings.ts';
 import {
   type FailedRequests,
   type Figures,
@@ -29,6 +29,7 @@ import {
   type Observed,
   plainTextOf,
   SINGLE_CALLS,
+  STOPPED_WHILE_BUSY,
   type Step,
   type Supplies,
   type SuppliesUsed,
@@ -406,7 +407,7 @@ export function describe(
         openOrders: sizes[shopName].openOrders,
       },
       ...{ connections: CONNECTIONS, serverCores: 1, serverMemoryGb: SERVER_MEMORY_GB },
-      logWriteMs: LOG_WRITE_MS,
+      minWalWriteMs: MIN_WAL_WRITE_MS,
       requestTimeoutSeconds: REQUEST_TIMEOUT_SECONDS,
     },
     ...{ step, load, seconds },
@@ -512,7 +513,7 @@ type TimedFigures = Figures & { readonly perSecond: number };
 /** What measures the steps of one server, in the copies of the shops that were opened with `open`. */
 async function measuringOf(setting: MeasuringOptions) {
   const { client, shop, database, generator, loadCore, plan, id } = setting;
-  if (stoppedWhileBusy.has(shop)) throw new StoppedWhileBusy();
+  if (serversStoppedWhileBusy.has(shop)) throw new StoppedWhileBusy();
   if (!isRunning(shop.pid)) throw await shop.howItEnded();
   const readServer = cpuReaderOf(shop.pid);
   const readDatabase = cpuReaderOf(database.pid);
@@ -659,7 +660,7 @@ async function measuringOf(setting: MeasuringOptions) {
         skip(leftOutBecause(planned.leftOut));
         continue;
       }
-      const isIdle = await hasFinished(
+      const isIdle = await waitUntilFinished(
         shop,
         Object.values(shops).map(({ server }) => server),
       );
@@ -681,8 +682,8 @@ async function measuringOf(setting: MeasuringOptions) {
         skip({
           reason: 'not measured',
           details: foreignText(
-            stoppedWhileBusy.has(shop)
-              ? new StoppedWhileBusy().message
+            serversStoppedWhileBusy.has(shop)
+              ? STOPPED_WHILE_BUSY
               : 'The server had ended in an earlier step.',
           ),
         });
@@ -820,43 +821,44 @@ export async function waitUntilIdle(
 
 class StoppedWhileBusy extends Error {
   constructor() {
-    super(
-      'The server was still busy with old requests long after they had been sent, so it was stopped.',
-    );
+    super(STOPPED_WHILE_BUSY);
   }
 }
-const stoppedWhileBusy = new WeakSet<ShopServer>();
-/** Servers that didn't finish in time once. Each later wait for one of them is short, or it could hold up a run for hours. */
+const serversStoppedWhileBusy = new WeakSet<ShopServer>();
+/** Servers that didn't finish in time. Until one has, each wait before a step is short, or it could hold up a run for hours. */
 const slowToFinish = new WeakSet<ShopServer>();
 
 interface Patience {
   readonly seconds?: number;
-  readonly secondsOnceSlow?: number;
+  readonly secondsAfterTimeout?: number;
 }
 
-/** Whether a server has worked off all requests to some of its shops. This waits for it, and a server that has ended has not. */
-export async function hasFinished(
+/** Waits until a server has worked off all requests to some of its shops, and returns whether it did so in time. False if its process has ended. */
+export async function waitUntilFinished(
   server: ShopServer,
   shops: readonly Pick<ShopServer, 'ask'>[],
-  { seconds = 60, secondsOnceSlow = 5 }: Patience = {},
+  { seconds = 60, secondsAfterTimeout = 5 }: Patience = {},
 ): Promise<boolean> {
   if (!isRunning(server.pid)) return false;
   const isIdle = await waitUntilIdle(shops, {
-    seconds: slowToFinish.has(server) ? secondsOnceSlow : seconds,
+    seconds: slowToFinish.has(server) ? secondsAfterTimeout : seconds,
   });
-  if (!isIdle) slowToFinish.add(server);
+  if (isIdle) slowToFinish.delete(server);
+  else slowToFinish.add(server);
   return isIdle;
 }
 
-/** What is left to measure on a server that is stopped here is then not measured, and its figures so far stay. */
-async function finishOrStop(
-  server: ShopServer,
-  shop: Pick<ShopServer, 'ask'>,
-  patience?: Patience,
-) {
-  if ((await hasFinished(server, [shop], patience)) || !isRunning(server.pid)) return;
-  console.error(`  ${new StoppedWhileBusy().message} What is left is not measured.`);
-  stoppedWhileBusy.add(server);
+/**
+ * Waits until a server has finished its work, and stops it if that takes too long. Its figures so far stay, and its
+ * remaining steps are not measured. That costs so much that a server always gets the whole time here.
+ */
+async function finishOrStop(server: ShopServer, shop: Pick<ShopServer, 'ask'>, seconds = 60) {
+  const patience = { seconds, secondsAfterTimeout: seconds };
+  if ((await waitUntilFinished(server, [shop], patience)) || !isRunning(server.pid)) return;
+  console.error(
+    `  ${server.client.name}: ${STOPPED_WHILE_BUSY} Its remaining steps are not measured.`,
+  );
+  serversStoppedWhileBusy.add(server);
   server.stop();
   await server.howItEnded();
 }
@@ -864,17 +866,17 @@ async function finishOrStop(
 /**
  * Copies of the shops for one server. The next copy of a shop takes the place of the one before, and dropping a database
  * ends a server on `pg` that still works with it. Right figures would then become a failure of the tool. So after each use,
- * this waits until the server has finished its work there.
+ * this waits until the server has finished its work there, and stops it if it doesn't.
  */
-export function copiesFor(
+export function shopsThatWaitFor(
   server: ShopServer,
   shops: Readonly<Record<ShopName, WithFreshDatabase>>,
-  patience?: Patience,
+  seconds?: number,
 ): Record<ShopName, WithFreshDatabase> {
   const copiesOf =
     (withCopy: WithFreshDatabase, shop: ShopServer): WithFreshDatabase =>
     (use) =>
-      withCopy((fresh) => use(fresh).finally(() => finishOrStop(server, shop, patience)));
+      withCopy((fresh) => use(fresh).finally(() => finishOrStop(server, shop, seconds)));
   return {
     grown: copiesOf(shops.grown, server),
     young: copiesOf(shops.young, youngShopOf(server)),

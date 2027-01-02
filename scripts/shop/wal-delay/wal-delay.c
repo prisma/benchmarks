@@ -1,6 +1,6 @@
 /*
- * Every fdatasync takes at least LOG_WRITE_US microseconds, as on a slower disk. Linux loads this into PostgreSQL before
- * the program's own libraries (LD_PRELOAD), so it stands in for the usual function. PostgreSQL calls that one to make its
+ * Every fdatasync takes at least MIN_WAL_WRITE_US microseconds, as on a slower disk. Linux loads this into PostgreSQL before
+ * the program's own libraries (LD_PRELOAD), so PostgreSQL calls this function instead of the usual one. It does so to make its
  * write-ahead log safe, and for nothing else that a request waits for.
  */
 #define _GNU_SOURCE
@@ -16,7 +16,7 @@ int fdatasync(int fd) {
   clock_gettime(CLOCK_MONOTONIC, &end);
   if (!real) real = (int (*)(int))dlsym(RTLD_NEXT, "fdatasync");
   if (delay < 0) {
-    const char *us = getenv("LOG_WRITE_US");
+    const char *us = getenv("MIN_WAL_WRITE_US");
     delay = us ? atol(us) : 0;
   }
   int result = real(fd), error = errno;

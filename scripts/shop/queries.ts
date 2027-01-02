@@ -385,7 +385,7 @@ export function recordOfCounting(
   const {
     serverCores: _cores,
     serverMemoryGb: _memory,
-    logWriteMs: _write,
+    minWalWriteMs: _write,
     ...conditions
   } = record.conditions;
   return { ...record, conditions };

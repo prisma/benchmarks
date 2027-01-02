@@ -192,8 +192,8 @@ export interface ViewAnswer extends Head, Part, Foot {
     readonly appCpuMs: number;
     readonly notExplainedMs: number;
   }[];
-  /** Of a task that writes: what the wait for PostgreSQL's log does to a maximum that is shown, and to the time that is not explained. */
-  readonly logNotes?: { readonly maximum?: string; readonly notExplained?: string };
+  /** Only of a task that writes: sentences on what the wait for PostgreSQL's log does to a maximum, if one is shown, and to the time that is not explained. */
+  readonly walNotes?: { readonly maximum?: string; readonly notExplained?: string };
   readonly queries: readonly {
     readonly tool: Tool;
     readonly way: ShownWay;

@@ -5,11 +5,12 @@ import { output, root } from '../builds.ts';
 import { findEngine } from '../container.ts';
 import { run } from '../processes.ts';
 
-interface Building {
+interface BuildOptions {
   /** Such as `the load generator, which downloads Go the first time`. */
   readonly what: string;
-  /** What its file is called in `.builds`, before and after the hash of all that it is made from. */
-  readonly name: readonly [start: string, end: string];
+  /** The file in `.builds` is called `<prefix>-<hash><suffix>`. The hash covers all that it is made from. */
+  readonly prefix: string;
+  readonly suffix?: string;
   readonly image: string;
   /** A folder of this repository, and the files in it that are compiled. */
   readonly source: string;
@@ -22,17 +23,18 @@ interface Building {
 /** Builds a program of our own in a container without network, unless it is there, and returns its path. */
 export async function buildInContainer({
   what,
-  name: [start, end],
+  prefix,
+  suffix = '',
   image,
   source,
   files,
   environment = [],
   command,
-}: Building): Promise<string> {
+}: BuildOptions): Promise<string> {
   const folder = join(root, source);
   const hash = createHash('sha256').update(JSON.stringify([image, process.arch, command('')]));
   for (const file of files) hash.update(readFileSync(join(folder, file)));
-  const name = `${start}-${hash.digest('hex').slice(0, 12)}${end}`;
+  const name = `${prefix}-${hash.digest('hex').slice(0, 12)}${suffix}`;
   const path = join(output, name);
   if (existsSync(path)) return path;
   console.error(`Building ${what}`);

@@ -5,7 +5,6 @@
  */
 import { quantile } from '../../report.ts';
 import { quantileOf, sizeOf } from '../counts.ts';
-import { isWritingTask, noteOnMaximum, noteOnRest } from '../log-writes.ts';
 import {
   type Measurement,
   plainTextOf,
@@ -42,6 +41,7 @@ import {
   type Verdict,
   verdictOn,
 } from '../verdicts.ts';
+import { isWritingShopRequest, noteOnMaximum, noteOnNotExplained } from '../wal-notes.ts';
 import { cutCode } from './code.ts';
 import type {
   Answer,
@@ -1018,13 +1018,13 @@ export class Answers {
     const part = this.#part(place);
     const timeParts = view.step === 'alone, little traffic' ? this.#timeParts(place) : [];
     const atOtherConditions = this.#atOtherConditions(place);
-    const ms = isWritingTask(task) ? conditions.logWriteMs : undefined;
+    const ms = isWritingShopRequest(task) ? conditions.minWalWriteMs : undefined;
     const hasMaximum =
       [...part.figures, ...(maximum?.figures ?? [])].some((each) => each.requestsPerSecond) ||
       atOtherConditions.some(({ figure }) => figure === 'requestsPerSecond');
-    const logNotes = ms !== undefined && {
+    const walNotes = ms !== undefined && {
       ...(hasMaximum && { maximum: noteOnMaximum(ms) }),
-      ...(timeParts.length > 0 && { notExplained: noteOnRest(ms, '"Not explained"') }),
+      ...(timeParts.length > 0 && { notExplained: noteOnNotExplained(ms, '"Not explained"') }),
     };
     return {
       kind: 'view',
@@ -1038,7 +1038,7 @@ export class Answers {
       ...(maximum && { maximum }),
       ...(kept?.length && { keptInMainWay: kept }),
       timeParts,
-      ...(logNotes && { logNotes }),
+      ...(walNotes && { walNotes }),
       queries,
       code: this.#code(place, isWhole ? (Object.keys(shares) as Task[]) : [task]),
       sql: this.#sql(queries),

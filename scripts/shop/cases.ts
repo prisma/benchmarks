@@ -62,7 +62,7 @@ const RATE_OF_LONG_CASES = 5;
  * For adding 100 products, both ways and with every tool. In a loop, each of them also waits for PostgreSQL's log, so the
  * loop takes about a quarter of a second, and two at once would make each other slower.
  */
-const RATE_OF_MANY_COMMITS = 3;
+const RATE_OF_ADDING_100_PRODUCTS = 3;
 /**
  * How many requests warm up a case that writes. With as many as possible, a fast tool would store many times more rows than
  * a slow one, and then work in larger tables. The slowest needs about 5 seconds for them.
@@ -296,7 +296,7 @@ export function slowCasesOf({ way: ownWay, slowQueries }: Client): SlowCase[] {
         withRows('add new products', '100 products', 'products'),
       ],
       slowWay('creates in a loop'),
-      { hasManyQueries: true, rateOfLarge: RATE_OF_MANY_COMMITS },
+      { hasManyQueries: true, rateOfLarge: RATE_OF_ADDING_100_PRODUCTS },
     ),
     ...bothWays(
       [

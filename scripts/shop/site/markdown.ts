@@ -499,10 +499,10 @@ function conditionsText(conditions: ViewAnswer['conditions']): string {
     `**Conditions:** ${listed([...(runtimes ?? [runtime ?? '']), database ?? ''])}${roundTripMs === undefined ? '' : `, ${roundTripMs} ms away, there and back`}, with ${conditions.connections} connections`,
     ...(alsoMeasuredWith ? [`Some of the nights had ${listed(alsoMeasuredWith)}`] : []),
     `${conditions.serverCores} CPU core and ${conditions.serverMemoryGb} GB of memory for the server that runs the app, on ${conditions.machine}`,
-    ...(conditions.logWriteMs === undefined
+    ...(conditions.minWalWriteMs === undefined
       ? []
       : [
-          `Each time PostgreSQL makes its write-ahead log (WAL) safe, that takes at least ${conditions.logWriteMs} ms`,
+          `We make PostgreSQL wait at least ${conditions.minWalWriteMs} ms each time it makes its write-ahead log (WAL) safe, as on a network disk`,
         ]),
     ...(loadText ? [loadText] : []),
     `A request that takes over ${conditions.requestTimeoutSeconds} seconds has failed`,
@@ -646,7 +646,7 @@ function causesText({ causes, whatToWrite }: ViewAnswer): string {
 ${texts.length > 0 ? 'This is what a person concluded from the code, and not a result of these nights.\n\n' : ''}${[...(texts.length > 0 ? texts : ["The cause isn't known yet: nobody has looked into this task."]), ...(better ? [better] : [])].join('\n\n')}`;
 }
 
-function timeText({ timeParts, logNotes }: ViewAnswer): string {
+function timeText({ timeParts, walNotes }: ViewAnswer): string {
   if (timeParts.length === 0) return '';
   const parts = table(
     ['Tool', 'Way', 'Whole', 'Distance', 'Database', 'App', 'Not explained'],
@@ -659,7 +659,7 @@ function timeText({ timeParts, logNotes }: ViewAnswer): string {
 
 These are means, because only they add up, so the whole differs from the median. Distance is the time on the way to the database and back, for the queries that wait for each other. App is the CPU time of the server that runs the app. With few requests per second, each takes more of it than with many, so a maximum cannot be worked out from it.
 
-${parts}${logNotes?.notExplained ? `\n\n${logNotes.notExplained}` : ''}${timeParts.some(({ notExplainedMs }) => notExplainedMs < 0) ? '\n\nBelow zero means that the parts overlap by so much.' : ''}`;
+${parts}${walNotes?.notExplained ? `\n\n${walNotes.notExplained}` : ''}${timeParts.some(({ notExplainedMs }) => notExplainedMs < 0) ? '\n\nBelow zero means that the parts overlap by so much.' : ''}`;
 }
 
 const OTHER_LOADS = 'Each tool had another load here, so these times are not for comparing tools.';
@@ -667,7 +667,7 @@ const OTHER_LOADS = 'Each tool had another load here, so these times are not for
 function elsewhereText({
   calculated,
   atOtherConditions,
-  logNotes,
+  walNotes,
   resultsFile,
 }: ViewAnswer): string {
   const worked =
@@ -696,7 +696,7 @@ function elsewhereText({
   });
   const all = [...worked, ...others];
   const hasMaximum = atOtherConditions.some(({ figure }) => figure === 'requestsPerSecond');
-  const note = hasMaximum && logNotes?.maximum ? `\n\nAbout the maximum: ${logNotes.maximum}` : '';
+  const note = hasMaximum && walNotes?.maximum ? `\n\nAbout the maximum: ${walNotes.maximum}` : '';
   return all.length === 0 ? '' : `## Under other conditions\n\n${all.join('\n')}${note}`;
 }
 
@@ -706,8 +706,8 @@ function viewText(answer: ViewAnswer): string {
   const isWhole = task.sharesPercent !== undefined;
   const isOnlyRequest = view.startsWith('alone');
   const noteFor = (some: readonly ShownFigure[]) =>
-    answer.logNotes?.maximum && some.some(({ requestsPerSecond }) => requestsPerSecond)
-      ? [answer.logNotes.maximum]
+    answer.walNotes?.maximum && some.some(({ requestsPerSecond }) => requestsPerSecond)
+      ? [answer.walNotes.maximum]
       : [];
   const shares = task.sharesPercent
     ? ` The shares of the tasks: ${shareText(task.sharesPercent)}.`

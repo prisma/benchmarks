@@ -7,13 +7,13 @@ import { main, requireNode } from '../../tools.ts';
 import { bundleClients, prepareClients, writePreparedClients } from '../clients.ts';
 import { prepareLoadGenerator } from '../load.ts';
 import { toolNameOf } from '../results.ts';
-import { prepareSlowLog } from '../slow-log.ts';
+import { prepareWalDelay } from '../wal-delay.ts';
 
 await main(async () => {
   requireNode();
   pullPostgres();
   await prepareLoadGenerator();
-  await prepareSlowLog();
+  await prepareWalDelay();
   const clients = await bundleClients(
     await prepareClients(process.argv.slice(2), { keepGoing: true }),
   );

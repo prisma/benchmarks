@@ -251,7 +251,7 @@ const conditions = object<Conditions>({
   connections: count,
   serverCores: optional(count),
   serverMemoryGb: optional(number),
-  logWriteMs: optional(number),
+  minWalWriteMs: optional(number),
   taskSize: optional(
     object<NonNullable<Conditions['taskSize']>>({
       name: oneOf(TASK_SIZES),

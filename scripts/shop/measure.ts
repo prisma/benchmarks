@@ -61,14 +61,13 @@ import {
   startCaller,
   withoutWrongCalls,
 } from './single-calls.ts';
-import { measureCommit, prepareSlowLog, requireSlowLog } from './slow-log.ts';
 import {
-  copiesFor,
   measurementsWithoutFigures,
   measureSlowQueries,
   measureSteps,
   missingAfter,
   SERVER_MEMORY_GB,
+  shopsThatWaitFor,
   singleStepsOf,
   slowStepsOf,
   stepsOf,
@@ -76,6 +75,7 @@ import {
 } from './steps.ts';
 import { tablesWithMachineOf } from './tables.ts';
 import { isRunning } from './usage.ts';
+import { measureCommit, prepareWalDelay, requireWalDelay } from './wal-delay.ts';
 
 async function requireMemoryLimit(): Promise<void> {
   await runProgram([...withMemoryLimit(SERVER_MEMORY_GB), 'true'], root).catch((error: Error) => {
@@ -146,15 +146,18 @@ await main(async () => {
     : all;
   const [reference] = clients;
   if (reference === undefined) throw new Error('There is nothing to measure.');
+  const walDelayLibrary = await prepareWalDelay();
   const postgres =
-    fromParent ?? startMeasuredPostgres([databaseCore, secondDatabaseCore], await prepareSlowLog());
+    fromParent ?? startMeasuredPostgres([databaseCore, secondDatabaseCore], walDelayLibrary);
   if (postgres.isIsolated && fromParent === undefined)
     process.exit(await rerunInNetworkOf(postgres));
 
   // This process sends the load generator its requests, so it stays away from the other cores.
   const [pin, pinArgs] = onCores([loadCore], []);
   await runProgram([pin, '--all-tasks', '--pid', ...pinArgs.slice(1), String(process.pid)], root);
-  const measuredCommitMs = await requireSlowLog(() => measureCommit(postgres.url));
+  const measuredCommitMs = await requireWalDelay(walDelayLibrary, () =>
+    measureCommit(postgres.url),
+  );
   console.error(
     `Filling two shops: a grown one with ${ordersIn(plan.sizes.grown)} orders, and a young one with ${ordersIn(plan.sizes.young)}`,
   );
@@ -251,7 +254,7 @@ await main(async () => {
     shop: ShopServer,
     counted: readonly Measurement[],
   ): Promise<Measurement[]> {
-    const copies = copiesFor(shop, shops);
+    const copies = shopsThatWaitFor(shop, shops);
     const found = (['grown', 'young'] as const).flatMap((shopName) => {
       const usual = shopsOn(shop)[shopName];
       const other = serverInOtherWays(usual);

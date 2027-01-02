@@ -8,11 +8,10 @@ import type { DueRequest, Load } from './traffic.ts';
 const GO =
   'docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa';
 
-/** Builds the load generator, unless it is there, and returns its path. */
 export const prepareLoadGenerator = (): Promise<string> =>
   buildInContainer({
     what: 'the load generator, which downloads Go the first time',
-    ...{ name: ['load', ''], image: GO, source: 'scripts/shop/load', files: ['go.mod', 'main.go'] },
+    ...{ prefix: 'load', image: GO, source: 'scripts/shop/load', files: ['go.mod', 'main.go'] },
     environment: ['CGO_ENABLED=0', 'GOTELEMETRY=off'],
     command: (file) => ['go', 'build', '-o', file],
   });

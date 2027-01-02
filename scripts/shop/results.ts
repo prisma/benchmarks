@@ -31,6 +31,10 @@ export const foreignText = (text: string) => new TextByOthers(text) as unknown a
 /** Only for the terminal of whoever measures. */
 export const plainTextOf = (text: ForeignText) => (text as unknown as TextByOthers).text;
 
+/** The details of each step that a server lost because we stopped it. nights/page.ts finds it by this text. */
+export const STOPPED_WHILE_BUSY =
+  'The server was still busy with old requests long after they had been sent, so it was stopped.';
+
 // The lists of names that a results file may hold. nights/reader.ts refuses all others.
 export const TOOLS = ['pg', 'Prisma 7', 'Prisma 8'] as const;
 /** Each is a kind of call by itself, without a web server (see shop/caller.ts). */
@@ -140,7 +144,7 @@ export interface Run {
    * down, so runs with different ones don't belong into one median.
    */
   readonly databaseContainer: { readonly engine: string; readonly network: string };
-  /** The median of 200 small commits before anything was measured. It shows that `logWriteMs` was true. */
+  /** The median of 200 small commits before anything was measured. It shows that `minWalWriteMs` was true. */
   readonly measuredCommitMs?: number;
   /** The names of tools and runtimes, in the random order in which they were measured. */
   readonly clientOrder: string[];
@@ -233,7 +237,7 @@ export interface Measurement {
      * How long each write of PostgreSQL's write-ahead log takes at least. Older files don't say it: they had no delay.
      * Nor does the counting of queries, where nothing is timed.
      */
-    readonly logWriteMs?: number;
+    readonly minWalWriteMs?: number;
     /**
      * The kind of this request, such as `3 items`, if the number of queries depends on it, and how many percent
      * of these requests are of this kind in the other steps. A case of a slow query always has a size, and no share.

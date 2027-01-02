@@ -359,7 +359,7 @@ A faster option of a whole server goes through all but the step "Traffic". Anoth
 - **What limited a maximum** stands beside it: the app, if its core was at least 95% busy; else the database, if its two cores were at least 85% busy; else the 10 connections, if all of them were in use in at least 90% of the moments at which we asked the server. Otherwise we don't know. If it wasn't the app, the tool can answer at least that many requests, and maybe more with another database or more connections. The server says how many of its connections are in use, at `GET /pool`. For that, `shop/pool.ts` wraps the `connect` of `pg`'s pool, for all tools alike.
 - **A pause** is a period in which answers take over 30 ms longer than the median of the same request in the same step.
 - **A tool that answers wrongly gets no figures** for that request, nor for the whole traffic. Each server is asked the questions of `pnpm shop:check` before and after its steps, in both shops, and once more in its other ways. A wrong answer in another way takes only the figures of that way. The ways of the slow queries are asked before and after their step.
-- **A request fails** if its answer has another status than it should, or doesn't come within 10 seconds. While the load is on, the content isn't compared. If up to 1% of the requests of a step fail, their number stands beside the figures. Above that, the result of this step is that the tool failed. The state of the machine and the response times of the other requests are stored with it, to find the cause. A step in which nothing was sent, because of what happened in an earlier one, is marked as not measured. Before each step, we wait for up to a minute until the server has worked off all requests of the one before, in both shops. If it is still busy then, this step is marked as not measured, too, and later waits for this server last only 5 seconds. Before a copy of the database goes away, we wait in the same way. A server that is still busy then is stopped: its figures stay, and what is left isn't measured. **The payments are an exception:** there, failed requests are what we want to see, so the figures stay and the number of failures stands beside them. An error of the measurement itself is marked as such, and says nothing about the tool.
+- **A request fails** if its answer has another status than it should, or doesn't come within 10 seconds. While the load is on, the content isn't compared. If up to 1% of the requests of a step fail, their number stands beside the figures. Above that, the result of this step is that the tool failed. The state of the machine and the response times of the other requests are stored with it, to find the cause. A step in which nothing was sent, because of what happened in an earlier one, is marked as not measured. Before each step, we wait for up to a minute until the server has worked off all requests of the one before, in both shops. If it is still busy then, this step is marked as not measured, too, and until this server has finished once, the waits before the next steps last only 5 seconds. Before a copy of the database goes away, we wait for up to a minute in any case. A server that is still busy then is stopped: its figures stay, and what is left isn't measured. **The payments are an exception:** there, failed requests are what we want to see, so the figures stay and the number of failures stands beside them. An error of the measurement itself is marked as such, and says nothing about the tool.
 - **"Sent late"** beside a response time means that the program that sends the requests was over 5 ms late with 5% of them. Its delay is part of the response time then.
 - **The results** are in `.builds/shop-results`, one file for each run. `scripts/shop/results.ts` says what they hold. All response times are kept as counts for ranges of 1%, so that any percentile can be worked out later.
 - **The young shop** is on the same server, below the path `/young`. So the same process answers for both shops, and only the data differ.
@@ -370,26 +370,26 @@ A faster option of a whole server goes through all but the step "Traffic". Anoth
 
 **PostgreSQL waits at least 1 ms each time it makes its write-ahead log (WAL) safe,** in everything that `pnpm shop:measure` times. Its files are in memory, so without this, a commit would wait for nothing, while the databases of users wait for a disk. 1 ms is about what one small write takes on Amazon's standard network disk. [The architecture](projects/benchmarks-page/architecture.md#what-a-disk-and-encryption-change) has the sources. What only reads doesn't wait.
 
-**A small library of ours does it,** `scripts/shop/slow-log/slow-log.c`. Linux loads it into PostgreSQL before the usual libraries, and then no call of `fdatasync`, with which PostgreSQL makes the log safe, returns earlier. As on a disk, commits that arrive during a write wait for it and then share the next one, so a commit can take about 2 ms when many arrive at once. PostgreSQL's own setting `commit_delay` would let them share the write that is being waited for, and so about twice as many would get through.
+**A small library of ours does it,** `scripts/shop/wal-delay/wal-delay.c`. Linux loads it into PostgreSQL before the usual libraries, and then no call of `fdatasync`, with which PostgreSQL makes the log safe, returns earlier. As on a disk, commits that arrive during a write wait for it and then share the next one, so a commit can take about 2 ms when many arrive at once. PostgreSQL's own setting `commit_delay` would let them share the write that is being waited for, and so about twice as many would get through.
 
 `pnpm shop:measure` builds the library by itself. These commands build it and check it by hand, on any computer with Docker, or with Podman if you write `podman` instead:
 
 ```bash
 mkdir -p .builds
-docker run --rm --network none --volume "$PWD/scripts/shop/slow-log:/source:ro" --volume "$PWD/.builds:/output" \
-  docker.io/library/gcc:14-trixie gcc -O2 -Wall -Wextra -shared -fPIC -o /output/slow-log.so /source/slow-log.c
-docker run --rm --volume "$PWD/.builds/slow-log.so:/slow-log.so:ro" --env LD_PRELOAD=/slow-log.so --env LOG_WRITE_US=1000 \
+docker run --rm --network none --volume "$PWD/scripts/shop/wal-delay:/source:ro" --volume "$PWD/.builds:/output" \
+  docker.io/library/gcc:14-trixie gcc -O2 -Wall -Wextra -shared -fPIC -o /output/wal-delay.so /source/wal-delay.c
+docker run --rm --volume "$PWD/.builds/wal-delay.so:/wal-delay.so:ro" --env LD_PRELOAD=/wal-delay.so --env MIN_WAL_WRITE_US=1000 \
   docker.io/library/postgres:18.7 pg_test_fsync --secs-per-test 1
 ```
 
-The line `fdatasync` has to show about 1,070 µs for each operation. The other ways to write don't change, because PostgreSQL doesn't use them here for its log. If Linux can't load the library, the first line says "cannot be preloaded", and why.
+The line `fdatasync` has to show about 1,070 µs for each operation. The other ways to write don't change, because PostgreSQL doesn't use them here for its log. If Linux can't load the library, the first line says "cannot be preloaded", and why. To check the file that a run used, give the second command its path, which the message of the run names, instead of `$PWD/.builds/wal-delay.so`.
 
 **A run stops before it measures anything if PostgreSQL doesn't wait as it should.** It times 200 small commits, one after the other, and takes their median:
 
 - **Below 1 ms,** the library has no effect, and the run stops at once. Without it, such a commit took 0.04 ms in a trial.
-- **Above 2 ms,** it tries again, and stops if the median is too long three times in a row. So a short disturbance of the machine doesn't stop a night.
+- **Above 2 ms,** it tries again after 30 seconds, and stops if the median is too long three times in a row. So a disturbance of the machine for some seconds doesn't stop a night.
 
-The results store this median and the 1 ms (`measuredCommitMs` and `logWriteMs`). Nights with another length, or without any, never go into the same median. If we change the length, the engine of the containers or the network, no verdict from the nights before is shown any more.
+The results store this median and the 1 ms (`measuredCommitMs` and `minWalWriteMs`). Nights with another length, or without any, never go into the same median. If we change the length, the engine of the containers or the network, no verdict from the nights before is shown any more.
 
 ### Its nights
 

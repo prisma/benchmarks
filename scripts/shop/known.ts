@@ -25,8 +25,7 @@ import { type CountedCase, countQueries, prepareToCount } from './queries.ts';
 import { type QueryLog, startQueryLog } from './query-log.ts';
 import { type Measurement, plainTextOf } from './results.ts';
 import { withMemoryLimit } from './server-slice.ts';
-import { measureCommit, prepareSlowLog, requireSlowLog } from './slow-log.ts';
-import { copiesFor, measureSlowQueries, missingAfter } from './steps.ts';
+import { measureSlowQueries, missingAfter, shopsThatWaitFor } from './steps.ts';
 import { memoryAtQuarter } from './tables.ts';
 import {
   type Load,
@@ -37,20 +36,22 @@ import {
   trafficOf,
 } from './traffic.ts';
 import { cpuReaderOf, isRunning } from './usage.ts';
+import { measureCommit, prepareWalDelay, requireWalDelay } from './wal-delay.ts';
 
 const PLANTED_APP = 'scripts/shop/known-queries-app.ts';
 const [serverCore = 0, databaseCore = 1, secondDatabaseCore = 2, loadCore = 3] = allowedCores;
 const fromParent = postgresFromParent();
 if (fromParent === undefined) await requireOnlyRun();
 const generator = await prepareLoadGenerator();
+const walDelayLibrary = await prepareWalDelay();
 const postgres =
-  fromParent ?? startMeasuredPostgres([databaseCore, secondDatabaseCore], await prepareSlowLog());
+  fromParent ?? startMeasuredPostgres([databaseCore, secondDatabaseCore], walDelayLibrary);
 if (postgres.isIsolated && fromParent === undefined) process.exit(await rerunInNetworkOf(postgres));
 // The connection to PostgreSQL would keep this process alive.
 after(() => setImmediate(() => process.exit()));
 
 test("a write of PostgreSQL's log takes 1 ms, and two connections wait for each other", async () => {
-  const alone = await requireSlowLog(() => measureCommit(postgres.url));
+  const alone = await requireWalDelay(walDelayLibrary, () => measureCommit(postgres.url));
   isBetween(alone, 1, 2, 'ms of a commit, one connection');
   // On a disk, too, a commit waits for the rest of the write that is under way, and then for its own.
   const beside = await measureCommit(postgres.url, 2);
@@ -200,7 +201,10 @@ async function measureCases(
         ...{ limits: { cores: [serverCore], memoryGb: 2 }, youngDatabaseUrl: young.url },
       });
       try {
-        const copies = copiesFor(shop, { grown: (use) => use(grown), young: (use) => use(young) });
+        const copies = shopsThatWaitFor(shop, {
+          grown: (use) => use(grown),
+          young: (use) => use(young),
+        });
         const setting = { client, shop, database: both, generator, loadCore, plan, id: 'known' };
         const measured = await copies.grown(() =>
           copies.young(() => measureSlowQueries({ ...setting, grown, young })),

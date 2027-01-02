@@ -498,3 +498,22 @@ test('the tables show the queries, and divide the mean response time into its pa
   assert.match(show(withOneMore), /^\| category, young shop \| 0, 0 \|$/m);
   assert.doesNotMatch(show(withOneMore), /Response time/);
 });
+
+test('below the slow queries, a note says where the wait for the log is, if one of them writes', () => {
+  const file = join(folder, 'slow.json');
+  const withSlowWays = { ...client, slowQueries: { slowWaysIn: 'slow-ways.ts' } };
+  const slow = measured(withSlowWays, 1)
+    .filter(({ step }) => step === 'slow queries')
+    .map((each) => ({
+      ...each,
+      ...(each.figures && { figures: { ...each.figures, databaseMsPerRequest: 0.25 } }),
+    }));
+  const tablesWith = (name: string) => {
+    writeRun(file, { ...run, measurements: slow.filter(({ task }) => task.name === name) });
+    return tablesOf(readRun(file));
+  };
+  const note = /Neither the CPU time nor the time in the database includes that/;
+  assert.match(tablesWith('add new products'), note);
+  assert.match(tablesWith('sales by day'), /^Slow queries, each way alone/m);
+  assert.doesNotMatch(tablesWith('sales by day'), note);
+});

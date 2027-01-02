@@ -5,7 +5,9 @@ import {
   isWayOfOneRequest,
   type Measurement,
   type Missing,
+  plainTextOf,
   type Run,
+  STOPPED_WHILE_BUSY,
 } from '../results.ts';
 import { tablesOf } from '../tables.ts';
 import { requireNoLinks } from './untrusted-run.ts';
@@ -83,6 +85,15 @@ export function nightProblemsOf(run: Run): string[] {
       some.every(({ figures }) => figures === undefined)
         ? (some[0]?.missing?.reason ?? 'not measured')
         : undefined;
+    const lost = ofServer.filter(
+      ({ missing }) => missing && plainTextOf(missing.details) === STOPPED_WHILE_BUSY,
+    );
+    if (lost.length > 0) {
+      const tasks = [...new Set(lost.map(taskOf))].sort().join(', ');
+      problems.push(
+        `${client} was still busy with old requests after a minute, so its server was stopped. It has no figures for what was left of ${tasks}`,
+      );
+    }
     const ofServerReason = reasonWithoutFigures(ofServer);
     const ofCallsReason = calls.length > 0 ? reasonWithoutFigures(calls) : undefined;
     const ofCalls = ofCallsReason

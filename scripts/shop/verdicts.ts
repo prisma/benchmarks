@@ -95,18 +95,18 @@ const speedOf = (version: string) => {
 const surroundingsOf = ({ databaseContainer: { engine, network } }: Run) =>
   `${engine.split(' ')[0]}, ${network}`;
 
-/** What we ourselves chose about a night. The counting of queries names no length of a write, because nothing is timed there. */
-const ownConditionsOf = (run: Run) => {
+/** What we can change about a night so that no verdict from before stands. The counting of queries names no length of a write. */
+const engineNetworkAndWalDelayOf = (run: Run) => {
   const timed = run.measurements.find(({ step }) => step !== 'counting queries');
-  return `${surroundingsOf(run)}, ${timed?.conditions.logWriteMs}`;
+  return `${surroundingsOf(run)}, ${timed?.conditions.minWalWriteMs}`;
 };
 
-/** If we changed one of them, nothing from the nights before is shown, because it would stand beside figures of another condition. */
-function underSameConditions(nights: readonly Night[], date: string): Night[] {
+/** The nights up to this date that had the same engine, network and delay as the newest one. The others can't stand beside it. */
+function comparableWithNewest(nights: readonly Night[], date: string): Night[] {
   const [newest, ...others] = upTo(nights, date);
   if (newest === undefined) return [];
-  const own = ownConditionsOf(newest.run);
-  return [newest, ...others.filter(({ run }) => ownConditionsOf(run) === own)];
+  const own = engineNetworkAndWalDelayOf(newest.run);
+  return [newest, ...others.filter(({ run }) => engineNetworkAndWalDelayOf(run) === own)];
 }
 
 /** A request within the whole traffic doesn't have the shares in its own record. */
@@ -260,7 +260,7 @@ export const lastTwoWeeks = (nights: readonly Night[], date: string): Night[] =>
 
 /** Of these, the nights that belong to the newest series. */
 function seriesUpTo(nights: readonly Night[], date: string, find: Finder): Seen[] {
-  const all = lastTwoWeeks(underSameConditions(nights, date), date).map((night) =>
+  const all = lastTwoWeeks(comparableWithNewest(nights, date), date).map((night) =>
     seenIn(night, find(night.run)),
   );
   // The version of a build that couldn't be installed may not be known.
@@ -576,7 +576,7 @@ export function lastVerdictBefore(
   date: string,
   ...how: [sides: Sides, kind: Kind, figure: Figure, limits?: typeof LIMITS]
 ): LastVerdict | undefined {
-  const same = underSameConditions(nights, date);
+  const same = comparableWithNewest(nights, date);
   for (const night of same) {
     if (night.date === date) continue;
     const verdict = verdictOn(same, night.date, ...how);

@@ -7,7 +7,7 @@ import {
   startPostgres,
 } from '../container.ts';
 import { postgresWithSettings } from './database.ts';
-import { LOG_WRITE_MS } from './postgres-settings.ts';
+import { MIN_WAL_WRITE_MS } from './postgres-settings.ts';
 import type { Run } from './results.ts';
 
 /** The container of PostgreSQL that is used for measuring, and how to reach it. */
@@ -39,19 +39,19 @@ export function postgresFromParent(): MeasuredPostgres | undefined {
 }
 
 /**
- * Starts PostgreSQL with its files in memory, on the given cores. `slowLog` is the path of the library that makes each
- * write of its log take `LOG_WRITE_MS` (see slow-log.ts). Without administrator rights, connections
+ * Starts PostgreSQL with its files in memory, on the given cores. `walDelayLibrary` is the path of the library that makes each
+ * write of its log take `MIN_WAL_WRITE_MS` (see wal-delay.ts). Without administrator rights, connections
  * from outside would go through a program of Podman's that slows them down. So the container then has a network
  * without any way in or out, and whatever talks to PostgreSQL has to run inside (see `rerunInNetworkOf`).
  */
-export function startMeasuredPostgres(cores: number[], slowLog: string): MeasuredPostgres {
+export function startMeasuredPostgres(cores: number[], walDelayLibrary: string): MeasuredPostgres {
   const isIsolated = isEngineRootless();
   startPostgres({
     isPublished: !isIsolated,
     runOptions: [
       ...['--tmpfs', '/var/lib/postgresql:rw,size=4g', '--entrypoint', 'taskset'],
-      ...['--volume', `${slowLog}:/slow-log.so:ro`, '--env', 'LD_PRELOAD=/slow-log.so'],
-      ...['--env', `LOG_WRITE_US=${LOG_WRITE_MS * 1000}`],
+      ...['--volume', `${walDelayLibrary}:/wal-delay.so:ro`, '--env', 'LD_PRELOAD=/wal-delay.so'],
+      ...['--env', `MIN_WAL_WRITE_US=${MIN_WAL_WRITE_MS * 1000}`],
       ...(isIsolated ? ['--network', 'none'] : []),
     ],
     command: ['--cpu-list', cores.join(), 'docker-entrypoint.sh', ...postgresWithSettings],

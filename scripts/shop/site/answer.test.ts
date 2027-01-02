@@ -10,11 +10,11 @@ import {
   checkoutOf,
   dayOf,
   limitedBy,
-  logWrites,
   maximumOf,
   nightOf,
   PLANTED,
   releaseOf,
+  withMinWalWriteMs,
   without,
 } from './made-nights.ts';
 import { markdownOf, WORDS } from './markdown.ts';
@@ -147,7 +147,10 @@ function missingIn(text: string, value: unknown, path = ''): string[] {
 for (const [name, nights] of [
   ['one real night', [nightOf(1, [], { sqlTexts })]],
   ['ten made nights', NIGHTS],
-  ["a night with the wait for PostgreSQL's log", [nightOf(1, [logWrites(1)], { sqlTexts })]],
+  [
+    "a night with the wait for PostgreSQL's log",
+    [nightOf(1, [withMinWalWriteMs(1)], { sqlTexts })],
+  ],
 ] as const) {
   test(`${name}: all that the data hold stands in the text, and nothing by others in either`, () => {
     const answers = allAnswers(nights);
@@ -370,16 +373,19 @@ test('a false id in a file does not show SQL that somebody has read', () => {
 test("where a figure holds the wait for PostgreSQL's log, the text says so, and only there", () => {
   const textOf = (address: string, ...changes: Change[]) =>
     markdownOf(answer([nightOf(1, changes)], address, SOURCES));
-  const alone = textOf(CHECKOUT, logWrites(1));
-  assert.match(alone, /\*\*Conditions:.*log \(WAL\) safe, that takes at least 1 ms\./);
+  const alone = textOf(CHECKOUT, withMinWalWriteMs(1));
+  assert.match(
+    alone,
+    /\*\*Conditions:.*We make PostgreSQL wait at least 1 ms each time.*log \(WAL\) safe, as on/,
+  );
   assert.match(alone, /"Not explained" includes about 1 ms in which PostgreSQL/);
   assert.match(alone, /About the maximum: We make PostgreSQL wait 1 ms each time/);
   const most = CHECKOUT.replace(/alone$/, 'alone-maximum');
-  assert.match(textOf(most, logWrites(1)), /We make PostgreSQL wait 1 ms each time/);
-  const whole = textOf(MAXIMUM, logWrites(1));
-  assert.match(whole, /that takes at least 1 ms\./);
-  assert.doesNotMatch(whole, /We make PostgreSQL wait|"Not explained" includes/);
-  // The nights before had no delay.
+  assert.match(textOf(most, withMinWalWriteMs(1)), /We make PostgreSQL wait 1 ms each time/);
+  const whole = textOf(MAXIMUM, withMinWalWriteMs(1));
+  assert.match(whole, /We make PostgreSQL wait at least 1 ms/);
+  assert.doesNotMatch(whole, /We make PostgreSQL wait 1 ms|"Not explained" includes/);
+  // Results from before we added the delay don't name a length.
   for (const address of [CHECKOUT, most]) assert.doesNotMatch(textOf(address), /write-ahead log/);
 });
 

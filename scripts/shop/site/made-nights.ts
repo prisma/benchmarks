@@ -96,10 +96,10 @@ export const limitedBy =
     };
   };
 
-/** As if each write of PostgreSQL's log had taken so long. */
-export const logWrites =
-  (logWriteMs: number): Change =>
+/** Where queries are counted, nothing is timed, so the records don't name a length. */
+export const withMinWalWriteMs =
+  (minWalWriteMs: number): Change =>
   (each) =>
     each.step === 'counting queries'
       ? undefined
-      : { ...each, conditions: { ...each.conditions, logWriteMs } };
+      : { ...each, conditions: { ...each.conditions, minWalWriteMs } };

@@ -8,7 +8,7 @@ import { foreignText, type Run, toolNameOf } from './results.ts';
 export async function aboutRun(
   clients: readonly Client[],
   databaseContainer: Run['databaseContainer'],
-  /** Only where something is timed. */
+  /** Left out by a run that only counts queries, and so times nothing. */
   measuredCommitMs?: number,
 ): Promise<Omit<Run, 'format' | 'measurements' | 'sqlTexts'>> {
   const start = new Date().toISOString();

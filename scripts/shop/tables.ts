@@ -1,12 +1,5 @@
 import { quantile } from '../report.ts';
 import { type Counts, meanOf, quantileOf, sizeOf } from './counts.ts';
-import {
-  isWritingTask,
-  noteOnCalls,
-  noteOnMaximum,
-  noteOnRest,
-  WRITING_CALLS,
-} from './log-writes.ts';
 import { DELAY_THRESHOLD_MS } from './pauses.ts';
 import type { RecordCounts } from './records.ts';
 import {
@@ -27,6 +20,15 @@ import {
   toolNameOf,
 } from './results.ts';
 import { ANSWERS_FOR_P95 } from './verdicts.ts';
+import {
+  isWritingCase,
+  isWritingShopRequest,
+  noteOnMaximum,
+  noteOnNotExplained,
+  noteOnWritingCalls,
+  noteOnWritingCases,
+  WRITING_CALLS,
+} from './wal-notes.ts';
 
 const toolOf = ({ tool, conditions }: Measurement) =>
   `${toolNameOf(tool)}, ${conditions.runtime.split(' ')[0]}`;
@@ -35,10 +37,10 @@ const isCounting = ({ step }: Measurement) => step === 'counting queries';
 
 const isMain = ({ way }: Measurement) => way.role === 'main';
 
-/** What to say about PostgreSQL's log beside some measurements. Older runs had no delay there. */
-const logNote = (some: readonly Measurement[], textFor: (ms: number) => string): string[] => {
-  const ms = some.find(({ conditions }) => conditions.logWriteMs !== undefined)?.conditions
-    .logWriteMs;
+/** The note on PostgreSQL's log for these measurements, or none if they ran before there was a delay. */
+const walNoteOn = (some: readonly Measurement[], textFor: (ms: number) => string): string[] => {
+  const ms = some.find(({ conditions }) => conditions.minWalWriteMs !== undefined)?.conditions
+    .minWalWriteMs;
   return ms === undefined ? [] : [textFor(ms)];
 };
 
@@ -397,6 +399,10 @@ function slowQueryTablesOf({ measurements }: Run): string[] {
                 ? [quantileOf(responseTimes, 0.5), cpu, database].map(digits).join(', ')
                 : undefined,
           ),
+          ...walNoteOn(
+            timed.filter(({ step, task }) => step === 'slow queries' && isWritingCase(task.name)),
+            noteOnWritingCases,
+          ),
         ]),
     ...(besidePages.length === 0
       ? []
@@ -460,10 +466,10 @@ function singleCallTablesOf({ measurements }: Run): string[] {
             : undefined,
       ),
     ),
-    ...logNote(
+    ...walNoteOn(
       timed.filter(({ task }) => WRITING_CALLS.some((name) => name === task.name)),
       (ms) =>
-        `The kinds of call that write are ${WRITING_CALLS.map((name) => `"${name}"`).join(', ')}. ${noteOnCalls(ms)}`,
+        `The kinds of call that write are ${WRITING_CALLS.map((name) => `"${name}"`).join(', ')}. ${noteOnWritingCalls(ms)}`,
     ),
     ...show(
       counted,
@@ -554,9 +560,9 @@ function queryTablesOf({ measurements }: Run): string[] {
       'Where the time of a request alone goes with the faster options and in the other ways of a single request, in ms and in the same parts',
       withParts.filter((each) => !isMain(each)),
     ),
-    ...logNote(
-      withParts.filter(({ task }) => isWritingTask(task.name)),
-      (ms) => noteOnRest(ms, 'For a request that writes, the rest'),
+    ...walNoteOn(
+      withParts.filter(({ task }) => isWritingShopRequest(task.name)),
+      (ms) => noteOnNotExplained(ms, 'For a request that writes, the rest'),
     ),
   ];
 }
@@ -646,9 +652,9 @@ function timedTablesOf(run: Run): string[] {
       ];
     }),
     ...mainWayNotesOf(run),
-    ...logNote(
+    ...walNoteOn(
       run.measurements.filter(
-        ({ step, task }) => step === 'alone, maximum' && isWritingTask(task.name),
+        ({ step, task }) => step === 'alone, maximum' && isWritingShopRequest(task.name),
       ),
       (ms) => `About the maximum of a request alone that writes: ${noteOnMaximum(ms)}`,
     ),
